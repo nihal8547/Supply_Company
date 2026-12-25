@@ -1,18 +1,14 @@
 'use client';
+import { Download } from 'lucide-react';
 import Link from 'next/link';
 import { useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useMe } from './me';
 import { FormPage } from './records';
-import { Badge, Button, Checkbox, ErrorNote, Field, Section, Select, Table, Td, useAction, useLoad, words, primaryLink } from './ui';
+import { Badge, Button, Checkbox, ErrorNote, Field, Loading, Section, Select, Table, Td, useAction, useLoad, words, primaryLink, buttonLink } from './ui';
 
 type Entity = 'items' | 'customers';
-/** Our columns, whether they are needed, and other names people give them in their files. */
-const COLUMNS: Record<Entity, [string, boolean, string[]][]> = {
-  items: [['name', true, ['item', 'item name', 'product', 'product name', 'description']], ['sku', false, ['code', 'item code', 'product code']], ['unit', true, ['uom', 'base unit']], ['selling_price', true, ['price', 'sales price', 'rate', 'sale price']], ['purchase_price', true, ['cost', 'cost price', 'buying price']], ['category', false, ['group']], ['barcode', false, ['ean', 'upc']], ['name_ar', false, ['arabic name', 'name in arabic']], ['pack_unit', false, []], ['pack_quantity', false, ['pcs per carton', 'pack size']], ['pack_price', false, ['carton price']], ['track_expiry', false, ['expiry']], ['reorder_level', false, ['min stock']], ['reorder_quantity', false, []], ['hs_code', false, []], ['origin_country', false, ['origin']]],
-  customers: [['name', true, ['customer', 'customer name', 'company']], ['code', false, ['customer code']], ['phone', false, ['mobile', 'telephone']], ['whatsapp', false, []], ['email', false, ['e-mail']], ['address', false, []], ['city', false, []], ['cr_number', false, ['cr', 'cr no']], ['tax_number', false, ['vat number', 'trn']], ['credit_limit', false, ['limit']], ['payment_terms_days', false, ['payment terms', 'credit days']], ['name_ar', false, ['arabic name']], ['notes', false, ['remarks']]],
-};
-const SAMPLE: Record<Entity, string[]> = { items: ['Paper Cup 500ml', 'CUP-500', 'Piece', '1.50', '1.00', 'Cups', '6291234567890', 'كوب ورقي', 'Carton', '24', '33', 'no', '100', '500', '', 'QA'], customers: ['Al Noor Trading', 'C-001', '+974 5555 1234', '+974 5555 1234', 'info@example.com', 'Street 15', 'Doha', '12345', '', '5000', '30', 'النور للتجارة', ''] };
+export interface ImportColumn { key: string; required: boolean; aliases: string[]; help: string; example: string }
 interface Job { id: string; counts: Record<string, number>; total_rows: number; problems: { row_no: number; errors: string[]; source: Record<string, string> }[] }
 interface Past { id: string; entity: Entity; file_name: string; total_rows: number; ok_rows: number; status: string; created_at: string }
 type Cell = string | number | boolean | Date | null;
@@ -50,7 +46,7 @@ async function readFile(file: File): Promise<Cell[][]> {
 
 export function ImportPage({ entity }: { entity: Entity }) {
   const { can, date, can_see_cost } = useMe();
-  const columns = COLUMNS[entity];
+  const { data: columns, error: failed } = useLoad<ImportColumn[]>(`/imports/${entity}/columns`);
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<{ name: string; head: string[]; rows: Cell[][] } | null>(null);
   const [map, setMap] = useState<Record<string, number>>({});
@@ -67,33 +63,27 @@ export function ImportPage({ entity }: { entity: Entity }) {
     if (!head || !rows.length) throw new Error('The first row must hold the column names, with your data below it.');
     if (rows.length > 2000) throw new Error(`This file has ${rows.length} rows. Import at most 2,000 at a time.`);
     const names = head.map(norm);
-    setMap(Object.fromEntries(columns.map(([k, , others]) => [k, [norm(k), ...others].map((x) => names.indexOf(x)).find((x) => x >= 0) ?? -1])));
+    setMap(Object.fromEntries(columns!.map(({ key: k, aliases }) => [k, [norm(k), ...aliases].map((x) => names.indexOf(x)).find((x) => x >= 0) ?? -1])));
     setFile({ name: f.name.slice(0, 200), head: head.map((h) => String(h ?? '')), rows });
   });
   const check = () => run(async () => {
-    const rows = file!.rows.map((r) => Object.fromEntries(columns.flatMap(([k]) => { const v = r[map[k] ?? -1]; return v === undefined || v === null ? [] : [[k, v instanceof Date ? v.toISOString().slice(0, 10) : v]]; })));
+    const rows = file!.rows.map((r) => Object.fromEntries(columns!.flatMap(({ key: k }) => { const v = r[map[k] ?? -1]; return v === undefined || v === null ? [] : [[k, v instanceof Date ? v.toISOString().slice(0, 10) : v]]; })));
     setJob(await api<Job>('POST', `/imports/${entity}`, { file_name: file!.name, on_existing: update ? 'update' : 'skip', rows }));
   });
-  const template = () => {
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([`\ufeff${columns.map(([k]) => k).join(',')}\r\n${SAMPLE[entity].join(',')}\r\n`], { type: 'text/csv' }));
-    a.download = `${entity}-template.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
+  if (!columns) return failed ? <ErrorNote error={failed} /> : <Loading />;
   const good = (job?.counts.ok ?? 0) + (update ? (job?.counts.existing ?? 0) : 0);
-  const missing = columns.filter(([k, need]) => need && (map[k] ?? -1) < 0);
+  const missing = columns.filter(({ key: k, required }) => required && (map[k] ?? -1) < 0);
   return (
     <FormPage title={`Import ${entity}`} back={`/${entity}`}>
       <div className="-m-5">
-        <Section title="1. Choose your file" description="Excel (.xlsx) or CSV, with the column names in the first row. Nothing is added until you confirm in step 3." action={<Button onClick={template}>Download template</Button>}>
+        <Section title="1. Choose your file" description="Excel (.xlsx) or CSV, with the column names in the first row. The template has every column, with an example and a guide on the other sheets. Nothing is added until you confirm in step 3." action={<a href={`/api/v1/imports/${entity}/template`} download className={buttonLink}><Download size={15} />Download Excel template</a>}>
           <input ref={input} type="file" accept=".xlsx,.csv" aria-label="File to import" onChange={(e) => { const f = e.target.files?.[0]; if (f) void choose(f); }} className="block w-full max-w-lg rounded-md border border-dashed border-line p-5 file:me-4 file:h-9 file:rounded-md file:border-0 file:bg-brand file:px-3.5 file:font-medium file:text-white" />
           <div className="mt-3"><ErrorNote error={error} /></div>
         </Section>
         {file && !job && <Section title="2. Match the columns" description={`${file.rows.length} rows in ${file.name}. Columns with a familiar name are already matched.`}>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{columns.map(([k, need]) => <Field key={k} label={words(k)} required={need}>{(p) => <Select {...p} value={map[k] ?? -1} onChange={(e) => setMap({ ...map, [k]: Number(e.target.value) })}><option value={-1}>Not in my file</option>{file.head.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}</Select>}</Field>)}</div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">{columns.map(({ key: k, required, help }) => <Field key={k} label={words(k)} hint={help} required={required}>{(p) => <Select {...p} value={map[k] ?? -1} onChange={(e) => setMap({ ...map, [k]: Number(e.target.value) })}><option value={-1}>Not in my file</option>{file.head.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}</Select>}</Field>)}</div>
           <div className="mt-5 space-y-4">{can(`${entity}:edit`) && (entity === 'customers' || can_see_cost) && <Checkbox label={`Update ${entity} that already exist`} hint={`Matched by ${entity === 'items' ? 'SKU' : 'code'}. Their details are replaced by the file. Otherwise they are skipped.`} checked={update} onChange={(e) => setUpdate(e.target.checked)} />}
-            {!!missing.length && <p className="text-amber-900">Still to match: {missing.map(([k]) => words(k)).join(', ')}</p>}<Button variant="primary" busy={busy} disabled={!!missing.length} onClick={check}>Check the rows</Button></div>
+            {!!missing.length && <p className="text-amber-900">Still to match: {missing.map((c) => words(c.key)).join(', ')}</p>}<Button variant="primary" busy={busy} disabled={!!missing.length} onClick={check}>Check the rows</Button></div>
         </Section>}
         {job && !done && <Section title="3. Check and confirm">
           <p className="text-base"><b>{job.counts.ok ?? 0}</b> new, <b>{job.counts.existing ?? 0}</b> already exist ({update ? 'will be updated' : 'will be skipped'}), <b>{job.counts.error ?? 0}</b> with problems (will be left out).</p>

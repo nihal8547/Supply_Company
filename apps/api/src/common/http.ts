@@ -24,7 +24,18 @@ export const page = z.strictObject({
   q: z.string().trim().max(100).optional(),
   page: z.coerce.number().int().min(1).max(10_000).default(1),
   size: z.coerce.number().int().min(1).max(100).default(25),
+  /** A column name, with "-" in front for the largest or latest first. */
+  sort: z.string().regex(/^-?[a-z_]{1,40}$/).optional(),
 });
+type Dir = 'asc' | 'desc';
+/** Turns the asked sort into an order the list allows; anything else gives the list's own order. The id keeps pages stable. */
+export function sorted<T extends object>(sort: string | undefined, allowed: Record<string, (d: Dir) => T>, fallback: T[]): (T | { id: Dir })[] {
+  const key = sort?.replace('-', '') ?? '';
+  const by = Object.hasOwn(allowed, key) ? allowed[key] : undefined;
+  return [...(by ? [by(sort!.startsWith('-') ? 'desc' : 'asc')] : fallback), { id: 'asc' }];
+}
+/** Sorts by the table's own columns. */
+export const columns = (...names: string[]) => Object.fromEntries(names.map((n) => [n, (d: Dir) => ({ [n]: d })])) as Record<string, (d: Dir) => object>;
 export const text = (max = 200) => z.string().trim().min(1, 'Required').max(max);
 export const optionalText = (max = 200) => z.string().trim().max(max).nullish().transform((v) => v || null);
 

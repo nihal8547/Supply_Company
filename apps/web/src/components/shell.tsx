@@ -1,20 +1,22 @@
 'use client';
-import { BarChart3, Bot, Building2, ChevronDown, ChevronLeft, ChevronRight, Home, Landmark, LayoutGrid, Menu, MessageSquare, Package, Plus, Search, Settings, ShoppingCart, ShoppingBag, Truck, Users, X, Zap, type LucideIcon } from 'lucide-react';
+import { BarChart3, Bot, Building2, ChevronDown, ChevronLeft, ChevronRight, Home, Landmark, LayoutGrid, Menu, MessageSquare, Package, Plus, Search, Settings, ShoppingCart, ShoppingBag, Truck, Users, Zap, type LucideIcon } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useMe } from './me';
-import { Button, cx, Dialog, Input } from './ui';
+import { cx, Dialog, Input, Sheet } from './ui';
 
 const ICONS: Record<string, LucideIcon> = { home: Home, crm: Users, sales: ShoppingBag, purchases: ShoppingCart, inventory: Package, van: Truck, accounts: Landmark, reports: BarChart3, ai: Bot, automation: Zap, settings: Settings, platform: Building2 };
+const PLATFORM_ICONS: Record<string, LucideIcon> = { Companies: Building2, Plans: LayoutGrid, Usage: BarChart3, Branding: Settings };
 const PLATFORM = { key: 'platform', name: 'Platform', items: ['Companies', 'Plans', 'Usage', 'Branding'].map((name) => ({ key: name, name, path: `/platform/${name.toLowerCase()}`, phase: 1 })) };
 
 /** Lists that the search box in the top bar can search. */
-const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'invoices', 'enquiries', 'price_lists'];
-const HAS_FORM = new Set(SEARCHABLE);
-const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'invoices']], ['CRM', ['enquiries', 'follow_ups', 'tasks']], ['Inventory', ['items', 'price_lists']]];
-const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list' };
+const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists'];
+/** Pages whose new record opens as a dialog instead of a page of its own. */
+const IN_DIALOG = new Set(['follow_ups', 'tasks']);
+const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];
+const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list', delivery_notes: 'Delivery note', suppliers: 'Supplier', purchase_orders: 'Purchase order', goods_receipts: 'Goods receipt', bills: 'Bill', transfers: 'Transfer', stock_counts: 'Stock count' };
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const me = useMe();
@@ -24,9 +26,10 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const groups = useMemo(() => (me.user.is_platform_admin ? [PLATFORM] : me.sidebar), [me]);
   const current = groups.find((g) => g.items.some((i) => path.startsWith(i.path)))?.key;
   const [open, setOpen] = useState<string | undefined>(current);
-  const [drawer, setDrawer] = useState(false);
+  /** What the bar at the bottom of a phone has opened: a group's pages, the whole menu or the list of new records. */
+  const [sheet, setSheet] = useState<string | null>(null);
   const [finder, setFinder] = useState(false);
-  useEffect(() => { setOpen(current); setDrawer(false); }, [current, path]);
+  useEffect(() => { setOpen(current); setSheet(null); }, [current, path]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setFinder(true); } };
     addEventListener('keydown', onKey);
@@ -37,18 +40,18 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const [small, setSmall] = useState(false);
   useEffect(() => { setSmall(localStorage.getItem('sidebar') === 'small'); }, []);
   const resize = (v: boolean) => { setSmall(v); localStorage.setItem('sidebar', v ? 'small' : 'full'); };
-  const newPath = (key: string, path: string) => (HAS_FORM.has(key) ? `${path}/new` : `${path}?new=1`);
+  const newPath = (key: string, path: string) => (IN_DIALOG.has(key) ? `${path}?new=1` : `${path}/new`);
   const quick = QUICK.map(([name, keys]) => [name, keys.flatMap((k) => me.pages.filter((p) => p.key === k && me.can(`${k}:create`)))] as const).filter(([, list]) => list.length);
+  // Van salesmen and others without sales or stock get their own two groups instead.
+  const tabs = ['sales', 'inventory', 'van', 'crm', 'purchases', 'accounts', 'reports'].flatMap((k) => groups.filter((g) => g.key === k)).slice(0, 2);
   const itemClass = (on: boolean) => cx('flex items-center rounded-md', on ? 'bg-brand font-medium text-white' : 'hover:bg-line/70');
 
   return (
     <div className="flex h-dvh">
-      {drawer && <button aria-label={t('Close')} className="fixed inset-0 z-20 bg-black/40 md:hidden" onClick={() => setDrawer(false)} />}
-      <aside className={cx('fixed inset-y-0 start-0 z-30 flex w-56 flex-col border-e border-line bg-side md:static', small && 'md:w-15', !drawer && 'max-md:hidden')}>
+      <aside className={cx('flex flex-col border-e border-line bg-side max-md:hidden print:hidden', small ? 'w-15' : 'w-56')}>
         <div className="flex h-13 shrink-0 items-center gap-2.5 px-4">
           {me.branding.logo_url ? <img src={me.branding.logo_url} alt="" className="size-7 rounded object-contain" /> : <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded bg-brand font-bold text-white">{me.branding.product_name[0]}</span>}
-          <span className={cx('truncate text-[15px] font-semibold', small && 'md:hidden')}>{me.branding.product_name}</span>
-          <Button variant="quiet" className="ms-auto md:hidden" aria-label={t('Close')} onClick={() => setDrawer(false)}><X size={18} /></Button>
+          <span className={cx('truncate text-[15px] font-semibold', small && 'hidden')}>{me.branding.product_name}</span>
         </div>
         <nav aria-label="Main" className="flex-1 overflow-y-auto px-2 py-2">
           {groups.map((g) => {
@@ -56,27 +59,26 @@ export function Shell({ children }: { children: React.ReactNode }) {
             const isOpen = open === g.key;
             return (
               <div key={g.key} className="mb-0.5">
-                <button aria-expanded={isOpen} title={small ? t(g.name) : undefined} onClick={() => { if (small && innerWidth >= 768) { resize(false); setOpen(g.key); } else setOpen(isOpen ? undefined : g.key); }} className={cx('flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.75 hover:bg-line/70', current === g.key && (small ? 'bg-line/70' : 'font-semibold'))}>
-                  <ChevronRight size={13} className={cx('shrink-0 text-muted transition-transform rtl:rotate-180', isOpen && 'rotate-90 rtl:rotate-90', small && 'md:hidden')} /><Icon size={16} className={cx('shrink-0', current === g.key ? 'text-brand' : 'text-muted')} /><span className={cx(small && 'md:hidden')}>{t(g.name)}</span>
+                <button aria-expanded={isOpen} title={small ? t(g.name) : undefined} onClick={() => { if (small) { resize(false); setOpen(g.key); } else setOpen(isOpen ? undefined : g.key); }} className={cx('flex w-full items-center gap-2.5 rounded-md px-2.5 py-1.75 hover:bg-line/70', current === g.key && (small ? 'bg-line/70' : 'font-semibold'))}>
+                  <ChevronRight size={13} className={cx('shrink-0 text-muted transition-transform rtl:rotate-180', isOpen && 'rotate-90 rtl:rotate-90', small && 'hidden')} /><Icon size={16} className={cx('shrink-0', current === g.key ? 'text-brand' : 'text-muted')} /><span className={cx(small && 'hidden')}>{t(g.name)}</span>
                 </button>
-                {isOpen && <ul className={cx('mt-0.5 mb-1.5 space-y-px', small && 'md:hidden')}>{g.items.map((i) => { const on = path === i.path || path.startsWith(`${i.path}/`); const add = ONE[i.key] && me.can(`${i.key}:create`); return (
+                {isOpen && <ul className={cx('mt-0.5 mb-1.5 space-y-px', small && 'hidden')}>{g.items.map((i) => { const on = path === i.path || path.startsWith(`${i.path}/`); const add = ONE[i.key] && me.can(`${i.key}:create`); return (
                   <li key={i.key} className={cx('group/item', itemClass(on))}><Link href={i.path} aria-current={on ? 'page' : undefined} className="min-w-0 flex-1 truncate py-1.5 ps-11.5">{t(i.name)}</Link>
                     {add && <Link href={newPath(i.key, i.path)} aria-label={`New ${ONE[i.key]!.toLowerCase()}`} title={`New ${ONE[i.key]!.toLowerCase()}`} className={cx('me-1.5 rounded p-0.5', on ? 'hover:bg-white/20' : 'text-brand opacity-0 group-hover/item:opacity-100 focus-visible:opacity-100')}><Plus size={14} /></Link>}</li>); })}</ul>}
               </div>
             );
           })}
         </nav>
-        <button aria-label={small ? 'Widen the menu' : 'Narrow the menu'} onClick={() => resize(!small)} className="hidden h-9 shrink-0 place-items-center border-t border-line text-muted hover:bg-line/70 md:grid">{small ? <ChevronRight size={16} className="rtl:rotate-180" /> : <ChevronLeft size={16} className="rtl:rotate-180" />}</button>
+        <button aria-label={small ? 'Widen the menu' : 'Narrow the menu'} onClick={() => resize(!small)} className="h-9 shrink-0 place-items-center border-t border-line text-muted hover:bg-line/70 grid">{small ? <ChevronRight size={16} className="rtl:rotate-180" /> : <ChevronLeft size={16} className="rtl:rotate-180" />}</button>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <div className="flex h-13 shrink-0 items-center gap-2 border-b border-line bg-side px-3 md:px-4">
-          <Button variant="quiet" className="md:hidden" aria-label="Menu" onClick={() => setDrawer(true)}><Menu size={20} /></Button>
+        <div className="flex h-13 shrink-0 items-center gap-2 border-b border-line bg-side px-3 md:px-4 print:hidden">
           <Suspense><TopSearch /></Suspense>
           <span className="ms-auto" />
           <span className="max-w-48 truncate max-md:hidden">{me.company?.name ?? t('Platform')}</span>
-          {!!quick.length && <details className="menu relative" onClick={(e) => { if ((e.target as HTMLElement).closest('a')) e.currentTarget.open = false; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
-            <summary aria-label="Create new" title="Create new" className="mx-1.5 grid size-7.5 place-items-center rounded-md bg-brand text-white hover:bg-brand-dark"><Plus size={18} /></summary>
-            <div className="absolute end-0 z-40 mt-2 flex w-max max-w-[92vw] flex-wrap gap-x-8 gap-y-4 rounded-md border border-line bg-white p-5 shadow-lg">{quick.map(([name, list]) => <div key={name} className="min-w-32"><p className="mb-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{t(name)}</p>{list.map((p) => <Link key={p.key} href={newPath(p.key, p.path)} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-brand hover:text-white"><Plus size={13} />{ONE[p.key]}</Link>)}</div>)}</div>
+          {!!quick.length && <details className="menu relative max-md:hidden" onClick={(e) => { if ((e.target as HTMLElement).closest('a')) e.currentTarget.open = false; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
+            <summary aria-label={t('Create new')} title={t('Create new')} className="mx-1.5 grid size-7.5 place-items-center rounded-md bg-brand text-white hover:bg-brand-dark"><Plus size={18} /></summary>
+            <div className="absolute end-0 z-40 mt-2 flex w-max max-w-[92vw] flex-wrap gap-x-8 gap-y-4 rounded-md border border-line bg-white p-5 shadow-lg">{quick.map(([name, list]) => <div key={name} className="min-w-32"><p className="mb-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{t(name)}</p>{list.map((p) => <Link key={p.key} href={newPath(p.key, p.path)} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-brand hover:text-white"><Plus size={13} />{t(ONE[p.key]!)}</Link>)}</div>)}</div>
           </details>}
           {me.can('company:view') && <Link href="/company" aria-label={t('Settings')} title={t('Settings')} className="rounded-md max-sm:hidden p-1.5 text-muted hover:bg-line/70 hover:text-ink"><Settings size={18} /></Link>}
           <button aria-label={t('Go to page')} title={`${t('Go to page')} (Ctrl K)`} onClick={() => setFinder(true)} className="rounded-md max-sm:hidden p-1.5 text-muted hover:bg-line/70 hover:text-ink"><LayoutGrid size={18} /></button>
@@ -90,11 +92,31 @@ export function Shell({ children }: { children: React.ReactNode }) {
           </details>
         </div>
         <main className="flex-1 overflow-y-auto">{children}</main>
+        <nav aria-label={t('Main')} className="flex shrink-0 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] md:hidden print:hidden">
+          {me.user.is_platform_admin ? PLATFORM.items.map((i) => <Tab key={i.key} icon={PLATFORM_ICONS[i.key]!} label={t(i.name)} on={path.startsWith(i.path)} href={i.path} />) : <>
+            <Tab icon={Home} label={t('Home')} on={path.startsWith('/dashboard') && !sheet} href="/dashboard" />
+            {tabs[0] && <Tab icon={ICONS[tabs[0].key]!} label={t(tabs[0].name)} on={current === tabs[0].key} onClick={() => setSheet(tabs[0]!.key)} />}
+            {!!quick.length && <button aria-label={t('Create new')} onClick={() => setSheet('new')} className="grid flex-1 place-items-center"><span className="grid size-11 place-items-center rounded-full bg-brand text-white"><Plus size={22} /></span></button>}
+            {tabs[1] && <Tab icon={ICONS[tabs[1].key]!} label={t(tabs[1].name)} on={current === tabs[1].key} onClick={() => setSheet(tabs[1]!.key)} />}
+            <Tab icon={Menu} label={t('Menu')} on={!!current && current !== 'home' && !tabs.some((g) => g.key === current)} onClick={() => setSheet('menu')} /></>}
+        </nav>
       </div>
+      {sheet && <Sheet title={sheet === 'new' ? t('Create new') : sheet === 'menu' ? t('Menu') : t(groups.find((g) => g.key === sheet)?.name ?? '')} onClose={() => setSheet(null)}>
+        {sheet === 'new' ? quick.map(([name, list]) => <SheetGroup key={name} name={t(name)}>{list.map((p) => <SheetLink key={p.key} href={newPath(p.key, p.path)} onClick={() => setSheet(null)}><Plus size={15} className="text-brand" />{t(ONE[p.key]!)}</SheetLink>)}</SheetGroup>)
+          : groups.filter((g) => sheet === 'menu' || g.key === sheet).map((g) => <SheetGroup key={g.key} name={sheet === 'menu' ? t(g.name) : undefined}>{g.items.map((i) => <SheetLink key={i.key} href={i.path} on={path === i.path || path.startsWith(`${i.path}/`)} onClick={() => setSheet(null)}>{t(i.name)}</SheetLink>)}</SheetGroup>)}
+      </Sheet>}
       {finder && <Finder onClose={() => setFinder(false)} pages={me.user.is_platform_admin ? PLATFORM.items : me.pages} />}
     </div>
   );
 }
+
+function Tab({ icon: Icon, label, on, href, onClick }: { icon: LucideIcon; label: string; on: boolean; href?: string; onClick?: () => void }) {
+  const className = cx('flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 pt-2 pb-1.5 text-[11px]', on ? 'font-medium text-brand' : 'text-muted');
+  const body = <><Icon size={21} /><span className="max-w-full truncate">{label}</span></>;
+  return href ? <Link href={href} aria-current={on ? 'page' : undefined} className={className}>{body}</Link> : <button aria-haspopup="dialog" onClick={onClick} className={className}>{body}</button>;
+}
+const SheetGroup = ({ name, children }: { name?: string; children: React.ReactNode }) => <section className="mb-4 last:mb-0">{name && <h3 className="mb-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{name}</h3>}<div className="grid grid-cols-2 gap-2">{children}</div></section>;
+const SheetLink = ({ on, ...p }: React.ComponentProps<typeof Link> & { on?: boolean }) => <Link {...p} aria-current={on ? 'page' : undefined} className={cx('flex min-h-11 items-center gap-2 rounded-md border px-3 py-2', on ? 'border-brand bg-brand-soft font-medium' : 'border-line')} />;
 
 /** Searches one list at a time: the one on screen, or another chosen from the arrow. Pressing / jumps here. */
 function TopSearch() {

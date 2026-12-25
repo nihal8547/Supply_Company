@@ -8,7 +8,7 @@ export function visible(me: Ctx, owner: 'salesman_id' | 'assigned_to' | null = '
   return and;
 }
 
-const COST = new Set(['unit_cost', 'average_cost', 'purchase_price', 'margin_percent', 'below_cost']);
+const COST = new Set(['unit_cost', 'average_cost', 'purchase_price', 'margin_percent', 'below_cost', 'landed_cost', 'stock_value']);
 /** Removes cost and margin at any depth for people who may not see them. */
 export function hideCost<T>(me: Ctx, value: T): T {
   if (me.canSeeCost) return value;
@@ -19,3 +19,5 @@ export const day = (d: string | Date = new Date()) => new Date(typeof d === 'str
 /** Today's date where the company is, not where the server is. */
 export const today = (timezone: string) => day(new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date()));
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
+/** Documents that belong to a warehouse instead of a branch. */
+export const inBranch = (me: Ctx) => (me.branchIds.length ? { warehouses: { OR: [{ branch_id: { in: me.branchIds } }, { branch_id: null }] } } : {});

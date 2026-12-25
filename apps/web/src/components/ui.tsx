@@ -1,6 +1,6 @@
 'use client';
-import { Check, ChevronDown, Copy, X } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Copy, X } from 'lucide-react';
+import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { api, ApiError } from '@/lib/api';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
@@ -8,6 +8,7 @@ export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Bool
 const plain = 'border border-control bg-side hover:bg-line/60';
 /** Links that look like buttons. */
 export const linkButton = `inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-md px-3 font-medium ${plain}`;
+export const buttonLink = `inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-md px-3 font-medium ${plain}`;
 export const primaryLink = 'inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-md bg-brand px-3 font-medium text-white hover:bg-brand-dark';
 
 export function Button({ variant = 'plain', className, busy, ...p }: ComponentProps<'button'> & { variant?: 'primary' | 'plain' | 'danger' | 'quiet'; busy?: boolean }) {
@@ -65,8 +66,21 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
 }
 /** Small capital headings on a tinted row, the same on every table. */
 export const thead = 'border-y border-line bg-side text-[11px] tracking-wide text-muted uppercase [&_th]:whitespace-nowrap';
-export function Table({ head, children }: { head: string[]; children: ReactNode }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-max text-start"><thead className={thead}><tr>{head.map((h, i) => <th key={i} scope="col" className="px-5 py-2 text-start font-semibold">{h}</th>)}</tr></thead><tbody className="divide-y divide-line">{children}</tbody></table></div>;
+export interface Sorting { value: string; set: (sort: string) => void }
+/** A heading that sorts by its column: once for the smallest or earliest first, again for the other way. */
+export function SortHead({ label, by, sort }: { label: string; by?: string; sort?: Sorting }) {
+  if (!by || !sort) return label;
+  const on = sort.value.replace('-', '') === by;
+  const down = on && sort.value.startsWith('-');
+  return <button type="button" onClick={() => sort.set(on && !down ? `-${by}` : by)} className={cx('group/sort inline-flex items-center gap-1 font-semibold tracking-wide uppercase hover:text-ink', on && 'text-ink')}>{label}{on ? (down ? <ArrowDown size={12} /> : <ArrowUp size={12} />) : <ArrowUpDown size={12} className="opacity-0 group-hover/sort:opacity-60 group-focus-visible/sort:opacity-60" />}</button>;
+}
+export const ariaSort = (by: string | undefined, sort?: Sorting) => (by && sort && sort.value.replace('-', '') === by ? (sort.value.startsWith('-') ? 'descending' : 'ascending') : undefined);
+/** Headings may name the column the server sorts by. On phones every row becomes a card that repeats the headings, unless `scroll` keeps the table. */
+export function Table({ head, sort, scroll, children }: { head: (string | [label: string, by: string])[]; sort?: Sorting; scroll?: boolean; children: ReactNode }) {
+  const heads = head.map((h) => (typeof h === 'string' ? ([h, undefined] as const) : h));
+  const rows = scroll ? children : Children.map(children, (row) => isValidElement<{ children?: ReactNode }>(row) && row.type === 'tr'
+    ? cloneElement(row, {}, Children.toArray(row.props.children).map((c, i) => (isValidElement<{ colSpan?: number; 'data-label'?: string }>(c) && !c.props.colSpan ? cloneElement(c, { 'data-label': heads[i]?.[0] || undefined }) : c))) : row);
+  return <div className="overflow-x-auto"><table className={cx('w-full text-start', scroll ? 'min-w-max' : 'cards md:min-w-max')}><thead className={thead}><tr>{heads.map(([h, by], i) => <th key={i} scope="col" aria-sort={ariaSort(by, sort)} className="px-5 py-2 text-start font-semibold"><SortHead label={h} by={by} sort={sort} /></th>)}</tr></thead><tbody className="divide-y divide-line">{rows}</tbody></table></div>;
 }
 export const Td = ({ className, ...p }: ComponentProps<'td'>) => <td {...p} className={cx(!/(^|\s)px-/.test(className ?? '') && 'px-5', 'py-3 align-middle', className)} />;
 export function Pager({ page, size, total, onPage, t }: { page: number; size: number; total: number; onPage: (p: number) => void; t: (s: string) => string }) {
@@ -81,6 +95,16 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   return (
     <dialog ref={ref} onClose={onClose} aria-label={title} className={cx('m-auto max-h-[92dvh] w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-white p-0 shadow-xl backdrop:bg-black/50', wide ? 'max-w-4xl' : 'max-w-lg', 'stack')}>
       <div className="flex max-h-[92dvh] flex-col"><div className="flex items-center border-b border-line py-3 ps-5 pe-3"><h2 className="me-auto text-base font-semibold">{title}</h2><Button variant="quiet" aria-label="Close" onClick={onClose}><X size={18} /></Button></div><div className="overflow-y-auto p-5">{children}</div></div>
+    </dialog>
+  );
+}
+/** Slides up from the bottom of a phone, within reach of the thumb. */
+export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
+  return (
+    <dialog ref={ref} onClose={onClose} onClick={(e) => { if (e.target === e.currentTarget) onClose(); }} aria-label={title} className="mx-0 mt-auto mb-0 max-h-[80dvh] w-full max-w-none overflow-hidden rounded-t-2xl bg-white p-0 shadow-xl backdrop:bg-black/50">
+      <div className="flex max-h-[80dvh] flex-col"><div className="flex items-center border-b border-line py-2 ps-5 pe-3"><h2 className="me-auto text-base font-semibold">{title}</h2><Button variant="quiet" aria-label="Close" onClick={onClose}><X size={20} /></Button></div><div className="overflow-y-auto p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">{children}</div></div>
     </dialog>
   );
 }
@@ -138,11 +162,20 @@ export function Menu({ label, bare, children }: { label: ReactNode; bare?: boole
 export const Fact = ({ label, children }: { label: string; children?: ReactNode }) => (children === null || children === undefined || children === '' || children === false ? null : <div><dt className="text-xs text-muted">{label}</dt><dd className="mt-0.5 break-words">{children}</dd></div>);
 
 /** Heading of an open record: title, close button, and one strip with everything that can be done with it. */
+/** Why the second step of "save and post" failed: the draft is saved, so its page opens and says what is left to do. */
+let carried: Error | null = null;
+export const carry = (e: Error) => { carried = e; };
+function Carried() {
+  const [error, setError] = useState<Error | null>(() => { const e = carried; carried = null; return e; });
+  useEffect(() => { if (!error) return; const done = () => setError(null); addEventListener('click', done); return () => removeEventListener('click', done); }, [error]);
+  return error && <div className="px-5 py-3"><ErrorNote error={new Error(`Saved as a draft. ${error.message}`)} /></div>;
+}
 export function RecordHeader({ title, sub, onClose, children }: { title: ReactNode; sub?: ReactNode; onClose: () => void; children?: ReactNode }) {
   return (
     <header className="sticky top-0 z-10 bg-white">
       <div className="flex min-h-15 items-center gap-3 px-5 py-2.5"><div className="me-auto min-w-0">{sub && <p className="text-xs text-muted">{sub}</p>}<h1 className="truncate text-lg font-semibold">{title}</h1></div><Button variant="quiet" aria-label="Close" className="max-lg:hidden" onClick={onClose}><X size={19} /></Button></div>
       {children && <div className="strip">{children}</div>}
+      <Carried />
     </header>
   );
 }

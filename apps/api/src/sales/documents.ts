@@ -1,16 +1,19 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { activeRules } from '../approvals/approvals.controller.js';
-import { decide } from '../approvals/engine.js';
+import { decide, mayApprove } from '../approvals/engine.js';
 import type { Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { optionalText, page } from '../common/http.js';
+import { columns, optionalText, page, sorted } from '../common/http.js';
+import { history, letterhead, link, related } from '../common/links.js';
 import { nextNumber } from '../common/numbers.js';
 import { addDays, contains, day, hideCost, today, visible } from '../common/scope.js';
 import { creditPosition } from '../crm/customers.controller.js';
 import { Db, Prisma, type Tx } from '../db.js';
+import { base, issue, levels, undo, warehouseFor } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
-import { post, reverse } from '../ledger/ledger.js';
+import { post, reverse, type Entry } from '../ledger/ledger.js';
+import { PurchaseOrders } from '../purchases/orders.js';
 import { priceLines, type LineInput, type Priced } from './pricing.js';
 
 export type SalesDoc = 'quotation' | 'sales_order' | 'invoice';
@@ -25,17 +28,17 @@ const line = z.strictObject({ item_id: z.uuid(), unit_id: z.uuid(), description:
 export const docInput = z.strictObject({
   customer_id: z.uuid('Choose a customer'), doc_date: z.iso.date().optional(), branch_id: z.uuid().nullish(), salesman_id: z.uuid().nullish(), notes: optionalText(2000), terms: optionalText(5000),
   lines: z.array(line).min(1, 'Add at least one item').max(300),
-  valid_until: z.iso.date().nullish(), enquiry_id: z.uuid().nullish(), customer_reference: optionalText(100), delivery_date: z.iso.date().nullish(), due_date: z.iso.date().nullish(),
+  valid_until: z.iso.date().nullish(), enquiry_id: z.uuid().nullish(), customer_reference: optionalText(100), delivery_date: z.iso.date().nullish(), due_date: z.iso.date().nullish(), warehouse_id: z.uuid().nullish(),
 });
 export type DocInput = z.infer<typeof docInput>;
 export const calcInput = z.strictObject({ customer_id: z.uuid().nullish(), doc_date: z.iso.date().optional(), lines: z.array(line).max(300) });
-export const listDocs = page.extend({ status: z.string().max(30).optional(), customer_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
+export const listDocs = page.extend({ status: z.string().max(30).optional(), customer_id: z.uuid().optional(), salesman_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 
 /** The columns every sales document has. The three Prisma models differ only outside these. */
 interface Doc {
   id: string; number: string; status: string; doc_date: Date; customer_id: string; branch_id: string | null; salesman_id: string | null; currency: string; total: Prisma.Decimal; tax_total: Prisma.Decimal;
   created_by: string | null; margin_percent?: Prisma.Decimal | null; valid_until?: Date | null; version?: number; quotation_id?: string | null; sales_order_id?: string | null; enquiry_id?: string | null;
-  notes: string | null; terms: string | null; customer_reference?: string | null; due_date?: Date; amount_paid?: Prisma.Decimal; deleted_at: Date | null; ai_generated: boolean; [key: string]: unknown;
+  notes: string | null; terms: string | null; customer_reference?: string | null; due_date?: Date; amount_paid?: Prisma.Decimal; warehouse_id?: string | null; delivery_note_id?: string | null; deleted_at: Date | null; ai_generated: boolean; [key: string]: unknown;
 }
 interface Model {
   findFirst(a: object): Promise<Doc | null>; findMany(a: object): Promise<Doc[]>; count(a: object): Promise<number>; create(a: object): Promise<Doc>; update(a: object): Promise<Doc>; deleteMany(a: object): Promise<unknown>; createMany(a: object): Promise<unknown>;
@@ -44,7 +47,7 @@ const model = (tx: Tx, name: string) => (tx as unknown as Record<string, Model>)
 
 @Injectable()
 export class SalesDocuments {
-  constructor(private readonly db: Db) {}
+  constructor(private readonly db: Db, private readonly purchases: PurchaseOrders) {}
 
   private async settings(tx: Tx) {
     const s = await tx.company_settings.findFirstOrThrow({ include: { currencies: true } });
@@ -71,13 +74,13 @@ export class SalesDocuments {
     const d = SALES[type];
     const overdue = q.status === 'overdue' && type === 'invoice';
     const where = (tx: Tx, now: Date) => ({
-      AND: visible(me), customer_id: q.customer_id, status: overdue ? 'posted' : q.status,
+      AND: visible(me), customer_id: q.customer_id, salesman_id: q.salesman_id, status: overdue ? 'posted' : q.status,
       doc_date: { gte: q.from ? day(q.from) : undefined, lte: q.to ? day(q.to) : undefined }, ...(overdue && { due_date: { lt: now }, amount_paid: { lt: tx.invoices.fields.total } }),
       ...(q.q && { OR: [{ number: contains(q.q) }, { customers: { name: contains(q.q) } }] }),
     });
     return this.db.tenant(me.companyId, async (tx) => {
       const filter = where(tx, (await this.settings(tx)).today);
-      const rows = await model(tx, d.table).findMany({ where: filter, orderBy: [{ doc_date: 'desc' }, { created_at: 'desc' }], skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } } } });
+      const rows = await model(tx, d.table).findMany({ where: filter, orderBy: sorted<object>(q.sort, { ...columns('number', 'doc_date', 'status', 'total', ...(type === 'invoice' ? ['due_date', 'amount_paid'] : type === 'quotation' ? ['valid_until'] : ['delivery_date'])), customer: (x) => ({ customers: { name: x } }) }, [{ doc_date: 'desc' }, { created_at: 'desc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } } } });
       return hideCost(me, { total: await model(tx, d.table).count({ where: filter }), rows: rows.map(({ customers, ...r }) => ({ ...r, customer: (customers as { name: string }).name })) });
     });
   }
@@ -85,31 +88,26 @@ export class SalesDocuments {
   one(me: Ctx, type: SalesDoc, id: string) {
     return this.db.tenant(me.companyId, async (tx) => hideCost(me, {
       ...(await this.full(tx, me, type, id)),
-      company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId }, select: { name: true, address: true, phone: true, email: true, cr_number: true, tax_number: true, logo_url: true } }),
+      company: await letterhead(tx, me),
     }));
   }
 
   async full(tx: Tx, me: Ctx, type: SalesDoc, id: string) {
     const d = SALES[type];
     const doc = await this.load(tx, me, type, id);
-    const lines = await (tx as any)[d.items].findMany({ where: { [d.parent]: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { sku: true, name_ar: true } } } });
+    const lines = await (tx as any)[d.items].findMany({ where: { [d.parent]: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { sku: true, name_ar: true, track_stock: true } } } });
     const customer = await tx.customers.findUniqueOrThrow({ where: { id: doc.customer_id }, include: { addresses: { where: { is_default: true }, take: 1 } } });
-    const links = await tx.document_links.findMany({ where: { OR: [{ from_type: type, from_id: id }, { to_type: type, to_id: id }] } });
-    const related = [];
-    for (const l of links) {
-      const other = l.from_id === id ? { type: l.to_type, id: l.to_id } : { type: l.from_type, id: l.from_id };
-      const def = other.type === 'enquiry' ? { table: 'enquiries', module: 'enquiries' } : SALES[other.type as SalesDoc];
-      if (!def || !me.permissions.has(`${def.module}:view`)) continue;
-      const row = await model(tx, def.table).findFirst({ where: { id: other.id, AND: visible(me, other.type === 'enquiry' ? 'assigned_to' : 'salesman_id', other.type !== 'enquiry') } });
-      if (row) related.push({ ...other, number: row.number, status: row.status });
-    }
+    const warehouse = doc.warehouse_id ? await tx.warehouses.findUnique({ where: { id: doc.warehouse_id }, select: { name: true } }) : null;
+    // What an open order can be served from: everything in stock that other orders did not claim.
+    const open = type === 'sales_order' && me.modules.has('stock') && ['approved', 'partially_delivered', 'invoiced'].includes(doc.status);
+    const have = open ? await levels(tx, lines.flatMap((l: any) => l.item_id ?? [])) : null;
+    const missing = (l: any) => { const h = have?.get(l.item_id); const need = l.quantity.minus(l.delivered_quantity).mul(l.unit_factor); return h && l.items?.track_stock ? Prisma.Decimal.max(0, Prisma.Decimal.min(need, h.reserved.minus(h.on_hand))) : null; };
     const approval = await tx.approvals.findFirst({ where: { document_type: type, document_id: id }, orderBy: { created_at: 'desc' }, include: { users_approvals_company_id_decided_byTousers: { select: { name: true } }, approval_rules: { select: { name: true } } } });
-    const history = await tx.audit_logs.findMany({ where: { entity_type: type, entity_id: id }, orderBy: { created_at: 'desc' }, take: 50, select: { id: true, created_at: true, user_name: true, summary: true } });
     let canDecide = approval?.status === 'pending' && me.permissions.has('approvals:approve');
-    if (approval && canDecide) try { this.mayApprove(me, type, approval); } catch { canDecide = false; }
+    if (approval && canDecide) try { mayApprove(me, SALES[type].module, approval); } catch { canDecide = false; }
     return {
       ...doc, customer: { id: customer.id, name: customer.name, name_ar: customer.name_ar, phone: customer.phone, email: customer.email, tax_number: customer.tax_number, address: customer.addresses[0]?.line1 ?? null, document_language: customer.document_language },
-      lines: lines.map(({ units, items, ...l }: any) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null })), related, history,
+      lines: lines.map(({ units, items, ...l }: any) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null, ...(have && { missing: missing({ ...l, items }) }) })), warehouse: warehouse?.name ?? null, related: await related(tx, me, type, id), history: await history(tx, type, id),
       approval: approval && { id: approval.id, can_decide: canDecide, status: approval.status, reason: approval.reason, note: approval.decision_note, decided_by: approval.users_approvals_company_id_decided_byTousers?.name ?? null, rule: approval.approval_rules?.name ?? null },
     };
   }
@@ -121,7 +119,7 @@ export class SalesDocuments {
       const d = SALES[type];
       if (doc.status !== 'draft') throw new ConflictException(`Only a draft can be changed. This ${d.name.toLowerCase()} is ${doc.status.replaceAll('_', ' ')}.`);
       if (doc.quotation_id || doc.sales_order_id) await this.checkSource(tx, type, doc, b);
-      const { data, priced } = await this.prepare(tx, me, type, b);
+      const { data, priced } = await this.prepare(tx, me, type, b, doc);
       if (type === 'invoice') await this.returnInvoiced(tx, id);
       const after = await model(tx, d.table).update({ where: { id }, data });
       await model(tx, d.items).deleteMany({ where: { [d.parent]: id } });
@@ -139,7 +137,7 @@ export class SalesDocuments {
     if (b.lines.some((l) => l.sales_order_item_id && !allowed.has(l.sales_order_item_id))) throw new BadRequestException('A line belongs to another order');
   }
 
-  private async prepare(tx: Tx, me: Ctx, type: SalesDoc, b: DocInput) {
+  private async prepare(tx: Tx, me: Ctx, type: SalesDoc, b: DocInput, before?: Doc) {
     const s = await this.settings(tx);
     const customer = await tx.customers.findFirst({ where: { id: b.customer_id, AND: visible(me) } });
     if (!customer) throw new BadRequestException('Choose a customer');
@@ -150,19 +148,20 @@ export class SalesDocuments {
     const branch_id = b.branch_id ?? customer.branch_id ?? null;
     if (me.branchIds.length && branch_id && !me.branchIds.includes(branch_id)) throw new ForbiddenException('You do not work in this branch');
     const { lines: _, max_discount: __, below_cost: ___, margin_percent, ...totals } = priced;
-    const base = { customer_id: customer.id, doc_date, branch_id, salesman_id, currency: s.currency, notes: b.notes, ...totals };
+    const warehouse_id = type !== 'quotation' && me.modules.has('stock') ? await warehouseFor(tx, me, b.warehouse_id ?? before?.warehouse_id, branch_id) : null;
+    const shared = { customer_id: customer.id, doc_date, branch_id, salesman_id, currency: s.currency, notes: b.notes, ...totals };
     const due = b.due_date ? day(b.due_date) : addDays(doc_date, customer.payment_terms_days);
     const valid = b.valid_until ? day(b.valid_until) : addDays(doc_date, s.quotation_valid_days);
     if (type === 'invoice' && due < doc_date) throw new BadRequestException('The due date is before the invoice date');
     if (type === 'quotation' && valid < doc_date) throw new BadRequestException('The valid-until date is before the quotation date');
     const data =
-      type === 'quotation' ? { ...base, margin_percent, valid_until: valid, enquiry_id: b.enquiry_id, terms: b.terms ?? s.quotation_terms }
-      : type === 'sales_order' ? { ...base, margin_percent, customer_reference: b.customer_reference, delivery_date: b.delivery_date ? day(b.delivery_date) : null, terms: b.terms }
-      : { ...base, due_date: due, terms: b.terms ?? s.invoice_terms };
+      type === 'quotation' ? { ...shared, margin_percent, valid_until: valid, enquiry_id: b.enquiry_id, terms: b.terms ?? s.quotation_terms }
+      : type === 'sales_order' ? { ...shared, warehouse_id, margin_percent, customer_reference: b.customer_reference, delivery_date: b.delivery_date ? day(b.delivery_date) : null, terms: b.terms }
+      : { ...shared, warehouse_id, due_date: due, terms: b.terms ?? s.invoice_terms };
     return { data, priced, customer };
   }
 
-  private async create(tx: Tx, me: Ctx, type: SalesDoc, b: DocInput, extra: object = {}) {
+  async create(tx: Tx, me: Ctx, type: SalesDoc, b: DocInput, extra: object = {}) {
     const d = SALES[type];
     const { data, priced } = await this.prepare(tx, me, type, b);
     if (b.lines.some((l) => l.sales_order_item_id) && !('sales_order_id' in extra)) throw new BadRequestException('Make this invoice from the sales order');
@@ -172,7 +171,7 @@ export class SalesDocuments {
       const e = await tx.enquiries.findFirst({ where: { id: b.enquiry_id, AND: visible(me, 'assigned_to', false) } });
       if (!e) throw new BadRequestException('Enquiry not found');
       await tx.enquiries.update({ where: { id: e.id }, data: { status: 'quoted', customer_id: doc.customer_id } });
-      await this.link(tx, me, 'enquiry', e.id, type, doc.id);
+      await link(tx, me, 'enquiry', e.id, type, doc.id);
     }
     await audit(tx, me, 'create', type, doc.id, `Created ${d.name.toLowerCase()} ${doc.number}`);
     return doc;
@@ -198,61 +197,57 @@ export class SalesDocuments {
     const inv = await tx.invoices.findUnique({ where: { id: invoiceId }, select: { sales_order_id: true } });
     if (inv?.sales_order_id) await this.refreshOrder(tx, inv.sales_order_id);
   }
-  private async refreshOrder(tx: Tx, id: string) {
+  async refreshOrder(tx: Tx, id: string) {
     await tx.$executeRaw`UPDATE sales_orders o SET status = CASE
         WHEN NOT EXISTS (SELECT 1 FROM sales_order_items WHERE sales_order_id = o.id AND invoiced_quantity < quantity) THEN 'invoiced'
         WHEN NOT EXISTS (SELECT 1 FROM sales_order_items WHERE sales_order_id = o.id AND delivered_quantity < quantity) THEN 'delivered'
         WHEN EXISTS (SELECT 1 FROM sales_order_items WHERE sales_order_id = o.id AND delivered_quantity > 0) THEN 'partially_delivered' ELSE 'approved' END
       WHERE id = ${id}::uuid AND status IN ('approved','partially_delivered','delivered','invoiced')`;
   }
-  private link(tx: Tx, me: Ctx, from_type: string, from_id: string, to_type: string, to_id: string) {
-    return tx.document_links.create({ data: { company_id: me.companyId, created_by: me.userId, from_type, from_id, to_type, to_id } });
-  }
 
   /** Approve by rule, or send to a person. An invoice within the credit limit is posted at once. */
-  submit(me: Ctx, type: SalesDoc, id: string) {
-    return this.db.tenant(me.companyId, async (tx) => {
-      const d = SALES[type];
-      const doc = await this.load(tx, me, type, id, true);
-      if (doc.status !== 'draft') throw new ConflictException(`This ${d.name.toLowerCase()} was already submitted`);
-      const s = await this.settings(tx);
-      const customer = await tx.customers.findUniqueOrThrow({ where: { id: doc.customer_id } });
-      // Locks the customer, so two documents at the same moment cannot both use the last of the credit.
-      await tx.$queryRaw`SELECT 1 FROM customers WHERE id = ${customer.id}::uuid FOR UPDATE`;
-      const credit = await creditPosition(tx, customer.id);
-      const fromOrder = type === 'invoice' && !!doc.sales_order_id; // already checked, and already counted, with its order
-      const exposure = type === 'quotation' ? credit.owed : credit.owed.plus(credit.ordered).plus(fromOrder ? 0 : doc.total);
-      const lines: { line_total: Prisma.Decimal; unit_cost: Prisma.Decimal; quantity: Prisma.Decimal; discount_percent: Prisma.Decimal; unit_price: Prisma.Decimal }[] = await (tx as any)[d.items].findMany({ where: { [d.parent]: id } });
-      const roles = await tx.user_roles.findMany({ where: { user_id: doc.created_by ?? undefined }, select: { role_id: true } });
-      const facts = {
-        amount: doc.total.toString(), marginPercent: doc.margin_percent?.toString() ?? null, discountPercent: Prisma.Decimal.max(0, ...lines.map((l) => l.discount_percent)).toString(),
-        partyId: customer.id, partyGroup: customer.group_id, createdByKind: doc.ai_generated ? ('agent' as const) : ('user' as const), createdBy: doc.created_by, creatorRoles: roles.map((r) => r.role_id),
-        overCreditLimit: exposure.gt(customer.credit_limit) && (type !== 'invoice' || !fromOrder), belowCost: lines.some((l) => l.line_total.lt(l.unit_cost.mul(l.quantity))), aiUnsure: false,
-      };
-      const changed = type === 'invoice' ? await this.priceChanged(tx, doc) : false;
-      const decision =
-        type === 'invoice'
-          ? facts.overCreditLimit ? { approve: false as const, approverId: null, ruleId: null, reason: 'Over the credit limit' }
-            : changed ? { approve: false as const, approverId: null, ruleId: null, reason: 'Prices differ from the approved document' }
-            : !doc.quotation_id && !fromOrder && facts.belowCost ? { approve: false as const, approverId: null, ruleId: null, reason: 'Priced below cost' }
-            : { approve: true as const, ruleId: null, reason: 'Within the credit limit' }
-          : decide(s[d.setting as 'auto_approval_quotation'], await activeRules(tx, type), facts);
+  submit(me: Ctx, type: SalesDoc, id: string) { return this.db.tenant(me.companyId, (tx) => this.submitIn(tx, me, type, id)); }
+  async submitIn(tx: Tx, me: Ctx, type: SalesDoc, id: string) {
+    const d = SALES[type];
+    const doc = await this.load(tx, me, type, id, true);
+    if (doc.status !== 'draft') throw new ConflictException(`This ${d.name.toLowerCase()} was already submitted`);
+    const s = await this.settings(tx);
+    const customer = await tx.customers.findUniqueOrThrow({ where: { id: doc.customer_id } });
+    // Locks the customer, so two documents at the same moment cannot both use the last of the credit.
+    await tx.$queryRaw`SELECT 1 FROM customers WHERE id = ${customer.id}::uuid FOR UPDATE`;
+    const credit = await creditPosition(tx, customer.id);
+    const fromOrder = type === 'invoice' && !!doc.sales_order_id; // already checked, and already counted, with its order
+    const exposure = type === 'quotation' ? credit.owed : credit.owed.plus(credit.ordered).plus(fromOrder ? 0 : doc.total);
+    const lines: { line_total: Prisma.Decimal; unit_cost: Prisma.Decimal; quantity: Prisma.Decimal; discount_percent: Prisma.Decimal; unit_price: Prisma.Decimal }[] = await (tx as any)[d.items].findMany({ where: { [d.parent]: id } });
+    const roles = await tx.user_roles.findMany({ where: { user_id: doc.created_by ?? undefined }, select: { role_id: true } });
+    const facts = {
+      amount: doc.total.toString(), marginPercent: doc.margin_percent?.toString() ?? null, discountPercent: Prisma.Decimal.max(0, ...lines.map((l) => l.discount_percent)).toString(),
+      partyId: customer.id, partyGroup: customer.group_id, createdByKind: doc.ai_generated ? ('agent' as const) : ('user' as const), createdBy: doc.created_by, creatorRoles: roles.map((r) => r.role_id),
+      overCreditLimit: exposure.gt(customer.credit_limit) && (type !== 'invoice' || !fromOrder), belowCost: lines.some((l) => l.line_total.lt(l.unit_cost.mul(l.quantity))), aiUnsure: false,
+    };
+    const changed = type === 'invoice' ? await this.priceChanged(tx, doc) : false;
+    const decision =
+      type === 'invoice'
+        ? facts.overCreditLimit ? { approve: false as const, approverId: null, ruleId: null, reason: 'Over the credit limit' }
+          : changed ? { approve: false as const, approverId: null, ruleId: null, reason: 'Prices differ from the approved document' }
+          : !doc.quotation_id && !fromOrder && facts.belowCost ? { approve: false as const, approverId: null, ruleId: null, reason: 'Priced below cost' }
+          : { approve: true as const, ruleId: null, reason: 'Within the credit limit' }
+        : decide(s[d.setting as 'auto_approval_quotation'], await activeRules(tx, type), facts);
 
-      await tx.approvals.create({
-        data: {
-          company_id: me.companyId, created_by: me.userId, document_type: type, document_id: id, amount: doc.total, reason: decision.reason, rule_id: decision.ruleId,
-          requested_by_kind: facts.createdByKind, status: decision.approve ? 'approved' : 'pending', approver_id: decision.approve ? null : decision.approverId, decided_at: decision.approve ? new Date() : null,
-        },
-      });
-      if (decision.approve) {
-        await this.approved(tx, me, type, doc);
-        await audit(tx, me, 'approve', type, id, `${d.name} ${doc.number} ${type === 'invoice' ? 'posted' : 'approved automatically'}: ${decision.reason}`);
-      } else {
-        await model(tx, d.table).update({ where: { id }, data: { status: 'pending_approval' } });
-        await audit(tx, me, 'submit', type, id, `${d.name} ${doc.number} is waiting for approval: ${decision.reason}`);
-      }
-      return { status: decision.approve ? (type === 'invoice' ? 'posted' : 'approved') : 'pending_approval', reason: decision.reason };
+    await tx.approvals.create({
+      data: {
+        company_id: me.companyId, created_by: me.userId, document_type: type, document_id: id, amount: doc.total, reason: decision.reason, rule_id: decision.ruleId,
+        requested_by_kind: facts.createdByKind, status: decision.approve ? 'approved' : 'pending', approver_id: decision.approve ? null : decision.approverId, decided_at: decision.approve ? new Date() : null,
+      },
     });
+    if (decision.approve) {
+      await this.approved(tx, me, type, doc);
+      await audit(tx, me, 'approve', type, id, `${d.name} ${doc.number} ${type === 'invoice' ? 'posted' : 'approved automatically'}: ${decision.reason}`);
+    } else {
+      await model(tx, d.table).update({ where: { id }, data: { status: 'pending_approval' } });
+      await audit(tx, me, 'submit', type, id, `${d.name} ${doc.number} is waiting for approval: ${decision.reason}`);
+    }
+    return { status: decision.approve ? (type === 'invoice' ? 'posted' : 'approved') : 'pending_approval', reason: decision.reason };
   }
 
   private async priceChanged(tx: Tx, invoice: Doc) {
@@ -269,25 +264,74 @@ export class SalesDocuments {
     await model(tx, SALES[type].table).update({ where: { id: doc.id }, data: type === 'invoice' ? { status: 'posted', posted_at: new Date() } : { status: 'approved' } });
     if (type === 'invoice') {
       await post(tx, me, { date: doc.doc_date, memo: `Invoice ${doc.number}`, type, id: doc.id }, [
-        { account: 'receivable', debit: doc.total, customer_id: doc.customer_id }, { account: 'sales', credit: doc.total.minus(doc.tax_total) }, { account: 'tax_payable', credit: doc.tax_total },
+        { account: 'receivable', debit: doc.total, customer_id: doc.customer_id }, { account: 'sales', credit: doc.total.minus(doc.tax_total) }, { account: 'tax_payable', credit: doc.tax_total }, ...(await this.handOver(tx, me, doc)),
       ]);
     }
     // Same transaction as the change itself: a message can be neither lost nor sent for something that was not saved.
-    await tx.outbox_events.create({ data: { company_id: me.companyId, created_by: me.userId, event_type: `${type}.${type === 'invoice' ? 'posted' : 'approved'}`, payload: { id: doc.id, number: doc.number }, idempotency_key: `${type}:${doc.id}:approved` } });
+    // An order that was changed is approved again, and that is a new event.
+    const times = await tx.approvals.count({ where: { document_type: type, document_id: doc.id, status: 'approved' } });
+    await tx.outbox_events.create({ data: { company_id: me.companyId, created_by: me.userId, event_type: `${type}.${type === 'invoice' ? 'posted' : 'approved'}`, payload: { id: doc.id, number: doc.number }, idempotency_key: `${type}:${doc.id}:approved:${times}` } });
+  }
+
+  /**
+   * Goods sold without a delivery note leave stock when the invoice is posted. An order's goods wait for its delivery
+   * notes, unless that page is switched off.
+   */
+  private async handOver(tx: Tx, me: Ctx, doc: Doc): Promise<Entry[]> {
+    if (doc.delivery_note_id) return [];
+    const notes = me.modules.has('delivery_notes');
+    const out = [];
+    for (const l of await tx.invoice_items.findMany({ where: { invoice_id: doc.id }, orderBy: { line_no: 'asc' } })) {
+      let q = l.quantity;
+      if (l.sales_order_item_id) {
+        if (notes) continue;
+        const o = await tx.sales_order_items.findUniqueOrThrow({ where: { id: l.sales_order_item_id } });
+        q = Prisma.Decimal.max(0, Prisma.Decimal.min(q, o.invoiced_quantity.minus(o.delivered_quantity)));
+        if (q.gt(0)) await tx.sales_order_items.update({ where: { id: o.id }, data: { delivered_quantity: { increment: q } } });
+      }
+      if (l.item_id) out.push({ item_id: l.item_id, line: l.id, quantity: base(q, l.unit_factor) });
+    }
+    if (doc.sales_order_id) await this.refreshOrder(tx, doc.sales_order_id);
+    if (!me.modules.has('stock') || !doc.warehouse_id) return [];
+    const { total } = await issue(tx, me, doc.warehouse_id, out, { type: 'invoice', id: doc.id, reason: 'Sale' });
+    return [{ account: 'cogs', debit: total }, { account: 'inventory', credit: total }];
+  }
+  /** The opposite, when the invoice is voided. */
+  private async takeBack(tx: Tx, me: Ctx, doc: Doc) {
+    if (doc.delivery_note_id) return;
+    const moved = await tx.stock_movements.findMany({ where: { source_type: 'invoice', source_id: doc.id, quantity: { lt: 0 } } });
+    for (const l of await tx.invoice_items.findMany({ where: { invoice_id: doc.id, sales_order_item_id: { not: null } } })) {
+      const o = await tx.sales_order_items.findUniqueOrThrow({ where: { id: l.sales_order_item_id! } });
+      const noted = await tx.delivery_note_items.aggregate({ where: { sales_order_item_id: o.id, delivery_notes: { status: { in: ['dispatched', 'delivered'] } } }, _sum: { quantity: true } });
+      const byInvoice = o.delivered_quantity.minus(noted._sum.quantity ?? 0);
+      const mine = moved.length ? moved.filter((m) => m.source_line === l.id).reduce((n, m) => n.minus(m.quantity), new Prisma.Decimal(0)).div(l.unit_factor).toDecimalPlaces(4) : l.quantity;
+      const q = Prisma.Decimal.max(0, Prisma.Decimal.min(byInvoice, mine));
+      if (q.gt(0)) await tx.sales_order_items.update({ where: { id: o.id }, data: { delivered_quantity: { decrement: q } } });
+    }
+    if (moved.length) await undo(tx, me, 'invoice', doc.id, 'Void sale');
   }
 
   decide(me: Ctx, approvalId: string, approve: boolean, note: string | null) {
     return this.db.tenant(me.companyId, async (tx) => {
       await tx.$queryRaw`SELECT 1 FROM approvals WHERE id = ${approvalId}::uuid FOR UPDATE`;
       const a = await tx.approvals.findUnique({ where: { id: approvalId } });
-      if (!a || !(a.document_type in SALES)) throw new NotFoundException('Approval not found');
+      if (!a) throw new NotFoundException('Approval not found');
+      if (!approve && !note) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'note', message: 'Say why, so it can be corrected' }] });
+      if (a.document_type === 'purchase_order') {
+        if (a.status !== 'pending') throw new ConflictException('Someone already decided this');
+        mayApprove(me, 'purchase_orders', a);
+        await tx.approvals.update({ where: { id: a.id }, data: { status: approve ? 'approved' : 'rejected', decided_by: me.userId, decided_at: new Date(), decision_note: note } });
+        const number = await this.purchases.decided(tx, me, a.document_id, approve);
+        await audit(tx, me, approve ? 'approve' : 'reject', 'purchase_order', a.document_id, `${approve ? 'Approved' : 'Sent back'} purchase order ${number}${note ? `: ${note}` : ''}`);
+        return { ok: true };
+      }
+      if (!(a.document_type in SALES)) throw new NotFoundException('Approval not found');
       const type = a.document_type as SalesDoc;
       const d = SALES[type];
       if (a.status !== 'pending') throw new ConflictException('Someone already decided this');
-      this.mayApprove(me, type, a);
+      mayApprove(me, d.module, a);
       const doc = await this.load(tx, me, type, a.document_id, true);
       if (doc.status !== 'pending_approval') throw new ConflictException('This document is no longer waiting for approval');
-      if (!approve && !note) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'note', message: 'Say why, so it can be corrected' }] });
       await tx.approvals.update({ where: { id: a.id }, data: { status: approve ? 'approved' : 'rejected', decided_by: me.userId, decided_at: new Date(), decision_note: note } });
       if (approve) await this.approved(tx, me, type, doc);
       else await model(tx, d.table).update({ where: { id: doc.id }, data: { status: 'draft' } });
@@ -296,26 +340,22 @@ export class SalesDocuments {
     });
   }
 
-  mayApprove(me: Ctx, type: SalesDoc, a: { amount: Prisma.Decimal | null; approver_id: string | null }) {
-    if (!me.permissions.has(`${SALES[type].module}:approve`)) throw new ForbiddenException('You do not have permission to approve this');
-    if (a.approver_id && a.approver_id !== me.userId && !me.isOwner) throw new ForbiddenException('A rule gives this approval to someone else');
-    if (me.approveLimit !== null && a.amount?.gt(me.approveLimit)) throw new ForbiddenException(`You can approve up to ${me.approveLimit}`);
-  }
-
   approvals(me: Ctx) {
     return this.db.tenant(me.companyId, async (tx) => {
       const rows = await tx.approvals.findMany({ where: { status: 'pending' }, orderBy: { created_at: 'asc' }, take: 200, include: { users_approvals_company_id_approver_idTousers: { select: { name: true } } } });
       const result = [];
       for (const a of rows) {
-        const type = a.document_type as SalesDoc;
-        if (!SALES[type] || !me.permissions.has(`${SALES[type].module}:view`)) continue;
-        const doc = await model(tx, SALES[type].table).findFirst({ where: { id: a.document_id, AND: visible(me) }, include: { customers: { select: { name: true } } } });
+        const purchase = a.document_type === 'purchase_order';
+        const module = purchase ? 'purchase_orders' : SALES[a.document_type as SalesDoc]?.module;
+        if (!module || !me.permissions.has(`${module}:view`)) continue;
+        const party = purchase ? 'suppliers' : 'customers';
+        const doc = await model(tx, module).findFirst({ where: { id: a.document_id, AND: visible(me, purchase ? null : 'salesman_id') }, include: { [party]: { select: { name: true } } } });
         if (!doc) continue;
         let can = true;
-        try { this.mayApprove(me, type, a); } catch { can = false; }
+        try { mayApprove(me, module, a); } catch { can = false; }
         const by = doc.created_by ? await tx.users.findUnique({ where: { id: doc.created_by }, select: { name: true } }) : null;
         result.push({
-          id: a.id, type, module: SALES[type].module, document_id: doc.id, number: doc.number, party: (doc.customers as { name: string }).name, amount: a.amount, margin_percent: doc.margin_percent ?? null,
+          id: a.id, type: a.document_type, module, document_id: doc.id, number: doc.number, party: (doc[party] as { name: string }).name, amount: a.amount, margin_percent: doc.margin_percent ?? null,
           reason: a.reason, requested_at: a.created_at, requested_by: by?.name ?? null, by_ai: a.requested_by_kind === 'agent', approver: a.users_approvals_company_id_approver_idTousers?.name ?? null, can_decide: can,
         });
       }
@@ -327,12 +367,14 @@ export class SalesDocuments {
   mark(me: Ctx, type: SalesDoc, id: string, status: 'sent' | 'accepted' | 'rejected' | 'cancelled' | 'draft', reason: string | null) {
     const from: Record<string, string[]> =
       type === 'quotation' ? { sent: ['approved'], accepted: ['approved', 'sent'], rejected: ['approved', 'sent'], cancelled: ['draft', 'approved', 'sent', 'pending_approval'], draft: ['pending_approval'] }
-      : type === 'sales_order' ? { cancelled: ['draft', 'approved', 'pending_approval'], draft: ['pending_approval'] } : { draft: ['pending_approval'] };
+      : type === 'sales_order' ? { cancelled: ['draft', 'approved', 'pending_approval'], draft: ['pending_approval', 'approved'] } : { draft: ['pending_approval'] };
     return this.db.tenant(me.companyId, async (tx) => {
       const d = SALES[type];
       const doc = await this.load(tx, me, type, id, true);
       if (!from[status]?.includes(doc.status)) throw new ConflictException(`This ${d.name.toLowerCase()} is ${doc.status.replaceAll('_', ' ')}`);
       if (status === 'cancelled' && type === 'sales_order' && (await tx.sales_order_items.count({ where: { sales_order_id: id, OR: [{ invoiced_quantity: { gt: 0 } }, { delivered_quantity: { gt: 0 } }] } }))) throw new ConflictException('Part of this order is already delivered or invoiced');
+      // An approved order goes back to draft to be changed, and then needs approval again.
+      if (type === 'sales_order' && status === 'draft' && doc.status === 'approved' && ((await tx.sales_order_items.count({ where: { sales_order_id: id, OR: [{ invoiced_quantity: { gt: 0 } }, { delivered_quantity: { gt: 0 } }] } })) || (await tx.delivery_notes.count({ where: { sales_order_id: id, deleted_at: null, status: { not: 'void' } } })))) throw new ConflictException('This order already has a delivery note or an invoice. Remove those first.');
       await model(tx, d.table).update({ where: { id }, data: { status, ...(status === 'cancelled' && { void_reason: reason, voided_at: new Date() }) } });
       if (doc.status === 'pending_approval') await tx.approvals.updateMany({ where: { document_type: type, document_id: id, status: 'pending' }, data: { status: 'cancelled' } });
       await audit(tx, me, 'status', type, id, `${d.name} ${doc.number} marked ${status}${reason ? `: ${reason}` : ''}`);
@@ -351,7 +393,7 @@ export class SalesDocuments {
       const lines = await tx.quotation_items.findMany({ where: { quotation_id: id } });
       await tx.quotation_items.createMany({ data: lines.map(({ id: _i, created_at: _c, updated_at: _u, ...l }) => ({ ...l, quotation_id: next.id })) });
       await tx.quotations.update({ where: { id }, data: { status: 'cancelled', void_reason: `Replaced by ${next.number}` } });
-      await this.link(tx, me, 'quotation', id, 'quotation', next.id);
+      await link(tx, me, 'quotation', id, 'quotation', next.id);
       await audit(tx, me, 'create', 'quotation', next.id, `Created ${next.number} from ${q.number}`);
       return { id: next.id, number: next.number };
     });
@@ -371,9 +413,9 @@ export class SalesDocuments {
         return left.gt(0) && l.item_id && l.unit_id ? [{ item_id: l.item_id, unit_id: l.unit_id, description: l.description, quantity: left.toString(), unit_price: l.unit_price.toString(), discount_percent: l.discount_percent.toString(), tax_rate_id: l.tax_rate_id, ...(from === 'sales_order' && { sales_order_item_id: l.id }) }] : [];
       });
       if (!lines.length) throw new ConflictException('Everything on this order is already invoiced');
-      const input: DocInput = { customer_id: src.customer_id, branch_id: src.branch_id, salesman_id: src.salesman_id, notes: src.notes, terms: null, lines: lines as DocInput['lines'], customer_reference: src.customer_reference ?? null };
+      const input: DocInput = { customer_id: src.customer_id, branch_id: src.branch_id, salesman_id: src.salesman_id, notes: src.notes, terms: null, lines: lines as DocInput['lines'], customer_reference: src.customer_reference ?? null, warehouse_id: src.warehouse_id ?? null };
       const doc = await this.create(tx, me, to, input, from === 'quotation' ? { quotation_id: id } : { sales_order_id: id, quotation_id: src.quotation_id });
-      await this.link(tx, me, from, id, to, doc.id);
+      await link(tx, me, from, id, to, doc.id);
       if (from === 'quotation') {
         await tx.quotations.update({ where: { id }, data: { status: 'converted' } });
         if (src.enquiry_id) await tx.enquiries.update({ where: { id: src.enquiry_id }, data: { status: 'won' } });
@@ -401,6 +443,7 @@ export class SalesDocuments {
       const inv = await this.load(tx, me, 'invoice', id, true);
       if (inv.status !== 'posted') throw new ConflictException('Only a posted invoice can be voided');
       if (inv.amount_paid?.gt(0)) throw new ConflictException('This invoice has payments. Void those first, or make a credit note.');
+      await this.takeBack(tx, me, inv);
       await this.returnInvoiced(tx, id);
       await tx.invoices.update({ where: { id }, data: { status: 'void', void_reason: reason, voided_at: new Date() } });
       await reverse(tx, me, 'invoice', id, inv.doc_date, `Void invoice ${inv.number}`);

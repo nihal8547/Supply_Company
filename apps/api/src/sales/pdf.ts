@@ -1,6 +1,9 @@
 import bidiFactory from 'bidi-js';
 import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
+import type { Response } from 'express';
+import type { Ctx } from '../auth/context.js';
+import type { Db, Tx } from '../db.js';
 
 const require = createRequire(import.meta.url);
 const FONT = '@expo-google-fonts/ibm-plex-sans-arabic';
@@ -9,23 +12,29 @@ const BOLD = require.resolve(`${FONT}/600SemiBold/IBMPlexSansArabic_600SemiBold.
 const bidi = bidiFactory();
 
 const WORDS = {
-  en: { quotation: 'Quotation', sales_order: 'Sales Order', invoice: 'Invoice', number: 'Number', date: 'Date', valid: 'Valid until', due: 'Due date', reference: 'Your reference', to: 'To', item: 'Item', qty: 'Qty', price: 'Price', discount: 'Disc. %', amount: 'Amount', subtotal: 'Subtotal', less: 'Discount', tax: 'Tax', total: 'Total', paid: 'Paid', balance: 'Balance due', notes: 'Notes', terms: 'Terms', cr: 'CR', taxNo: 'Tax no.', page: 'Page', draft: 'DRAFT', void: 'VOID' },
-  ar: { quotation: 'عرض سعر', sales_order: 'أمر بيع', invoice: 'فاتورة', number: 'الرقم', date: 'التاريخ', valid: 'صالح حتى', due: 'تاريخ الاستحقاق', reference: 'مرجعكم', to: 'إلى', item: 'الصنف', qty: 'الكمية', price: 'السعر', discount: 'خصم %', amount: 'المبلغ', subtotal: 'المجموع الفرعي', less: 'الخصم', tax: 'الضريبة', total: 'الإجمالي', paid: 'المدفوع', balance: 'المبلغ المستحق', notes: 'ملاحظات', terms: 'الشروط', cr: 'س.ت', taxNo: 'الرقم الضريبي', page: 'صفحة', draft: 'مسودة', void: 'ملغاة' },
+  en: { quotation: 'Quotation', sales_order: 'Sales Order', invoice: 'Invoice', purchase_order: 'Purchase Order', delivery_note: 'Delivery Note', expected: 'Expected on', from: 'Ship to', batch: 'Batch', expiry: 'Expiry', signed: 'Received by', signature: 'Signature', supplier: 'Supplier', number: 'Number', date: 'Date', valid: 'Valid until', due: 'Due date', reference: 'Your reference', to: 'To', item: 'Item', qty: 'Qty', price: 'Price', discount: 'Disc. %', amount: 'Amount', subtotal: 'Subtotal', less: 'Discount', tax: 'Tax', total: 'Total', paid: 'Paid', balance: 'Balance due', notes: 'Notes', terms: 'Terms', cr: 'CR', taxNo: 'Tax no.', page: 'Page', draft: 'DRAFT', void: 'VOID' },
+  ar: { quotation: 'عرض سعر', sales_order: 'أمر بيع', invoice: 'فاتورة', purchase_order: 'أمر شراء', delivery_note: 'إشعار تسليم', expected: 'التاريخ المتوقع', from: 'التسليم إلى', batch: 'التشغيلة', expiry: 'الانتهاء', signed: 'استلمها', signature: 'التوقيع', supplier: 'المورد', number: 'الرقم', date: 'التاريخ', valid: 'صالح حتى', due: 'تاريخ الاستحقاق', reference: 'مرجعكم', to: 'إلى', item: 'الصنف', qty: 'الكمية', price: 'السعر', discount: 'خصم %', amount: 'المبلغ', subtotal: 'المجموع الفرعي', less: 'الخصم', tax: 'الضريبة', total: 'الإجمالي', paid: 'المدفوع', balance: 'المبلغ المستحق', notes: 'ملاحظات', terms: 'الشروط', cr: 'س.ت', taxNo: 'الرقم الضريبي', page: 'صفحة', draft: 'مسودة', void: 'ملغاة' },
 };
+export const PAPER = ['A3', 'A4', 'A5', 'B2', 'B4', 'B5'] as const;
+export type Paper = (typeof PAPER)[number];
+export type PdfType = 'quotation' | 'sales_order' | 'invoice' | 'purchase_order' | 'delivery_note';
 export interface PdfInput {
-  type: 'quotation' | 'sales_order' | 'invoice'; lang: 'en' | 'ar'; color: string; decimals: number; currency: string; footer: string | null;
+  type: PdfType; timezone: string; paper: Paper; lang: 'en' | 'ar'; color: string; decimals: number; currency: string; footer: string | null;
   company: { name: string; name_ar: string | null; address: string | null; phone: string | null; email: string | null; cr_number: string | null; tax_number: string | null };
   doc: any;
 }
 
-/** Draws a document as PDF. Mixed Arabic and English text is put in reading order line by line. */
+/** Draws a document as PDF, on the paper the company chose. Mixed Arabic and English text is put in reading order line by line. */
 export function documentPdf(p: PdfInput): Promise<Buffer> {
   const w = WORDS[p.lang];
   const rtl = p.lang === 'ar';
-  const pdf = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: `${w[p.type]} ${p.doc.number}`, Author: p.company.name } });
+  const pdf = new PDFDocument({ size: p.paper, margin: 40, autoFirstPage: false, bufferPages: true, info: { Title: `${w[p.type]} ${p.doc.number}`, Author: p.company.name } });
   const chunks: Buffer[] = [];
   const done = new Promise<Buffer>((resolve, reject) => { pdf.on('data', (c: Buffer) => chunks.push(c)); pdf.on('end', () => resolve(Buffer.concat(chunks))); pdf.on('error', reject); });
   pdf.registerFont('r', REGULAR).registerFont('b', BOLD);
+  // Everything is drawn for A4. All A and B papers have the same shape, so other sizes are the same page made larger or smaller.
+  const newPage = () => { pdf.addPage(); pdf.scale(pdf.page.width / 595.28); };
+  newPage();
   const L = 40, R = 555, W = R - L, INK = '#1c2430', MUTED = '#5d6878';
 
   /** One line, cut into runs of a single direction and drawn from left to right. */
@@ -98,25 +107,27 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   y += 14;
 
   const cust = p.doc.customer;
-  let left = y + text(w.to, side(L, 280), y, 280, { color: MUTED });
+  let left = y + text(p.type === 'purchase_order' ? w.supplier : w.to, side(L, 280), y, 280, { color: MUTED });
   left += text((rtl && cust.name_ar) || cust.name, side(L, 280), left, 280, { size: 11, bold: true });
   for (const s of [cust.address, cust.phone, cust.tax_number && `${w.taxNo}: ${cust.tax_number}`]) if (s) left += text(s, side(L, 280), left, 280, { color: MUTED });
   let right = y;
-  const facts: [string, string | null][] = [[w.number, p.doc.number], [w.date, date(p.doc.doc_date)], [w.valid, p.type === 'quotation' && p.doc.valid_until ? date(p.doc.valid_until) : null], [w.due, p.type === 'invoice' ? date(p.doc.due_date) : null], [w.reference, p.doc.customer_reference ?? null]];
+  const facts: [string, string | null][] = [[w.number, p.doc.number], [w.date, date(p.doc.doc_date)], [w.valid, p.type === 'quotation' && p.doc.valid_until ? date(p.doc.valid_until) : null], [w.due, p.type === 'invoice' ? date(p.doc.due_date) : null], [w.expected, p.type === 'purchase_order' && p.doc.expected_on ? date(p.doc.expected_on) : null], [w.from, p.type === 'purchase_order' ? p.doc.warehouse : null], [w.reference, p.doc.customer_reference ?? null]];
   for (const [k, v] of facts) if (v) { text(k, side(355, 90), right, 90, { color: MUTED }); right += text(v, side(445, 110), right, 110, { align: 'end', bold: k === w.number }) + 2; }
   y = Math.max(left, right) + 16;
 
   const discounts = p.doc.lines.some((l: any) => Number(l.discount_percent) > 0);
-  const cols: [string, number, 'start' | 'end'][] = discounts ? [['#', 20, 'start'], [w.item, 230, 'start'], [w.qty, 70, 'end'], [w.price, 65, 'end'], [w.discount, 50, 'end'], [w.amount, 80, 'end']] : [['#', 20, 'start'], [w.item, 265, 'start'], [w.qty, 75, 'end'], [w.price, 70, 'end'], [w.amount, 85, 'end']];
+  const note = p.type === 'delivery_note'; // goods only, without prices
+  const batches = note && p.doc.lines.some((l: any) => l.batches.length);
+  const cols: [string, number, 'start' | 'end'][] = note ? (batches ? [['#', 20, 'start'], [w.item, 255, 'start'], [w.batch, 95, 'start'], [w.expiry, 70, 'start'], [w.qty, 75, 'end']] : [['#', 20, 'start'], [w.item, 395, 'start'], [w.qty, 100, 'end']]) : discounts ? [['#', 20, 'start'], [w.item, 230, 'start'], [w.qty, 70, 'end'], [w.price, 65, 'end'], [w.discount, 50, 'end'], [w.amount, 80, 'end']] : [['#', 20, 'start'], [w.item, 265, 'start'], [w.qty, 75, 'end'], [w.price, 70, 'end'], [w.amount, 85, 'end']];
   const row = (cells: string[], bold = false, color = INK) => { let x = L; let h = 0; cols.forEach(([, cw, align], i) => { h = Math.max(h, text(cells[i]!, side(x + 4, cw - 8), y, cw - 8, { bold, color, align })); x += cw; }); return h; };
   const head = () => { pdf.rect(L, y - 5, W, 23).fill(p.color); row(cols.map(([n]) => n), true, '#ffffff'); y += 25; };
-  const room = (h: number, onNew?: () => void) => { if (y + h > 775) { pdf.addPage(); y = 45; onNew?.(); } };
+  const room = (h: number, onNew?: () => void) => { if (y + h > 775) { newPage(); y = 45; onNew?.(); } };
   head();
   p.doc.lines.forEach((l: any, i: number) => {
     const title = rtl && l.name_ar ? l.name_ar : l.description;
     pdf.font('r').fontSize(9);
     room(wrap(title, cols[1]![1] - 8).length * 13 + 22, head);
-    const cells = [String(i + 1), title, `${Number(l.quantity)} ${l.unit}`, money(l.unit_price), ...(discounts ? [String(Number(l.discount_percent))] : []), money(l.line_total)];
+    const cells = note ? [String(i + 1), title, ...(batches ? [l.batches.map((b: any) => b.batch_number).join('\n'), l.batches.map((b: any) => (b.expires_on ? date(b.expires_on) : '-')).join('\n')] : []), `${Number(l.quantity)} ${l.unit}`] : [String(i + 1), title, `${Number(l.quantity)} ${l.unit}`, money(l.unit_price), ...(discounts ? [String(Number(l.discount_percent))] : []), money(l.line_total)];
     let h = row(cells);
     if (l.sku) h += text(l.sku, side(L + 24, cols[1]![1] - 8), y + h, cols[1]![1] - 8, { size: 7.5, color: MUTED });
     y += h + 5;
@@ -125,10 +136,10 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   });
 
   const d = p.doc;
-  const totals: [string, string, boolean][] = [[w.subtotal, amount(d.subtotal), false]];
+  const totals: [string, string, boolean][] = note ? [] : [[w.subtotal, amount(d.subtotal), false]];
   if (Number(d.discount_total) > 0) totals.push([w.less, `-${amount(d.discount_total)}`, false]);
   if (Number(d.tax_total) > 0) totals.push([w.tax, amount(d.tax_total), false]);
-  totals.push([w.total, amount(d.total), true]);
+  if (!note) totals.push([w.total, amount(d.total), true]);
   if (Number(d.amount_paid) > 0) totals.push([w.paid, amount(d.amount_paid), false], [w.balance, amount(Number(d.total) - Number(d.amount_paid)), true]);
   room(totals.length * 20 + 10);
   y += 6;
@@ -140,6 +151,15 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
     y += 12 + text(k, side(L, W), y + 10, W, { bold: true });
     for (const para of v.split('\n')) { pdf.font('r').fontSize(9); room(wrap(para, W).length * 13); y += text(para || ' ', side(L, W), y, W, { color: MUTED }); }
   }
+  if (note) {
+    room(120);
+    y += 24;
+    text(`${w.signed}: ${d.received_by ?? ''}`, side(L, 250), y, 250);
+    if (d.delivered_at) text(new Date(d.delivered_at).toLocaleDateString('en-GB', { timeZone: p.timezone }), side(L, 250), y + 16, 250, { color: MUTED });
+    text(w.signature, side(335, 220), y, 220);
+    if (d.signature) pdf.image(d.signature.content, side(335, 180), y + 14, { fit: [180, 60] });
+    pdf.moveTo(side(335, 220), y + 80).lineTo(side(335, 220) + 220, y + 80).lineWidth(0.7).strokeColor('#9aa4b2').stroke();
+  }
   const { count } = pdf.bufferedPageRange();
   for (let i = 0; i < count; i++) {
     pdf.switchToPage(i);
@@ -149,4 +169,18 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   }
   pdf.end();
   return done;
+}
+
+/** Loads a document inside its company, draws it and sends it. The one way every PDF leaves the system. */
+export async function sendPdf(db: Db, me: Ctx, res: Response, type: PdfType, lang: 'en' | 'ar' | undefined, load: (tx: Tx) => Promise<any>) {
+  const branding = await db.platform((tx) => tx.platform_settings.findUniqueOrThrow({ where: { id: 1 } }));
+  const input = await db.tenant(me.companyId, async (tx): Promise<PdfInput> => {
+    const doc = await load(tx);
+    const s = await tx.company_settings.findFirstOrThrow();
+    const currency = doc.currency ?? s.currency;
+    const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: currency } });
+    return { type, timezone: s.timezone, paper: s.paper_size as Paper, lang: lang ?? ((doc.customer.document_language ?? s.document_language) as 'en' | 'ar'), decimals, doc, currency, footer: s.document_footer, color: branding.primary_color, company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId } }) };
+  });
+  const file = await documentPdf(input);
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${input.doc.number.replace(/[^\w.-]/g, '_')}.pdf"` }).send(file);
 }

@@ -2,10 +2,11 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { z } from 'zod';
 import { Allow, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { Id, optionalText, page, text, Zod } from '../common/http.js';
+import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
 import { contains, hideCost } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
+import { parseGs1 } from '../inventory/gs1.js';
 
 export const price = z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Enter a price').refine((v) => Number(v) > 0, 'Must be more than 0');
 export const quantity = z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Enter a number');
@@ -22,7 +23,7 @@ export const itemFields = z.strictObject({
   packs: z.array(z.strictObject({ unit_id: z.uuid(), factor: quantity.refine((v) => Number(v) > 0, 'Must be more than 0'), selling_price: price.nullish() })).max(10).default([]),
 });
 type ItemInput = z.infer<typeof itemFields>;
-const listQuery = page.extend({ category_id: z.uuid().optional(), active: z.enum(['true', 'false']).optional() });
+const listQuery = page.extend({ category_id: z.uuid().optional(), brand_id: z.uuid().optional(), expiry: z.enum(['true', 'false']).optional(), active: z.enum(['true', 'false']).optional() });
 const include = {
   categories: { select: { id: true, name: true } }, brands: { select: { id: true, name: true } }, units: { select: { id: true, name: true, symbol: true, allow_fraction: true } },
   item_barcodes: { select: { barcode: true, unit_id: true } }, unit_conversions: { select: { unit_id: true, factor: true, units: { select: { name: true, symbol: true } } } }, item_unit_prices: { select: { unit_id: true, selling_price: true } },
@@ -68,12 +69,12 @@ export class ItemsController {
   @Allow('items', 'view') @Get()
   list(@Me() me: Ctx, @Query(new Zod(listQuery)) q: z.infer<typeof listQuery>) {
     const where: Prisma.itemsWhereInput = {
-      deleted_at: null, category_id: q.category_id, is_active: q.active ? q.active === 'true' : undefined,
+      deleted_at: null, category_id: q.category_id, brand_id: q.brand_id, track_expiry: q.expiry ? q.expiry === 'true' : undefined, is_active: q.active ? q.active === 'true' : undefined,
       ...(q.q && { OR: [{ name: contains(q.q) }, { name_ar: contains(q.q) }, { sku: contains(q.q) }, { item_barcodes: { some: { barcode: q.q } } }] }),
     };
     return this.db.tenant(me.companyId, async (tx) => hideCost(me, {
       total: await tx.items.count({ where }),
-      rows: (await tx.items.findMany({ where, include, orderBy: { name: 'asc' }, skip: (q.page - 1) * q.size, take: q.size })).map(shape),
+      rows: (await tx.items.findMany({ where, include, orderBy: sorted<Prisma.itemsOrderByWithRelationInput>(q.sort, { ...columns('name', 'sku', 'selling_price', 'created_at', ...(me.canSeeCost ? ['purchase_price'] : [])), category: (d) => ({ categories: { name: d } }) }, [{ name: 'asc' }]), skip: (q.page - 1) * q.size, take: q.size })).map(shape),
     }));
   }
 
@@ -92,9 +93,13 @@ export class ItemsController {
   @Allow('items', 'view') @Get('barcode/:code')
   scan(@Me() me: Ctx, @Param('code') code: string) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const b = await tx.item_barcodes.findFirst({ where: { barcode: code.slice(0, 60), items: { deleted_at: null } }, include: { items: { include } } });
+      const gs1 = parseGs1(code.slice(0, 200));
+      const g = gs1?.gtin;
+      // A product code is printed with 8, 12, 13 or 14 digits; the shorter ones are padded with zeros inside a GS1 code.
+      const codes = g ? [g, ...[13, 12, 8].filter((n) => /^0+$/.test(g.slice(0, 14 - n))).map((n) => g.slice(14 - n))] : [code.slice(0, 60)];
+      const b = await tx.item_barcodes.findFirst({ where: { barcode: { in: codes }, items: { deleted_at: null } }, include: { items: { include } } });
       if (!b) throw new NotFoundException('No item has this barcode');
-      return hideCost(me, { unit_id: b.unit_id ?? b.items.base_unit_id, item: shape(b.items) });
+      return hideCost(me, { unit_id: b.unit_id ?? b.items.base_unit_id, item: shape(b.items), ...(gs1 && { batch_number: gs1.batch_number, expires_on: gs1.expires_on, manufactured_on: gs1.manufactured_on, quantity: gs1.quantity }) });
     });
   }
 
@@ -171,15 +176,16 @@ const priceList = z.strictObject({
 }).refine((p) => !p.valid_from || !p.valid_to || p.valid_from <= p.valid_to, { message: 'Must be after the start date', path: ['valid_to'] });
 type PriceListInput = z.infer<typeof priceList>;
 
+const priceListQuery = page.extend({ active: z.enum(['true', 'false']).optional() });
 @Controller('price-lists')
 export class PriceListsController {
   constructor(private readonly db: Db) {}
   @Allow('price_lists', 'view') @Get()
-  list(@Me() me: Ctx, @Query(new Zod(page)) q: z.infer<typeof page>) {
-    const where: Prisma.price_listsWhereInput = { deleted_at: null, ...(q.q && { name: contains(q.q) }) };
+  list(@Me() me: Ctx, @Query(new Zod(priceListQuery)) q: z.infer<typeof priceListQuery>) {
+    const where: Prisma.price_listsWhereInput = { deleted_at: null, is_active: q.active ? q.active === 'true' : undefined, ...(q.q && { name: contains(q.q) }) };
     return this.db.tenant(me.companyId, async (tx) => ({
       total: await tx.price_lists.count({ where }),
-      rows: (await tx.price_lists.findMany({ where, orderBy: { name: 'asc' }, skip: (q.page - 1) * q.size, take: q.size, include: { _count: { select: { price_list_items: true, customers: true } } } })).map(({ _count, ...p }) => ({ ...p, item_count: _count.price_list_items, customer_count: _count.customers })),
+      rows: (await tx.price_lists.findMany({ where, orderBy: sorted<Prisma.price_listsOrderByWithRelationInput>(q.sort, columns('name', 'valid_from', 'valid_to', 'is_active'), [{ name: 'asc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { _count: { select: { price_list_items: true, customers: true } } } })).map(({ _count, ...p }) => ({ ...p, item_count: _count.price_list_items, customer_count: _count.customers })),
     }));
   }
   @Allow('price_lists', 'view') @Get(':id')

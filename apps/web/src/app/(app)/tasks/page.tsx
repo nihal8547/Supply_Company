@@ -2,8 +2,9 @@
 import { Plus } from 'lucide-react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { FilterButton, FilterChips, sorting, useList, type Filter } from '@/components/filters';
 import { useMe } from '@/components/me';
-import { Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Field, Input, Loading, PageHeader, Pager, Select, Table, Tabs, Td, Textarea, useAction, useLoad } from '@/components/ui';
+import { Button, Confirm, cx, Dialog, Empty, ErrorNote, Field, Input, Loading, PageHeader, Pager, Select, Table, Tabs, Td, Textarea, useAction, useLoad } from '@/components/ui';
 import { api } from '@/lib/api';
 import { localInput } from '@/lib/time';
 import type { Named } from '@/lib/types';
@@ -11,10 +12,10 @@ import type { Named } from '@/lib/types';
 interface Task { id: string; title: string; notes: string | null; due_at: string | null; assigned_to: string | null; assignee: string | null; status: 'open' | 'done' | 'cancelled' }
 export default function Tasks() {
   const { t, can, date } = useMe();
-  const [tab, setTab] = useState<'open' | 'done'>('open');
-  const [mine, setMine] = useState(false);
-  const [page, setPage] = useState(1);
-  const { data, error, reload } = useLoad<{ total: number; rows: Task[]; assignees: Named[] }>(`/tasks?status=${tab}&mine=${mine}&page=${page}`);
+  const filters: Filter[] = [{ name: 'mine', label: 'For', options: [['true', 'Only me']] }];
+  const list = useList(['mine', 'status']);
+  const tab = list.value('status') === 'done' ? 'done' : 'open';
+  const { data, error, reload } = useLoad<{ total: number; rows: Task[]; assignees: Named[] }>(`/tasks?${list.args}`);
   const [edit, setEdit] = useState<Partial<Task> | null>(null);
   const [remove, setRemove] = useState<Task | null>(null);
   const { run, busy, error: failed } = useAction();
@@ -22,13 +23,14 @@ export default function Tasks() {
   const asked = useSearchParams().has('new');
   useEffect(() => { if (asked) { setEdit({}); router.replace(location.pathname); } }, [asked, router]);
   return <>
-    <PageHeader title={t('Tasks & Reminders')}><Checkbox label="Only mine" checked={mine} onChange={(e) => { setMine(e.target.checked); setPage(1); }} />{can('tasks:create') && <Button variant="primary" onClick={() => setEdit({})}><Plus size={16} />{t('New')}</Button>}</PageHeader>
-    <Tabs value={tab} onChange={(x) => { setTab(x); setPage(1); }} tabs={[['open', 'Open'], ['done', 'Done']]} />
+    <PageHeader title={t('Tasks & Reminders')}><FilterButton list={list} filters={filters} sorts={[['due_at', 'Due'], ['title', 'Task'], ['assignee', 'For'], ['created_at', 'Added']]} />{can('tasks:create') && <Button variant="primary" onClick={() => setEdit({})}><Plus size={16} />{t('New')}</Button>}</PageHeader>
+    <Tabs value={tab} onChange={(x) => list.go({ status: x === 'done' ? x : '' })} tabs={[['open', 'Open'], ['done', 'Done']]} />
+    <FilterChips list={list} filters={filters} className="px-5 pt-3" />
     {failed && <div className="p-5 pb-0"><ErrorNote error={failed} /></div>}
-    {!data ? <Loading error={error} /> : !data.rows.length ? <Empty title={tab === 'open' ? 'No open tasks' : 'Nothing done yet'} /> : <Table head={['Task', 'Due', 'For', '']}>{data.rows.map((x) => <tr key={x.id}>
+    {!data ? <Loading error={error} /> : !data.rows.length ? <Empty title={tab === 'open' ? 'No open tasks' : 'Nothing done yet'} /> : <Table sort={sorting(list)} head={[['Task', 'title'], ['Due', 'due_at'], ['For', 'assignee'], '']}>{data.rows.map((x) => <tr key={x.id}>
       <Td className="max-w-md"><p className="font-medium">{x.title}</p>{x.notes && <p className="text-muted">{x.notes}</p>}</Td><Td className={cx(tab === 'open' && x.due_at && new Date(x.due_at) < new Date() && 'text-red-700')}>{x.due_at ? date(x.due_at, true) : ''}</Td><Td>{x.assignee}</Td>
       <Td><div className="flex justify-end gap-2">{can('tasks:edit') && <><Button disabled={busy} onClick={() => run(async () => { await api('PATCH', `/tasks/${x.id}`, { status: tab === 'open' ? 'done' : 'open' }); await reload(); })}>{tab === 'open' ? 'Done' : 'Open again'}</Button><Button onClick={() => setEdit(x)}>{t('Edit')}</Button></>}{can('tasks:delete') && <Button variant="danger" onClick={() => setRemove(x)}>{t('Delete')}</Button>}</div></Td></tr>)}</Table>}
-    {data && <Pager t={t} page={page} size={25} total={data.total} onPage={setPage} />}
+    {data && <Pager t={t} page={list.page} size={25} total={data.total} onPage={(n) => list.go({ page: String(n) })} />}
     {edit && <Form task={edit} people={data?.assignees ?? []} onClose={() => setEdit(null)} onDone={reload} />}
     {remove && <Confirm t={t} danger title="Delete this task?" action={t('Delete')} onClose={() => setRemove(null)} onConfirm={async () => { await api('DELETE', `/tasks/${remove.id}`); await reload(); }}>{remove.title}</Confirm>}
   </>;

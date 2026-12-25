@@ -47,7 +47,7 @@ Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and
 
 1. **Foundation: done.** Schema, companies, platform admin, users and roles, modules, approval rules, currency.
 2. **CRM and sales: done.** Customers, items, barcodes, Excel/CSV import, price lists, enquiries, quotations, sales orders, invoices, approvals, English and Arabic PDFs, tasks, follow-ups, trash.
-3. Inventory and purchases
+3. **Inventory and purchases: done.** Suppliers, purchase orders, goods receipts, bills, stock with moving average cost, batches and expiry, transfers, stock counts, delivery notes with signature that make the invoice, paper sizes, Excel templates and exports, filters and sorting on every list, phone layout.
 4. Accounts
 5. Van sales and fleet
 6. WhatsApp and n8n

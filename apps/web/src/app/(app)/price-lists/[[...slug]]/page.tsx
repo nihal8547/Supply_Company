@@ -16,8 +16,8 @@ export default function PriceLists() {
   const { date } = useMe();
   const dates = (r: Row) => (r.valid_from || r.valid_to ? `${r.valid_from ? date(r.valid_from) : '…'} – ${r.valid_to ? date(r.valid_to) : '…'}` : 'Always');
   return <Records<Row> module="price_lists" path="/price-lists" title="Price Lists" one="price list" name={(r) => r.name} exportable={false}
-    columns={[{ head: 'Name', cell: (r) => r.name }, { head: 'Valid', cell: dates }, { head: 'Prices', cell: (r) => r.item_count }, { head: 'Customers', cell: (r) => r.customer_count }, { head: 'Status', cell: (r) => <Badge tone={r.is_active ? 'green' : 'gray'}>{r.is_active ? 'Active' : 'Inactive'}</Badge> }]}
-    line={(r) => ({ title: r.name, sub: dates(r), subEnd: `${r.item_count} prices` })} detail={(id, changed) => <Detail id={id} changed={changed} />} form={(id) => <Load key={id} id={id} />}
+    columns={[{ head: 'Name', sort: 'name', cell: (r) => r.name }, { head: 'Valid', sort: 'valid_from', cell: dates }, { head: 'Prices', cell: (r) => r.item_count }, { head: 'Customers', cell: (r) => r.customer_count }, { head: 'Status', sort: 'is_active', cell: (r) => <Badge tone={r.is_active ? 'green' : 'gray'}>{r.is_active ? 'Active' : 'Inactive'}</Badge> }]}
+    line={(r) => ({ title: r.name, sub: dates(r), subEnd: `${r.item_count} prices` })} filter={{ name: 'active', options: [['true', 'Active'], ['false', 'Inactive']] }} detail={(id, changed) => <Detail id={id} changed={changed} />} form={(id) => <Load key={id} id={id} />}
     empty="Give a customer or a group their own prices. Items that are not on the list keep their normal price." />;
 }
 function Detail({ id, changed }: { id: string; changed: () => void }) {

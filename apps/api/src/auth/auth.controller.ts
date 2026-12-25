@@ -110,7 +110,7 @@ export class AuthController {
     const company = await this.db.tenant(ctx.companyId, async (tx) => {
       const c = await tx.companies.findUniqueOrThrow({ where: { id: ctx.companyId } });
       const s = await tx.company_settings.findFirstOrThrow({ include: { currencies: true } });
-      return { id: c.id, name: c.name, logo_url: c.logo_url, timezone: s.timezone, currency: s.currencies };
+      return { id: c.id, name: c.name, logo_url: c.logo_url, timezone: s.timezone, paper_size: s.paper_size, currency: s.currencies };
     });
     return { ...base, company, ...navigation(ctx), can_see_cost: ctx.canSeeCost, approve_limit: ctx.approveLimit };
   }

@@ -2,10 +2,11 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { z } from 'zod';
 import { Allow, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { Id, optionalText, page, text, Zod } from '../common/http.js';
+import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
-import { contains, day, visible } from '../common/scope.js';
+import { addDays, contains, day, inBranch, visible } from '../common/scope.js';
 import { Db, Prisma } from '../db.js';
+import { stockRows } from '../inventory/stock.controller.js';
 import { quantity } from '../items/items.controller.js';
 
 const STATUSES = ['new', 'in_progress', 'quoted', 'won', 'lost'] as const;
@@ -15,7 +16,7 @@ const enquiry = z.strictObject({
   items: z.array(z.strictObject({ item_id: z.uuid().nullish(), unit_id: z.uuid().nullish(), description: text(500), quantity: quantity.refine((v) => Number(v) > 0, 'Must be more than 0') })).max(200).default([]),
 });
 type EnquiryInput = z.infer<typeof enquiry>;
-const enquiryList = page.extend({ status: z.enum(STATUSES).optional() });
+const enquiryList = page.extend({ status: z.enum(STATUSES).optional(), source: z.string().max(30).optional(), assigned_to: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 const setStatus = z.strictObject({ status: z.enum(STATUSES), lost_reason: optionalText(500) });
 
 @Controller('enquiries')
@@ -25,10 +26,10 @@ export class EnquiriesController {
 
   @Allow('enquiries', 'view') @Get()
   list(@Me() me: Ctx, @Query(new Zod(enquiryList)) q: z.infer<typeof enquiryList>) {
-    const where: Prisma.enquiriesWhereInput = { AND: this.where(me), status: q.status, ...(q.q && { OR: [{ number: contains(q.q) }, { subject: contains(q.q) }, { contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }] }) };
+    const where: Prisma.enquiriesWhereInput = { AND: this.where(me), status: q.status, source: q.source, assigned_to: q.assigned_to, created_at: { gte: q.from ? new Date(q.from) : undefined, lt: q.to ? addDays(new Date(q.to), 1) : undefined }, ...(q.q && { OR: [{ number: contains(q.q) }, { subject: contains(q.q) }, { contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }] }) };
     return this.db.tenant(me.companyId, async (tx) => ({
       total: await tx.enquiries.count({ where }),
-      rows: (await tx.enquiries.findMany({ where, orderBy: { created_at: 'desc' }, skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } }, users: { select: { name: true } } } })).map(({ customers, users, ...e }) => ({ ...e, customer: customers?.name ?? null, assignee: users?.name ?? null })),
+      rows: (await tx.enquiries.findMany({ where, orderBy: sorted<Prisma.enquiriesOrderByWithRelationInput>(q.sort, { ...columns('number', 'subject', 'status', 'source', 'created_at'), assignee: (d) => ({ users: { name: d } }) }, [{ created_at: 'desc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } }, users: { select: { name: true } } } })).map(({ customers, users, ...e }) => ({ ...e, customer: customers?.name ?? null, assignee: users?.name ?? null })),
     }));
   }
   @Allow('enquiries', 'view') @Get('assignees')
@@ -99,7 +100,7 @@ export class FollowUpsController {
     const where: Prisma.follow_upsWhereInput = { AND: [this.where(me)], status: q.state === 'open' ? { in: ['scheduled', 'sent'] } : { in: ['stopped', 'done'] }, ...(q.q && { customers: { name: contains(q.q) } }) };
     return this.db.tenant(me.companyId, async (tx) => ({
       total: await tx.follow_ups.count({ where }),
-      rows: (await tx.follow_ups.findMany({ where, orderBy: { due_at: q.state === 'open' ? 'asc' : 'desc' }, skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true, phone: true } }, quotations: { select: { number: true, status: true, total: true } } } })).map(({ customers, quotations, ...f }) => ({ ...f, customer: customers.name, phone: customers.phone, quotation: quotations })),
+      rows: (await tx.follow_ups.findMany({ where, orderBy: sorted<Prisma.follow_upsOrderByWithRelationInput>(q.sort, { ...columns('due_at', 'attempt', 'status'), customer: (d) => ({ customers: { name: d } }) }, [{ due_at: q.state === 'open' ? 'asc' : 'desc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true, phone: true } }, quotations: { select: { number: true, status: true, total: true } } } })).map(({ customers, quotations, ...f }) => ({ ...f, customer: customers.name, phone: customers.phone, quotation: quotations })),
     }));
   }
   @Allow('follow_ups', 'create') @Post()
@@ -136,7 +137,7 @@ export class TasksController {
     const where: Prisma.tasksWhereInput = { AND: this.where(me), status: q.status, assigned_to: q.mine === 'true' ? me.userId : undefined, ...(q.q && { title: contains(q.q) }) };
     return this.db.tenant(me.companyId, async (tx) => ({
       total: await tx.tasks.count({ where }),
-      rows: (await tx.tasks.findMany({ where, orderBy: [{ due_at: { sort: 'asc', nulls: 'last' } }, { created_at: 'desc' }], skip: (q.page - 1) * q.size, take: q.size, include: { users: { select: { name: true } } } })).map(({ users, ...t }) => ({ ...t, assignee: users?.name ?? null })),
+      rows: (await tx.tasks.findMany({ where, orderBy: sorted<Prisma.tasksOrderByWithRelationInput>(q.sort, { ...columns('title', 'created_at'), due_at: (d) => ({ due_at: { sort: d, nulls: 'last' } }), assignee: (d) => ({ users: { name: d } }) }, [{ due_at: { sort: 'asc', nulls: 'last' } }, { created_at: 'desc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { users: { select: { name: true } } } })).map(({ users, ...t }) => ({ ...t, assignee: users?.name ?? null })),
       assignees: await tx.users.findMany({ where: { deleted_at: null, status: 'active' }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
     }));
   }
@@ -191,6 +192,12 @@ export class DashboardController {
       if (can('enquiries')) result.enquiries = await tx.enquiries.count({ where: { AND: visible(me, 'assigned_to', false), status: { in: ['new', 'in_progress'] } } });
       if (can('quotations')) result.quotations = await tx.quotations.count({ where: { AND: seen as Prisma.quotationsWhereInput[], status: { in: ['approved', 'sent'] } } });
       if (can('sales_orders')) result.sales_orders = await tx.sales_orders.count({ where: { AND: seen as Prisma.sales_ordersWhereInput[], status: { in: ['approved', 'partially_delivered', 'delivered'] } } });
+      const own = visible(me, null);
+      if (can('purchase_orders')) result.purchase_orders = await tx.purchase_orders.count({ where: { AND: own, status: { in: ['approved', 'sent', 'partially_received'] } } });
+      if (can('bills')) { const r = await tx.bills.aggregate({ where: { AND: own, status: 'posted' }, _sum: { total: true, amount_paid: true } }); result.payable = (r._sum.total ?? new Prisma.Decimal(0)).minus(r._sum.amount_paid ?? 0); }
+      if (can('delivery_notes')) result.deliveries = await tx.delivery_notes.count({ where: { AND: visible(me, null, false), ...inBranch(me), status: { in: ['draft', 'dispatched'] } } });
+      if (can('stock')) { const low = await stockRows(tx, me, { page: 1, size: 5, show: 'low' }); result.low_stock = { count: low.total, items: low.rows.map((r) => ({ id: r.id, name: r.name, unit: r.unit, on_hand: r.on_hand })) }; }
+      if (can('batches')) result.expiring = await tx.batches.count({ where: { expires_on: { lte: addDays(today, 30) }, stock_balances: { some: { quantity: { gt: 0 }, ...inBranch(me) } } } });
       if (can('tasks')) result.tasks = await tx.tasks.findMany({ where: { assigned_to: me.userId, status: 'open', deleted_at: null }, orderBy: { due_at: { sort: 'asc', nulls: 'last' } }, take: 6, select: { id: true, title: true, due_at: true } });
       result.set_up = (await tx.items.count()) > 0 && (await tx.customers.count()) > 0;
       return result;

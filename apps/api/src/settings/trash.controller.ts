@@ -7,6 +7,8 @@ import { Db, type Tx } from '../db.js';
 const KINDS = {
   item: { table: 'items', module: 'items', label: 'name', name: 'Item' }, customer: { table: 'customers', module: 'customers', label: 'name', name: 'Customer' }, price_list: { table: 'price_lists', module: 'price_lists', label: 'name', name: 'Price list' },
   enquiry: { table: 'enquiries', module: 'enquiries', label: 'number', name: 'Enquiry' }, quotation: { table: 'quotations', module: 'quotations', label: 'number', name: 'Quotation' }, sales_order: { table: 'sales_orders', module: 'sales_orders', label: 'number', name: 'Sales order' },
+  supplier: { table: 'suppliers', module: 'suppliers', label: 'name', name: 'Supplier' }, purchase_order: { table: 'purchase_orders', module: 'purchase_orders', label: 'number', name: 'Purchase order' }, delivery_note: { table: 'delivery_notes', module: 'delivery_notes', label: 'number', name: 'Delivery note' },
+  goods_receipt: { table: 'goods_receipts', module: 'goods_receipts', label: 'number', name: 'Goods receipt' }, bill: { table: 'bills', module: 'bills', label: 'number', name: 'Bill' }, stock_transfer: { table: 'stock_transfers', module: 'transfers', label: 'number', name: 'Transfer' }, stock_count: { table: 'stock_counts', module: 'stock_counts', label: 'number', name: 'Stock count' },
   task: { table: 'tasks', module: 'tasks', label: 'title', name: 'Task' },
 } as const;
 const model = (tx: Tx, t: string) => (tx as any)[t];

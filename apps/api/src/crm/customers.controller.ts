@@ -2,13 +2,13 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { z } from 'zod';
 import { Allow, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { Id, optionalText, page, text, Zod } from '../common/http.js';
+import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
 import { contains, visible } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 
-const email = z.union([z.email().max(200), z.literal('').transform(() => null)]).nullish();
-const phone = z.union([z.string().trim().regex(/^\+?[\d\s()-]{6,20}$/, 'Enter a phone number'), z.literal('').transform(() => null)]).nullish();
+export const email = z.union([z.email().max(200), z.literal('').transform(() => null)]).nullish();
+export const phone = z.union([z.string().trim().regex(/^\+?[\d\s()-]{6,20}$/, 'Enter a phone number'), z.literal('').transform(() => null)]).nullish();
 export const customerFields = z.strictObject({
   code: z.string().trim().max(30).optional(), name: text(200), name_ar: optionalText(200), email, phone, whatsapp: phone, cr_number: optionalText(50), tax_number: optionalText(50),
   group_id: z.uuid().nullish(), price_list_id: z.uuid().nullish(), salesman_id: z.uuid().nullish(), branch_id: z.uuid().nullish(),
@@ -56,18 +56,21 @@ export async function creditPosition(tx: Tx, customerId: string) {
   return r!;
 }
 
+const customerList = page.extend({ active: z.enum(['true', 'false']).optional(), group_id: z.uuid().optional(), salesman_id: z.uuid().optional(), owing: z.enum(['true']).optional() });
 @Controller('customers')
 export class CustomersController {
   constructor(private readonly db: Db) {}
 
   @Allow('customers', 'view') @Get()
-  list(@Me() me: Ctx, @Query(new Zod(page.extend({ active: z.enum(['true', 'false']).optional() }))) q: z.infer<typeof page> & { active?: string }) {
-    const where: Prisma.customersWhereInput = {
-      AND: visible(me), is_active: q.active ? q.active === 'true' : undefined,
+  list(@Me() me: Ctx, @Query(new Zod(customerList)) q: z.infer<typeof customerList>) {
+    const filter = (tx: Tx): Prisma.customersWhereInput => ({
+      AND: visible(me), is_active: q.active ? q.active === 'true' : undefined, group_id: q.group_id, salesman_id: q.salesman_id,
       ...(q.q && { OR: [{ name: contains(q.q) }, { name_ar: contains(q.q) }, { code: contains(q.q) }, { phone: contains(q.q) }, { email: contains(q.q) }] }),
-    };
+      ...(q.owing && { invoices: { some: { status: 'posted', amount_paid: { lt: tx.invoices.fields.total } } } }),
+    });
     return this.db.tenant(me.companyId, async (tx) => {
-      const rows = await tx.customers.findMany({ where, orderBy: { name: 'asc' }, skip: (q.page - 1) * q.size, take: q.size, include: { users: { select: { name: true } } } });
+      const where = filter(tx);
+      const rows = await tx.customers.findMany({ where, orderBy: sorted<Prisma.customersOrderByWithRelationInput>(q.sort, { ...columns('name', 'code', 'credit_limit', 'created_at'), salesman: (d) => ({ users: { name: d } }) }, [{ name: 'asc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { users: { select: { name: true } } } });
       const owed = await tx.invoices.groupBy({ by: ['customer_id'], where: { customer_id: { in: rows.map((r) => r.id) }, status: 'posted' }, _sum: { total: true, amount_paid: true } });
       const balance = new Map(owed.map((o) => [o.customer_id, (o._sum.total ?? new Prisma.Decimal(0)).minus(o._sum.amount_paid ?? 0)]));
       return { total: await tx.customers.count({ where }), rows: rows.map(({ users, ...c }) => ({ ...c, salesman: users?.name ?? null, balance: balance.get(c.id) ?? '0' })) };
@@ -159,6 +162,6 @@ export class CustomersController {
 }
 export async function customerUsed(tx: Tx, id: string) {
   const [r] = await tx.$queryRaw<{ used: boolean }[]>`SELECT EXISTS (SELECT 1 FROM quotations WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM sales_orders WHERE customer_id = ${id}::uuid)
-    OR EXISTS (SELECT 1 FROM invoices WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM enquiries WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM payments_received WHERE customer_id = ${id}::uuid) AS used`;
+    OR EXISTS (SELECT 1 FROM invoices WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM enquiries WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM payments_received WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM delivery_notes WHERE customer_id = ${id}::uuid) AS used`;
   return !!r?.used;
 }

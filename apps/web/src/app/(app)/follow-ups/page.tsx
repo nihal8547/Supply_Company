@@ -3,6 +3,7 @@ import { Plus } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { FilterButton, FilterChips, sorting, useList } from '@/components/filters';
 import { useMe } from '@/components/me';
 import { Picker } from '@/components/picker';
 import { Button, cx, Dialog, Empty, ErrorNote, Field, Input, Loading, PageHeader, Pager, Select, Table, Tabs, Td, Textarea, useAction, useLoad } from '@/components/ui';
@@ -13,21 +14,22 @@ import type { Customer, Named } from '@/lib/types';
 interface Row { id: string; customer_id: string; customer: string; phone: string | null; quotation_id: string | null; quotation: { number: string; status: string; total: string } | null; due_at: string; attempt: number; notes: string | null }
 export default function FollowUps() {
   const { t, can, date } = useMe();
-  const [tab, setTab] = useState<'open' | 'done'>('open');
-  const [page, setPage] = useState(1);
-  const { data, error, reload } = useLoad<{ total: number; rows: Row[] }>(`/follow-ups?state=${tab}&page=${page}`);
+  const list = useList(['state']);
+  const tab = list.value('state') === 'done' ? 'done' : 'open';
+  const { data, error, reload } = useLoad<{ total: number; rows: Row[] }>(`/follow-ups?${list.args}`);
   const [adding, setAdding] = useState(false);
   const [done, setDone] = useState<Row | null>(null);
   const router = useRouter();
   const asked = useSearchParams().has('new');
   useEffect(() => { if (asked) { setAdding(true); router.replace(location.pathname); } }, [asked, router]);
   return <>
-    <PageHeader title={t('Follow-ups')}>{can('follow_ups:create') && <Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />{t('New')}</Button>}</PageHeader>
-    <Tabs value={tab} onChange={(x) => { setTab(x); setPage(1); }} tabs={[['open', 'To do'], ['done', 'Done']]} />
-    {!data ? <Loading error={error} /> : !data.rows.length ? <Empty title="No follow-ups here">Plan when to contact a customer again about a quotation.</Empty> : <Table head={['Customer', 'When', 'Quotation', 'Notes', '']}>{data.rows.map((f) => <tr key={f.id}>
+    <PageHeader title={t('Follow-ups')}><FilterButton list={list} filters={[]} sorts={[['due_at', 'When'], ['customer', 'Customer'], ['attempt', 'Attempt']]} />{can('follow_ups:create') && <Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />{t('New')}</Button>}</PageHeader>
+    <Tabs value={tab} onChange={(x) => list.go({ state: x === 'done' ? x : '' })} tabs={[['open', 'To do'], ['done', 'Done']]} />
+    <FilterChips list={list} filters={[]} className="px-5 pt-3" />
+    {!data ? <Loading error={error} /> : !data.rows.length ? <Empty title="No follow-ups here">Plan when to contact a customer again about a quotation.</Empty> : <Table sort={sorting(list)} head={[['Customer', 'customer'], ['When', 'due_at'], 'Quotation', 'Notes', '']}>{data.rows.map((f) => <tr key={f.id}>
       <Td><Link className="font-medium text-brand hover:underline" href={`/customers/${f.customer_id}`}>{f.customer}</Link>{f.phone && <p><a dir="ltr" className="text-xs text-muted" href={`tel:${f.phone}`}>{f.phone}</a></p>}</Td><Td className={cx(tab === 'open' && new Date(f.due_at) < new Date() && 'text-red-700')}>{date(f.due_at, true)}</Td>
       <Td>{f.quotation && <Link className="text-brand hover:underline" href={`/quotations/${f.quotation_id}`}>{f.quotation.number}</Link>}</Td><Td className="max-w-sm">{f.notes}</Td><Td className="text-end">{tab === 'open' && can('follow_ups:edit') && <Button onClick={() => setDone(f)}>Done</Button>}</Td></tr>)}</Table>}
-    {data && <Pager t={t} page={page} size={25} total={data.total} onPage={setPage} />}
+    {data && <Pager t={t} page={list.page} size={25} total={data.total} onPage={(n) => list.go({ page: String(n) })} />}
     {adding && <Add onClose={() => setAdding(false)} onDone={reload} />}
     {done && <Finish f={done} onClose={() => setDone(null)} onDone={reload} />}
   </>;

@@ -18,7 +18,28 @@
   summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
 }
+/* Phones: larger text and touch targets. Inputs stay at 16px so iPhones do not zoom in on them. */
+@layer base {
+  @media (width < 48rem) {
+    html { font-size: 15px; }
+    input:not([type='checkbox'], [type='radio']), select, textarea { font-size: 16px !important; }
+    button, select, input:not([type='checkbox'], [type='radio']) { min-height: 2.5rem; }
+    input[type='checkbox'] { width: 1.25rem; height: 1.25rem; }
+  }
+}
 @layer components {
+  /* Rows of simple tables become cards on phones, each value next to its heading. */
+  @media (width < 48rem) {
+    .cards, .cards > tbody, .cards > tbody > tr { display: block; }
+    .cards > thead { display: none; }
+    .cards > tbody > tr { @apply px-5 py-3; }
+    .cards > tbody > tr > td { @apply flex max-w-none items-baseline justify-between gap-4 p-0 py-0.5 text-end; }
+    .cards > tbody > tr > td:empty { display: none; }
+    .cards > tbody > tr > td::before { content: attr(data-label); @apply shrink-0 text-start text-muted; }
+    .cards > tbody > tr > td:first-child { @apply block text-start font-medium; }
+    .cards > tbody > tr > td:first-child::before { display: none; }
+    .cards > tbody > tr > td:last-child:not([data-label]) { @apply block pt-2; }
+  }
   .field { @apply space-y-1.5; }
   .field-label { @apply block; }
   /* Record forms: label on the left, input on the right. */
@@ -38,10 +59,16 @@
 .strip > :is(a, button):hover, .strip > details > summary:hover { background: color-mix(in srgb, var(--color-line) 55%, transparent); }
 .strip > details > div { inset-inline: 0 auto; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
-/* Labels: only the label sheet is printed, one label to a sticker. */
+/* Printing an open document prints only its page. Labels: only the label sheet, one label to a sticker. */
 @media print {
+  body:has(.paper):not(:has(.print-area)) :not(:has(.paper), .paper, .paper *), .paper .ribbon { display: none !important; }
+  body:has(.paper) :has(.paper) { display: block; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; }
+  .paper { max-width: none; border: 0; padding: 0; box-shadow: none; print-color-adjust: exact; }
   body:has(.print-area) * { visibility: hidden; }
   .print-area, .print-area * { visibility: visible !important; }
   .print-area { position: fixed; inset: 0; max-height: none !important; overflow: visible !important; }
   .print-area .label { border: 0; break-inside: avoid; }
 }
+/* Lines of a form: columns on a screen, two by two on a phone. */
+.line-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+@media (width >= 48rem) { .line-grid { grid-template-columns: var(--cols); } }

@@ -2,8 +2,9 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { z } from 'zod';
 import { Allow, Me, Member, ownerOnly, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { Id, optionalText, page, text, Zod } from '../common/http.js';
+import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { Db, Prisma } from '../db.js';
+import { PAPER } from '../sales/pdf.js';
 import { GCC } from '../platform/platform.controller.js';
 
 const company = z.strictObject({
@@ -15,7 +16,7 @@ const settings = z.strictObject({
   fiscal_year_start_month: z.int().min(1).max(12), document_language: z.enum(['en', 'ar']),
   location_retention_days: z.int().min(1).max(365), location_interval_seconds: z.int().min(10).max(600),
 }).partial();
-const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), quotation_terms: optionalText(5000), invoice_terms: optionalText(5000), document_footer: optionalText(160), quotation_valid_days: z.int().min(1).max(365) }).partial();
+const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), paper_size: z.enum(PAPER), quotation_terms: optionalText(5000), invoice_terms: optionalText(5000), document_footer: optionalText(160), quotation_valid_days: z.int().min(1).max(365) }).partial();
 const branch = z.strictObject({ name: text(100), code: text(20).toUpperCase(), address: optionalText(300), phone: optionalText(40), is_default: z.boolean().default(false) });
 const sequence = z.strictObject({ prefix: z.string().trim().max(12).regex(/^[A-Za-z0-9/_-]*$/, 'Letters, numbers, / - _ only'), next_number: z.int().min(1).max(2_000_000_000), padding: z.int().min(1).max(10) }).partial();
 const currency = z.strictObject({ currency: z.enum(GCC), rate: z.string().regex(/^\d{1,8}(\.\d{1,8})?$/, 'Enter a rate').optional(), effective_on: z.iso.date().optional() });
@@ -50,7 +51,7 @@ export class CompanyController {
 
   @Allow('templates', 'view') @Get('templates')
   templates(@Me() me: Ctx) {
-    return this.db.tenant(me.companyId, (tx) => tx.company_settings.findFirst({ select: { document_language: true, quotation_terms: true, invoice_terms: true, document_footer: true, quotation_valid_days: true } }));
+    return this.db.tenant(me.companyId, (tx) => tx.company_settings.findFirst({ select: { document_language: true, paper_size: true, quotation_terms: true, invoice_terms: true, document_footer: true, quotation_valid_days: true } }));
   }
   @Allow('templates', 'edit') @Patch('templates')
   editTemplates(@Me() me: Ctx, @Body(new Zod(templates)) data: z.infer<typeof templates>) {
@@ -174,11 +175,11 @@ export class CompanyController {
   }
 
   @Allow('audit_log', 'view') @Get('audit-log')
-  auditLog(@Me() me: Ctx, @Query(new Zod(page.extend({ entity: z.string().max(50).optional(), user_id: z.uuid().optional() }))) q: { q?: string; page: number; size: number; entity?: string; user_id?: string }) {
-    const where: Prisma.audit_logsWhereInput = { entity_type: q.entity, user_id: q.user_id, ...(q.q && { summary: { contains: q.q, mode: 'insensitive' } }) };
+  auditLog(@Me() me: Ctx, @Query(new Zod(page.extend({ entity: z.string().max(50).optional(), user_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() }))) q: { q?: string; page: number; size: number; sort?: string; entity?: string; user_id?: string; from?: string; to?: string }) {
+    const where: Prisma.audit_logsWhereInput = { entity_type: q.entity, user_id: q.user_id, created_at: { gte: q.from ? new Date(q.from) : undefined, lt: q.to ? new Date(+new Date(q.to) + 86_400_000) : undefined }, ...(q.q && { summary: { contains: q.q, mode: 'insensitive' } }) };
     return this.db.tenant(me.companyId, async (tx) => ({
       total: await tx.audit_logs.count({ where }),
-      rows: await tx.audit_logs.findMany({ where, orderBy: { created_at: 'desc' }, skip: (q.page - 1) * q.size, take: q.size }),
+      rows: await tx.audit_logs.findMany({ where, orderBy: sorted<Prisma.audit_logsOrderByWithRelationInput>(q.sort, columns('created_at', 'user_name', 'entity_type'), [{ created_at: 'desc' }]), skip: (q.page - 1) * q.size, take: q.size }),
     }));
   }
 }

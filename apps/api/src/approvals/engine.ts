@@ -1,3 +1,5 @@
+import { ForbiddenException } from '@nestjs/common';
+import type { Ctx } from '../auth/context.js';
 import { Prisma } from '../generated/prisma/client.js';
 import { z } from 'zod';
 
@@ -69,4 +71,11 @@ export function decide(enabled: boolean, rules: Rule[], f: Facts): Decision {
   return rule.outcome === 'auto_approve'
     ? { approve: true, ruleId: rule.id, reason: `Rule “${rule.name}”` }
     : { approve: false, approverId: rule.approverId, ruleId: rule.id, reason: `Rule “${rule.name}”` };
+}
+
+/** Who may decide: the right itself, the person a rule names, and the amount limit of the role. */
+export function mayApprove(me: Ctx, module: string, a: { amount: Prisma.Decimal | null; approver_id: string | null }) {
+  if (!me.permissions.has(`${module}:approve`)) throw new ForbiddenException('You do not have permission to approve this');
+  if (a.approver_id && a.approver_id !== me.userId && !me.isOwner) throw new ForbiddenException('A rule gives this approval to someone else');
+  if (me.approveLimit !== null && a.amount?.gt(me.approveLimit)) throw new ForbiddenException(`You can approve up to ${me.approveLimit}`);
 }

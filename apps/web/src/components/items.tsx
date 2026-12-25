@@ -8,7 +8,9 @@ import type { Item, Named, Unit } from '@/lib/types';
 import { useMe } from './me';
 import { FormPage } from './records';
 import { ScanInput } from './scanner';
-import { Badge, Button, Checkbox, Confirm, Dialog, ErrorNote, Fact, Field, Input, Loading, RecordHeader, Section, Select, Table, Td, Textarea, useAction, useLoad, words, linkButton, FormFoot } from './ui';
+import { ItemBatches } from './stock/batches';
+import { ItemStock } from './stock/levels';
+import { Badge, Button, Checkbox, Confirm, Dialog, ErrorNote, Fact, Field, Input, Loading, RecordHeader, Section, Select, Table, Tabs, Td, Textarea, useAction, useLoad, words, linkButton, FormFoot } from './ui';
 
 interface Options { categories: (Named & { track_expiry_default: boolean })[]; brands: Named[]; units: Unit[]; tax_rates: (Named & { percent: string })[] }
 
@@ -16,6 +18,7 @@ export function ItemDetail({ id, changed }: { id: string; changed: () => void })
   const { t, can, can_see_cost, money, date } = useMe();
   const router = useRouter();
   const { data: i, error, reload } = useLoad<Item>(`/items/${id}`);
+  const [tab, setTab] = useState<'overview' | 'stock' | 'batches'>('overview');
   const [remove, setRemove] = useState(false);
   const [label, setLabel] = useState<string | null>(null);
   const { run, busy, error: failed } = useAction();
@@ -26,7 +29,9 @@ export function ItemDetail({ id, changed }: { id: string; changed: () => void })
         {can('items:edit') && can_see_cost && <Link href={`/items/${id}/edit`} className={linkButton}>{t('Edit')}</Link>}
         {can('items:delete') && <Button variant="danger" onClick={() => setRemove(true)}>{t('Delete')}</Button>}
       </RecordHeader>
-      <div className="flex flex-wrap gap-6 border-b border-line px-5 py-6">
+      {i.track_stock && can('stock:view') && <Tabs value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['stock', 'Stock'], ...(i.track_expiry && can('batches:view') ? [['batches', 'Batches'] as ['batches', string]] : [])]} />}
+      {tab === 'stock' && <ItemStock id={id} movements />}{tab === 'batches' && <ItemBatches id={id} />}
+      {tab === 'overview' && <><div className="flex flex-wrap gap-6 border-b border-line px-5 py-6">
         {i.photo_url && <img src={i.photo_url} alt="" className="size-28 rounded-md border border-line object-contain" />}
         <dl className="grid flex-1 gap-x-8 gap-y-4 sm:grid-cols-2 xl:grid-cols-3">
           <Fact label="SKU">{i.sku}</Fact><Fact label={t('Status')}><Badge tone={i.is_active ? 'green' : 'gray'}>{i.is_active ? 'Active' : 'Inactive'}</Badge></Fact><Fact label="Name in Arabic">{i.name_ar && <span dir="rtl">{i.name_ar}</span>}</Fact>
@@ -40,7 +45,7 @@ export function ItemDetail({ id, changed }: { id: string; changed: () => void })
         <ErrorNote error={failed} />
         {i.barcodes.length ? <ul className="divide-y divide-line">{i.barcodes.map((b) => <li key={b.barcode} className="flex items-center gap-3 py-2"><code dir="ltr">{b.barcode}</code><span className="me-auto text-muted">{i.packs.find((p) => p.unit_id === b.unit_id)?.name ?? i.unit.name}</span><Button variant="quiet" onClick={() => setLabel(b.barcode)}>Print label</Button></li>)}</ul> : <p className="text-muted">No barcode yet. Edit the item to scan one, or make your own.</p>}
       </Section>
-      {!!i.price_history?.length && <Section title="Price changes"><Table head={['Date', 'Price', 'Before', 'After']}>{i.price_history.map((h) => <tr key={h.id}><Td>{date(h.created_at, true)}</Td><Td>{words(h.field)}</Td><Td>{money(h.old_value)}</Td><Td>{money(h.new_value)}</Td></tr>)}</Table></Section>}
+      {!!i.price_history?.length && <Section title="Price changes"><Table head={['Date', 'Price', 'Before', 'After']}>{i.price_history.map((h) => <tr key={h.id}><Td>{date(h.created_at, true)}</Td><Td>{words(h.field)}</Td><Td>{money(h.old_value)}</Td><Td>{money(h.new_value)}</Td></tr>)}</Table></Section>}</>}
       {remove && <Confirm t={t} danger title={`Delete ${i.name}?`} action={t('Delete')} onClose={() => setRemove(false)} onConfirm={async () => { await api('DELETE', `/items/${id}`); changed(); router.push('/items'); }}>You can bring it back from Trash for 30 days.</Confirm>}
       {label && <Label item={i} code={label} onClose={() => setLabel(null)} />}
     </>
@@ -62,7 +67,7 @@ function Label({ item, code, onClose }: { item: Item; code: string; onClose: () 
       <div className="space-y-4">
         <Field label="Copies">{(p) => <Input {...p} type="number" min={1} max={100} className="w-28" value={copies} onChange={(e) => setCopies(e.target.valueAsNumber)} />}</Field>
         <div className="print-area flex max-h-72 flex-wrap gap-2 overflow-y-auto">{svg && Array.from({ length: n }, (_, k) => <div key={k} className="label w-48 rounded border border-line bg-white p-2 text-center text-ink"><p className="truncate text-xs text-muted">{company?.name}</p><p className="truncate font-medium">{item.name}</p><img src={svg} alt={code} className="mx-auto h-16" /><p className="font-semibold">{money(price, true)}</p></div>)}</div>
-        <div className="flex justify-end gap-2"><Button onClick={onClose}>{t('Close')}</Button><Button variant="primary" onClick={() => print()}>Print</Button></div>
+        <style>{'@page { size: auto; margin: 0 }'}</style><div className="flex justify-end gap-2"><Button onClick={onClose}>{t('Close')}</Button><Button variant="primary" onClick={() => print()}>Print</Button></div>
       </div>
     </Dialog>
   );

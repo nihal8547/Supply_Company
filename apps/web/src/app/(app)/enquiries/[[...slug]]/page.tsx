@@ -21,8 +21,9 @@ export default function Enquiries() {
   const { date } = useMe();
   const who = (r: Row) => r.customer ?? r.contact_name ?? '–';
   return <Records<Row> module="enquiries" path="/enquiries" title="Enquiries" one="enquiry" name={(r) => r.number}
-    columns={[{ head: 'Number', cell: (r) => r.number }, { head: 'Subject', cell: (r) => <span className="block max-w-80 truncate">{r.subject}</span> }, { head: 'From', cell: who }, { head: 'Status', cell: (r) => <Status value={r.status} /> }, { head: 'Handled by', cell: (r) => r.assignee }, { head: 'Received', cell: (r) => date(r.created_at) }]}
+    columns={[{ head: 'Number', sort: 'number', cell: (r) => r.number }, { head: 'Subject', sort: 'subject', cell: (r) => <span className="block max-w-80 truncate">{r.subject}</span> }, { head: 'From', cell: who }, { head: 'Status', sort: 'status', cell: (r) => <Status value={r.status} /> }, { head: 'Handled by', sort: 'assignee', cell: (r) => r.assignee }, { head: 'Received', sort: 'created_at', cell: (r) => date(r.created_at) }]}
     line={(r) => ({ title: r.subject, sub: `${who(r)} · ${date(r.created_at)}`, subEnd: <Status value={r.status} /> })} filter={{ name: 'status', options: STATUSES.map((s) => [s, words(s)]) }}
+    filters={[{ name: 'source', label: 'Came by', options: SOURCES.map((s) => [s, s === 'manual' ? 'Other' : words(s)]) }, { name: 'assigned_to', label: 'Handled by', from: { path: '/enquiries/assignees' } }, { name: 'from', label: 'From date', date: true }, { name: 'to', label: 'To date', date: true }]}
     detail={(id, changed) => <Detail id={id} changed={changed} />} form={(id) => <Load key={id} id={id} />} empty="Write down what a customer asks for, then turn it into a quotation." />;
 }
 function Detail({ id, changed }: { id: string; changed: () => void }) {

@@ -10,7 +10,7 @@ export interface Link { key: string; label: string; kind: 'button' | 'tab' | 'ca
 export interface Me {
   user: { id: string; name: string; email: string; language: 'en' | 'ar'; is_platform_admin: boolean; is_owner: boolean; must_change_password: boolean };
   branding: { product_name: string; logo_url: string | null; primary_color: string };
-  company: { id: string; name: string; logo_url: string | null; timezone: string; currency: { code: string; symbol: string; decimals: number } } | null;
+  company: { id: string; name: string; logo_url: string | null; timezone: string; paper_size: string; currency: { code: string; symbol: string; decimals: number } } | null;
   sidebar: { key: string; name: string; items: NavItem[] }[];
   pages: NavItem[];
   permissions: string[];
@@ -73,5 +73,6 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
 
   if (error && !me) return <div className="mx-auto mt-32 max-w-sm px-4"><ErrorNote error={error} /></div>;
   if (!value) return <div className="grid h-dvh place-items-center"><Spinner /></div>;
-  return <Context value={value}>{children}</Context>;
+  // Pages printed straight from the browser use the company's paper too.
+  return <Context value={value}><style>{`@page { size: ${value.company?.paper_size ?? 'A4'}; margin: 12mm }`}</style>{children}</Context>;
 }

@@ -1,10 +1,13 @@
-import { Body, ConflictException, Controller, Get, NotFoundException, Param, Post } from '@nestjs/common';
+import { Body, ConflictException, Controller, Get, NotFoundException, Param, ParseEnumPipe, Post, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
-import { Allow, Me, type Ctx } from '../auth/context.js';
+import { Allow, Me, Member, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { Id, text, Zod } from '../common/http.js';
 import { customerFields, customerUsed, saveCustomer } from '../crm/customers.controller.js';
 import { Db, Prisma, type Tx } from '../db.js';
+import { postCount, saveCount } from '../inventory/stock.controller.js';
+import { COLUMNS, template, type Entity } from './import-columns.js';
 import { itemFields, itemUsed, saveItem } from './items.controller.js';
 
 const cell = z.union([z.string().max(2000), z.number(), z.boolean(), z.null()]).transform((v) => (v === null ? '' : String(v).trim()));
@@ -15,17 +18,39 @@ type Checked = { input?: unknown; errors: string[]; existing: string | null };
 const yes = (v: string | undefined) => /^(yes|y|true|1)$/i.test(v ?? '');
 /** Accepts "1,250.50" as people type it in Excel. */
 const num = (v: string | undefined) => (v ? v.replaceAll(',', '') : undefined);
+/** 2027-10-31, 31/10/2027 or 31-10-2027. */
+const isoDate = (v: string) => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(v) ?? /^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/.exec(v);
+  if (!m) return null;
+  const [y, mo, d] = m[1]!.length === 4 ? [m[1], m[2], m[3]] : [m[3], m[2], m[1]];
+  const s = `${y}-${mo!.padStart(2, '0')}-${d!.padStart(2, '0')}`;
+  const t = new Date(s);
+  return Number.isNaN(+t) || t.toISOString().slice(0, 10) !== s ? null : s;
+};
 const blank = (v: string | undefined) => v || undefined;
 const problems = (e: z.ZodError) => e.issues.map((i) => `${String(i.path[0] ?? 'row').replaceAll('_', ' ')}: ${i.message}`);
 
+const Entities = { items: 'items', customers: 'customers' } as const;
+export const XLSX = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
 @Controller('imports')
 export class ImportsController {
   constructor(private readonly db: Db) {}
+
+  /** What the file may hold, for matching columns. */
+  @Member() @Get(':entity/columns')
+  columns(@Me() me: Ctx, @Param('entity', new ParseEnumPipe(Entities)) entity: Entity) { this.mayAdd(me, entity); return COLUMNS[entity]; }
+  @Member() @Get(':entity/template')
+  async template(@Me() me: Ctx, @Param('entity', new ParseEnumPipe(Entities)) entity: Entity, @Res() res: Response) {
+    this.mayAdd(me, entity);
+    res.set({ 'Content-Type': XLSX, 'Content-Disposition': `attachment; filename="${entity}-template.xlsx"` }).send(await template(entity));
+  }
+  private mayAdd(me: Ctx, entity: Entity) { if (!me.permissions.has(`${entity}:create`)) throw new NotFoundException(); }
 
   /** Checks every row and stores the result. Nothing is added until the import is confirmed. */
   @Allow('items', 'create') @Post('items')
   checkItems(@Me() me: Ctx, @Body(new Zod(upload)) b: Upload) {
     return this.check(me, 'items', b, async (tx) => {
+      const canStock = me.modules.has('stock') && me.permissions.has('stock_counts:approve');
       const units = await tx.units.findMany({ where: { deleted_at: null } });
       const categories = await tx.categories.findMany({ where: { deleted_at: null } });
       const known = new Map((await tx.items.findMany({ where: { deleted_at: null }, select: { id: true, sku: true } })).map((i) => [i.sku.toLowerCase(), i.id]));
@@ -57,8 +82,18 @@ export class ImportsController {
           packs: pack && r.pack_quantity ? [{ unit_id: pack.id, factor: num(r.pack_quantity), selling_price: num(blank(r.pack_price)) }] : [],
         });
         if (!p.success) errors.push(...problems(p.error));
+        // Opening stock is taken for new items only; stock of existing items changes through a count.
+        let opening;
+        if (r.opening_stock && Number(num(r.opening_stock)) !== 0 && !existing) {
+          if (!canStock) errors.push('opening stock: You may not add opening stock');
+          else if (!/^\d{1,12}(\.\d{1,4})?$/.test(num(r.opening_stock)!)) errors.push('opening stock: Enter a number');
+          const expires = r.expiry_date ? isoDate(r.expiry_date) : null;
+          if (r.expiry_date && !expires) errors.push('expiry date: Write it as year-month-day');
+          if (p.success && p.data.track_expiry && !r.expiry_date && me.modules.has('batches')) errors.push('expiry date: Needed for opening stock of this item');
+          opening = { quantity: num(r.opening_stock), batch_number: r.batch_number || null, expires_on: expires };
+        }
         // A category we do not know yet is created when the import runs.
-        return { input: p.success ? { ...p.data, new_category: category ? undefined : r.category } : undefined, errors, existing };
+        return { input: p.success ? { ...p.data, new_category: category ? undefined : r.category, opening } : undefined, errors, existing };
       };
     });
   }
@@ -128,6 +163,7 @@ export class ImportsController {
       const rows = await tx.import_rows.findMany({ where: { job_id: id, status: { in: ['ok', 'existing'] } }, orderBy: { row_no: 'asc' } });
       let added = 0;
       let updated = 0;
+      const opening: Parameters<typeof saveCount>[3]['lines'] = [];
       for (const r of rows) {
         const { input, existing } = r.data as { input: any; existing: string | null };
         if (existing && job.on_existing === 'skip') {
@@ -136,16 +172,19 @@ export class ImportsController {
         }
         let recordId: string;
         if (job.entity === 'items') {
-          const { new_category, ...item } = input;
+          const { new_category, opening: stock, ...item } = input;
           if (new_category) {
             const c = (await tx.categories.findFirst({ where: { name: { equals: new_category, mode: 'insensitive' } } })) ?? (await tx.categories.create({ data: { name: new_category, company_id: me.companyId, created_by: me.userId } }));
             item.category_id = c.id;
           }
           recordId = (await saveItem(tx, me, existing, item, existing ? undefined : job.id)).item.id;
+          if (stock && item.track_stock !== false) opening.push({ item_id: recordId, counted_quantity: stock.quantity, unit_cost: item.purchase_price, batch_number: stock.batch_number, expires_on: stock.expires_on });
         } else recordId = (await saveCustomer(tx, me, existing, input)).customer.id;
         if (existing) updated++; else added++;
         await tx.import_rows.update({ where: { id: r.id }, data: { status: 'imported', record_id: recordId } });
       }
+      // One opening count per thousand items, which can be opened, checked and voided like any other.
+      for (let i = 0; i < opening.length; i += 1000) await postCount(tx, me, await saveCount(tx, me, null, { kind: 'opening', reason: `Import of ${job.file_name}`, lines: opening.slice(i, i + 1000) }));
       await tx.import_jobs.update({ where: { id }, data: { status: 'imported' } });
       await audit(tx, me, 'import', job.entity, id, `Imported ${job.file_name}: ${added} added, ${updated} updated`);
       return { added, updated, skipped: rows.length - added - updated };

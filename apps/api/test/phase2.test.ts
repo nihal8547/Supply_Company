@@ -120,10 +120,16 @@ describe('enquiry to invoice', () => {
     const so = both.find((r) => r.status === 201)!.body;
     expect((await ok(o('GET', `/enquiries/${e.id}`))).status).toBe('won');
     await ok(o('POST', `/sales-orders/${so.id}/submit`));
-    const ap = (await ok(o('GET', '/approvals'))).find((x: any) => x.document_id === so.id);
-    await ok(o('POST', `/approvals/${ap.id}`, { approve: true }));
+    const approve = async () => { const ap = (await ok(o('GET', '/approvals'))).find((x: any) => x.document_id === so.id); await ok(o('POST', `/approvals/${ap.id}`, { approve: true })); };
+    await approve();
+    // Changing an approved order takes its approval away.
+    await ok(o('POST', `/sales-orders/${so.id}/status`, { status: 'draft' }));
+    expect((await o('POST', `/invoices/from-order/${so.id}`)).status).toBe(409);
+    await ok(o('POST', `/sales-orders/${so.id}/submit`));
+    await approve();
 
     const first = await ok(o('POST', `/invoices/from-order/${so.id}`));
+    expect((await o('POST', `/sales-orders/${so.id}/status`, { status: 'draft' })).status).toBe(409);
     const full = await ok(o('GET', `/invoices/${first.id}`));
     const part = full.lines.map((l: any) => ({ item_id: l.item_id, unit_id: l.unit_id, quantity: l.sku === 'CUP-500' ? '15' : l.quantity, unit_price: l.unit_price, sales_order_item_id: l.sales_order_item_id }));
     await ok(o('PATCH', `/invoices/${first.id}`, doc(shop.id, part)));
@@ -309,6 +315,8 @@ describe('exports', () => {
   });
   it('lists overdue invoices only', async () => {
     const c = await ok(a.owner('POST', '/customers', { name: 'Late payer', credit_limit: '9000' }));
+    const opening = await ok(a.owner('POST', '/stock-counts', { kind: 'opening', lines: [{ item_id: box.id, counted_quantity: '10', unit_cost: '1' }] }));
+    await ok(a.owner('POST', `/stock-counts/${opening.id}/post`));
     const inv = await ok(a.owner('POST', '/invoices', doc(c.id, [line(box, '2')], { doc_date: '2026-01-01', due_date: '2026-01-31' })));
     await ok(a.owner('POST', `/invoices/${inv.id}/submit`));
     expect((await ok(a.owner('GET', '/invoices?status=overdue'))).rows.map((r: any) => r.id)).toEqual([inv.id]);

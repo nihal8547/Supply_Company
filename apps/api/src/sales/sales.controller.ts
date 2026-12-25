@@ -5,7 +5,7 @@ import { Allow, Me, SavesNothing, type Ctx } from '../auth/context.js';
 import { Id, optionalText, text, Zod } from '../common/http.js';
 import { Db } from '../db.js';
 import { calcInput, docInput, listDocs, SALES, SalesDocuments, type DocInput, type SalesDoc } from './documents.js';
-import { documentPdf } from './pdf.js';
+import { sendPdf } from './pdf.js';
 
 const language = z.strictObject({ lang: z.enum(['en', 'ar']).optional() });
 const statusInput = z.strictObject({ status: z.enum(['sent', 'accepted', 'rejected', 'cancelled', 'draft']), reason: optionalText(500) });
@@ -24,18 +24,7 @@ function documentRoutes(type: SalesDoc, path: string): Type {
     @Allow(module, 'view') @Get(':id')
     one(@Me() me: Ctx, @Param('id', Id) id: string) { return this.docs.one(me, type, id); }
     @Allow(module, 'view') @Get(':id/pdf')
-    async pdf(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(language)) q: { lang?: 'en' | 'ar' }, @Res() res: Response) {
-      const branding = await this.db.platform((tx) => tx.platform_settings.findUniqueOrThrow({ where: { id: 1 } }));
-      const input = await this.db.tenant(me.companyId, async (tx) => {
-        const doc = await this.docs.full(tx, me, type, id);
-        const s = await tx.company_settings.findFirstOrThrow();
-        const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: doc.currency } });
-        const lang = q.lang ?? ((doc.customer.document_language ?? s.document_language) as 'en' | 'ar');
-        return { type, lang, decimals, doc, currency: doc.currency, footer: s.document_footer, color: branding.primary_color, company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId } }) };
-      });
-      const file = await documentPdf(input);
-      res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${input.doc.number.replace(/[^\w.-]/g, '_')}.pdf"` }).send(file);
-    }
+    pdf(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(language)) q: { lang?: 'en' | 'ar' }, @Res() res: Response) { return sendPdf(this.db, me, res, type, q.lang, (tx) => this.docs.full(tx, me, type, id)); }
     @Allow(module, 'create') @Post()
     create(@Me() me: Ctx, @Body(new Zod(docInput)) b: DocInput) { return this.docs.save(me, type, null, b); }
     @Allow(module, 'edit') @Patch(':id')

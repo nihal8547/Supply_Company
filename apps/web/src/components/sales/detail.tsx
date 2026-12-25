@@ -1,19 +1,23 @@
 'use client';
-import { FileText, Pencil } from 'lucide-react';
+import { Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useMe } from '../me';
-import { Button, Checkbox, Confirm, cx, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, NextStep, RecordHeader, Status, Textarea, useAction, useLoad, words } from '../ui';
+import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
+import { OrderFromSales } from '../purchases/from-sales';
+import { useWarehouses } from '../stock/parts';
+import { Button, Checkbox, Confirm, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, NextStep, primaryLink, RecordHeader, Status, Textarea, useAction, useLoad, words } from '../ui';
 import { daysLeft, isOverdue, KINDS, type Doc, type Kind } from './kinds';
 
 export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; changed: () => void }) {
   const { t, can, money, date, today } = useMe();
   const router = useRouter();
   const k = KINDS[kind];
+  const several = useWarehouses().length > 1;
   const { data: d, error, reload } = useLoad<Doc>(`${k.path}/${id}`);
-  const [ask, setAsk] = useState<'delete' | 'void' | 'cancel' | 'reject' | 'rejected' | 'edit' | null>(null);
+  const [ask, setAsk] = useState<'delete' | 'void' | 'cancel' | 'reject' | 'rejected' | 'edit' | 'po' | 'revise' | 'reopen' | null>(null);
   const [message, setMessage] = useState('');
   const { run, busy, error: failed } = useAction();
   if (!d) return <Loading error={error} />;
@@ -27,14 +31,20 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
   const open = kind === 'quotation' ? ['approved', 'sent', 'accepted'] : ['approved', 'partially_delivered', 'delivered'];
   const convertible = open.includes(d.status);
   const discounts = d.lines.some((l) => Number(l.discount_percent) > 0);
+  // What Edit means once a document is no longer a draft: back to draft, a new version, or only the due date and notes.
+  const change = d.status === 'pending_approval' ? () => run(async () => { await mark('draft'); router.push(`${url}/edit`); })
+    : kind === 'quotation' && ['approved', 'sent', 'rejected', 'expired'].includes(d.status) ? () => setAsk('revise')
+    : kind === 'sales_order' && d.status === 'approved' ? () => setAsk('reopen')
+    : kind === 'invoice' && d.status === 'posted' ? () => setAsk('edit') : null;
+  const deliverable = kind === 'sales_order' && ['approved', 'partially_delivered', 'invoiced'].includes(d.status) && can('delivery_notes:create') && d.lines.some((l) => Number(l.delivered_quantity) < Number(l.quantity));
   const more = [
     kind === 'quotation' && may('edit') && d.status === 'approved' && <button key="s" onClick={() => run(() => mark('sent'))}>Mark as sent</button>,
     kind === 'quotation' && may('edit') && ['approved', 'sent'].includes(d.status) && <button key="a" onClick={() => run(() => mark('accepted'))}>Mark as accepted</button>,
     kind === 'quotation' && may('edit') && ['approved', 'sent'].includes(d.status) && <button key="r" onClick={() => setAsk('rejected')}>Mark as rejected</button>,
-    kind === 'quotation' && may('edit') && ['approved', 'sent', 'rejected', 'expired'].includes(d.status) && <button key="n" onClick={() => make(`${url}/revise`, k.path)}>Make a new version</button>,
     kind === 'quotation' && convertible && can('invoices:create') && can('sales_orders:create') && <button key="i" onClick={() => make(`/invoices/from-quotation/${id}`, '/invoices')}>Convert to invoice</button>,
+    kind !== 'invoice' && convertible && can('purchase_orders:create') && <button key="po" onClick={() => setAsk('po')}>Create purchase order</button>,
+    kind === 'sales_order' && deliverable && can('invoices:create') && open.includes(d.status) && <button key="oi" onClick={() => make(`/invoices/from-order/${id}`, '/invoices')}>Make invoice</button>,
     may('edit') && d.status === 'pending_approval' && <button key="d" onClick={() => run(() => mark('draft'))}>Take back to draft</button>,
-    kind === 'invoice' && may('edit') && d.status === 'posted' && <button key="e" onClick={() => setAsk('edit')}>Change due date or notes</button>,
     kind !== 'invoice' && may('edit') && ['draft', 'approved', 'sent', 'pending_approval'].includes(d.status) && <button key="c" onClick={() => setAsk('cancel')}>{`Cancel this ${k.one}`}</button>,
     kind === 'invoice' && may('delete') && d.status === 'posted' && <button key="v" className="text-red-700" onClick={() => setAsk('void')}>Void this invoice</button>,
     d.status === 'draft' && may('delete') && <button key="x" className="text-red-700" onClick={() => setAsk('delete')}>{t('Delete')}</button>,
@@ -44,46 +54,37 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
     : d.status === 'pending_approval' && d.approval ? [`Waiting for approval${d.approval.reason ? `: ${d.approval.reason}` : ''}.`, d.approval.can_decide && <span key="p" className="flex gap-2"><Button variant="primary" busy={busy} onClick={() => act(`/approvals/${d.approval!.id}`, { approve: true })}>Approve</Button><Button busy={busy} onClick={() => setAsk('reject')}>Send back</Button></span>]
     : kind === 'quotation' && convertible && can('sales_orders:create') ? ['Turn this quotation into a sales order when the customer agrees.', <Button key="p" variant="primary" busy={busy} onClick={() => make(`/sales-orders/from-quotation/${id}`, '/sales-orders')}>Convert to sales order</Button>]
     : kind === 'quotation' && convertible && can('invoices:create') ? ['Turn this quotation into an invoice when the customer agrees.', <Button key="p" variant="primary" busy={busy} onClick={() => make(`/invoices/from-quotation/${id}`, '/invoices')}>Convert to invoice</Button>]
+    : deliverable ? ['Deliver the goods. The invoice is made once the customer signs.', <Link key="p" href={`/delivery-notes/new?order=${id}`} className={primaryLink}>Create delivery note</Link>]
     : kind === 'sales_order' && convertible && can('invoices:create') ? ['Make an invoice for what is not billed yet.', <Button key="p" variant="primary" busy={busy} onClick={() => make(`/invoices/from-order/${id}`, '/invoices')}>Make invoice</Button>] : [null, null];
-  const c = d.company;
-  const fact = (label: string, v: string | null | undefined) => v && <div className="flex justify-end gap-6"><dt className="text-muted">{label}</dt><dd className="w-28 text-end">{v}</dd></div>;
-  const ribbon = { draft: 'bg-slate-400', pending_approval: 'bg-amber-600', cancelled: 'bg-red-600', void: 'bg-red-600', rejected: 'bg-red-600' }[d.status as 'draft'] ?? (isOverdue(d, today) ? 'bg-orange-600' : 'bg-emerald-600');
   return (
     <>
       <RecordHeader title={d.number} sub={words(k.one)} onClose={() => router.push(k.path)}>
-        {d.status === 'draft' && may('edit') && <Link href={`${url}/edit`} className={linkButton}><Pencil size={14} />{t('Edit')}</Link>}
-        <Menu label={<><FileText size={15} />PDF / Print</>}><a href={`/api/v1${url}/pdf?lang=en`} target="_blank" rel="noopener">English</a><a href={`/api/v1${url}/pdf?lang=ar`} target="_blank" rel="noopener">Arabic</a></Menu>
+        {may('edit') && (d.status === 'draft' ? <Link href={`${url}/edit`} className={linkButton}><Pencil size={14} />{t('Edit')}</Link> : change && <Button busy={busy} onClick={change}><Pencil size={14} />{t('Edit')}</Button>)}
+        <PdfMenu url={url} />
         {!!more.length && <Menu label="More">{more}</Menu>}
       </RecordHeader>
       <div className="min-h-dvh bg-side/60 pb-10">
         {(failed || message) && <div className="px-5 pt-4">{failed ? <ErrorNote error={failed} /> : <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">{message}</p>}</div>}
         {step && <NextStep action={primary}>{step}</NextStep>}
-        {d.status === 'draft' && d.approval?.status === 'rejected' && <p className="mx-5 mt-4 rounded-md bg-red-50 px-4 py-3 text-red-800">Sent back by {d.approval.decided_by}: {d.approval.note}</p>}
-        {['cancelled', 'void'].includes(d.status) && d.void_reason && <p className="mx-5 mt-4 rounded-md bg-red-50 px-4 py-3 text-red-800">{words(d.status)}: {d.void_reason}</p>}
-        <dl className="mx-auto flex max-w-3xl flex-wrap gap-x-10 gap-y-3 px-5 py-5"><Fact label={t('Status')}><DocStatus r={d} />{d.is_disputed && <span className="ms-2 text-red-700">Disputed</span>}</Fact><Fact label="Margin">{d.margin_percent != null && `${Number(d.margin_percent).toFixed(1)}%`}</Fact>{kind === 'invoice' && d.status === 'posted' && <Fact label="Balance due"><b>{money(Number(d.total) - paid, true)}</b></Fact>}
-          {d.related.map((r) => <Fact key={r.id} label={words(r.type)}><Link className="text-brand hover:underline" href={`${r.type === 'enquiry' ? '/enquiries' : KINDS[r.type].path}/${r.id}`}>{r.number}</Link> <Status value={r.status} /></Fact>)}</dl>
-        <article className="paper" aria-label={`${words(k.one)} ${d.number}`}>
-          <div aria-hidden className="ribbon"><span className={ribbon}>{isOverdue(d, today) ? 'Overdue' : d.status === 'pending_approval' ? 'Pending' : words(d.status)}</span></div>
-          <div className="flex flex-wrap justify-between gap-6 ps-14 sm:ps-16">
-            <div>{c.logo_url && <img src={c.logo_url} alt="" className="mb-3 max-h-14" />}<p className="text-base font-semibold">{c.name}</p><p className="whitespace-pre-line text-muted [unicode-bidi:plaintext] rtl:text-right">{[c.address, [c.phone, c.email].filter(Boolean).join(' · '), c.cr_number && `CR ${c.cr_number}`, c.tax_number && `Tax no. ${c.tax_number}`].filter(Boolean).join('\n')}</p></div>
-            <div className="text-end"><p className="text-3xl font-light uppercase">{k.one}</p><p className="font-semibold">{d.number}</p></div>
-          </div>
-          <div className="mt-10 flex flex-wrap items-end justify-between gap-6">
-            <div><p className="text-muted">{kind === 'invoice' ? 'Bill to' : 'To'}</p><Link href={`/customers/${d.customer.id}`} className="font-semibold text-brand hover:underline">{d.customer.name}</Link><p className="whitespace-pre-line text-muted [unicode-bidi:plaintext] rtl:text-right">{[d.customer.address, d.customer.phone, d.customer.tax_number && `Tax no. ${d.customer.tax_number}`].filter(Boolean).join('\n')}</p></div>
-            <dl className="space-y-1">{fact('Date', date(d.doc_date))}{fact('Valid until', d.valid_until && date(d.valid_until))}{fact('Due date', d.due_date && date(d.due_date))}{fact('Delivery date', d.delivery_date && date(d.delivery_date))}{fact('Reference', d.customer_reference)}</dl>
-          </div>
-          <div className="mt-6 overflow-x-auto"><table className="w-full"><thead className="bg-ink text-white"><tr>{['#', 'Item & description', 'Qty', 'Rate', ...(discounts ? ['Discount'] : []), 'Amount'].map((h, i) => <th key={h} scope="col" className={cx('px-3 py-2 font-normal', i < 2 ? 'text-start' : 'text-end')}>{h}</th>)}</tr></thead>
-            <tbody className="divide-y divide-line border-b border-line">{d.lines.map((l, i) => <tr key={l.id} className="align-top [&>td]:px-3 [&>td]:py-2.5"><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku}</p></td><td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{kind === 'sales_order' && Number(l.invoiced_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.invoiced_quantity)} invoiced</p>}</td><td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)}</tbody></table></div>
-          <div className="mt-4 flex justify-end"><Totals d={d} paid={paid} /></div>
-          {d.notes && <div className="mt-8"><p className="text-muted">Notes</p><p className="whitespace-pre-line">{d.notes}</p></div>}{d.terms && <div className="mt-5"><p className="text-muted">Terms</p><p className="whitespace-pre-line">{d.terms}</p></div>}
-        </article>
-        <section className="mx-auto max-w-3xl px-5 pt-8 sm:px-0"><h2 className="font-semibold">History</h2><ul className="mt-3 space-y-3 border-s border-line ps-5">{d.history.map((h) => <li key={h.id} className="relative before:absolute before:-start-[23px] before:top-1.5 before:size-1.5 before:rounded-full before:bg-brand"><p>{h.summary}</p><p className="text-xs text-muted">{h.user_name} · {date(h.created_at, true)}</p></li>)}</ul></section>
+        {d.status === 'draft' && d.approval?.status === 'rejected' && <Stopped>Sent back by {d.approval.decided_by}: {d.approval.note}</Stopped>}
+        {['cancelled', 'void'].includes(d.status) && d.void_reason && <Stopped>{words(d.status)}: {d.void_reason}</Stopped>}
+        <DocFacts related={d.related}><Fact label={t('Status')}><DocStatus r={d} />{d.is_disputed && <span className="ms-2 text-red-700">Disputed</span>}</Fact><Fact label="Margin">{d.margin_percent != null && `${Number(d.margin_percent).toFixed(1)}%`}</Fact>{kind === 'invoice' && d.status === 'posted' && <Fact label="Balance due"><b>{money(Number(d.total) - paid, true)}</b></Fact>}</DocFacts>
+        <Paper company={d.company} one={k.one} number={d.number} status={d.status} late={isOverdue(d, today) && 'Overdue'} party={d.customer} partyLabel={kind === 'invoice' ? 'Bill to' : 'To'} partyPath="/customers" notes={d.notes} terms={d.terms} total={<Totals d={d} paid={paid} />}
+          facts={[['Date', date(d.doc_date)], ['Valid until', d.valid_until && date(d.valid_until)], ['Due date', d.due_date && date(d.due_date)], ['Delivery date', d.delivery_date && date(d.delivery_date)], ['Reference', d.customer_reference], ['Warehouse', several && d.warehouse]]}
+          heads={['#', 'Item & description', 'Qty', 'Rate', ...(discounts ? ['Discount'] : []), 'Amount']}
+          rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku}</p>{Number(l.missing) > 0 && ['approved', 'partially_delivered'].includes(d.status) && <p className="text-xs text-amber-800">{Number(l.missing)} short in stock</p>}</td>
+            <td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{kind === 'sales_order' && Number(l.delivered_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.delivered_quantity)} delivered</p>}{kind === 'sales_order' && Number(l.invoiced_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.invoiced_quantity)} invoiced</p>}</td>
+            <td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)} />
+        <History events={d.history} />
       </div>
       {ask === 'delete' && <Confirm t={t} danger title={`Delete ${d.number}?`} action={t('Delete')} onClose={() => setAsk(null)} onConfirm={async () => { await api('DELETE', url); changed(); router.push(k.path); }}>{kind === 'invoice' ? 'This draft is removed. Its quantities go back to the sales order.' : 'You can bring it back from Trash for 30 days.'}</Confirm>}
       {ask === 'void' && <Reason title={`Void ${d.number}?`} text="The invoice stays in your records with a reversing entry in the accounts. The customer no longer owes it." action="Void invoice" onClose={() => setAsk(null)} onSave={async (reason) => { await api('POST', `${url}/void`, { reason }); await refresh(); }} />}
       {ask === 'cancel' && <Reason title={`Cancel ${d.number}?`} text="It stays in the list as cancelled and cannot be used any more." action={`Cancel ${k.one}`} onClose={() => setAsk(null)} onSave={(r) => mark('cancelled', r)} />}
       {ask === 'rejected' && <Reason title="Why did the customer reject it?" action="Mark as rejected" onClose={() => setAsk(null)} onSave={(r) => mark('rejected', r)} />}
       {ask === 'reject' && d.approval && <Reason title={`Send ${d.number} back?`} text="It becomes a draft again, with your reason shown to the person who made it." action="Send back" onClose={() => setAsk(null)} onSave={async (note) => { await api('POST', `/approvals/${d.approval!.id}`, { approve: false, note }); await refresh(); }} />}
+      {ask === 'reopen' && <Confirm t={t} title={`Change ${d.number}?`} action={t('Edit')} onClose={() => setAsk(null)} onConfirm={async () => { await mark('draft'); router.push(`${url}/edit`); }}>The order goes back to draft and needs approval again after your changes.</Confirm>}
+      {ask === 'revise' && <Confirm t={t} title={`Change ${d.number}?`} action="Make a new version" onClose={() => setAsk(null)} onConfirm={async () => { const r = await api<{ id: string }>('POST', `${url}/revise`); router.push(`${k.path}/${r.id}/edit`); }}>The customer may already have this one, so your changes go into a new version. This one is kept as it is.</Confirm>}
+      {ask === 'po' && <OrderFromSales path={kind === 'quotation' ? `/purchase-orders/from-quotation/${id}` : `/purchase-orders/from-order/${id}`} onClose={() => setAsk(null)} />}
       {ask === 'edit' && <EditPosted d={d} url={url} onClose={() => setAsk(null)} onDone={refresh} />}
     </>
   );
@@ -96,11 +97,6 @@ export function DocStatus({ r }: { r: { status: string; total: string; amount_pa
   if (Number(r.amount_paid) >= Number(r.total)) return <Status value="paid" />;
   const days = `${Math.abs(left)} ${Math.abs(left) === 1 ? 'day' : 'days'}`;
   return left < 0 ? <Status value="overdue">Overdue by {days}</Status> : <Status value="posted">{left ? `Due in ${days}` : 'Due today'}</Status>;
-}
-function Totals({ d, paid }: { d: Doc; paid: number }) {
-  const { money } = useMe();
-  const row = (label: string, v: string | number, bold = false) => <div className={bold ? 'flex justify-between rounded bg-side px-3 py-2 font-semibold' : 'flex justify-between px-3'}><dt>{label}</dt><dd className="tabular-nums">{money(v, bold)}</dd></div>;
-  return <dl className="w-72 space-y-2">{row('Subtotal', d.subtotal)}{Number(d.discount_total) > 0 && row('Discount', `-${d.discount_total}`)}{Number(d.tax_total) > 0 && row('Tax', d.tax_total)}{row('Total', d.total, true)}{paid > 0 && <>{row('Paid', paid)}{row('Balance due', Number(d.total) - paid, true)}</>}</dl>;
 }
 export function Reason({ title, text, action, onSave, onClose }: { title: string; text?: string; action: string; onSave: (reason: string) => Promise<unknown>; onClose: () => void }) {
   const { t } = useMe();

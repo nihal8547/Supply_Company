@@ -23,7 +23,7 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
   const [remove, setRemove] = useState(false);
   if (!c) return <Loading error={error} />;
   const left = Number(c.credit_limit) - Number(c.credit.owed) - Number(c.credit.ordered);
-  const make = [['quotations', 'Quotation'], ['sales_orders', 'Sales order'], ['invoices', 'Invoice'], ['enquiries', 'Enquiry']].filter(([m]) => can(`${m}:create`));
+  const make = [['quotations', 'Quotation'], ['sales_orders', 'Sales order'], ['delivery_notes', 'Delivery note'], ['invoices', 'Invoice'], ['enquiries', 'Enquiry']].filter(([m]) => can(`${m}:create`));
   return (
     <>
       <RecordHeader title={c.name} onClose={() => router.push('/customers')}>
@@ -57,7 +57,7 @@ function StatementTab({ id }: { id: string }) {
   return (
     <div className="space-y-4 py-5">
       <div className="flex flex-wrap items-end gap-3 px-5"><Field label="From">{(p) => <Input {...p} type="date" className="w-40" value={r.from} onChange={(e) => setR({ ...r, from: e.target.value })} />}</Field><Field label="To">{(p) => <Input {...p} type="date" className="w-40" value={r.to} onChange={(e) => setR({ ...r, to: e.target.value })} />}</Field></div>
-      {!data ? <Loading error={error} /> : !data.lines.length && !Number(data.opening) ? <Empty title="Nothing in this period" /> : <Table head={['Date', 'Document', 'Invoiced', 'Received', 'Balance']}>
+      {!data ? <Loading error={error} /> : !data.lines.length && !Number(data.opening) ? <Empty title="Nothing in this period" /> : <Table scroll head={['Date', 'Document', 'Invoiced', 'Received', 'Balance']}>
         {Number(data.opening) !== 0 && <tr><Td colSpan={4}>Opening balance</Td><Td className="tabular-nums">{money(data.opening)}</Td></tr>}
         {data.lines.map((l) => <tr key={l.kind + l.number}><Td>{date(l.date)}</Td><Td>{words(l.kind)} {l.number}</Td><Td className="tabular-nums">{Number(l.debit) ? money(l.debit) : ''}</Td><Td className="tabular-nums">{Number(l.credit) ? money(l.credit) : ''}</Td><Td className="tabular-nums">{money(l.balance)}</Td></tr>)}
         <tr className="font-semibold"><Td colSpan={4}>Closing balance</Td><Td className="tabular-nums">{money(data.closing, true)}</Td></tr>

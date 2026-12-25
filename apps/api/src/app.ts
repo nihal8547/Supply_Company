@@ -15,6 +15,14 @@ import { ItemsController, PriceListsController } from './items/items.controller.
 import { ImportsController } from './items/imports.controller.js';
 import { SalesDocuments } from './sales/documents.js';
 import { SalesControllers } from './sales/sales.controller.js';
+import { DeliveryNotesController } from './sales/deliveries.controller.js';
+import { DeliveryNotes } from './sales/deliveries.js';
+import { StockControllers } from './inventory/stock.controller.js';
+import { Bills } from './purchases/bills.js';
+import { PurchaseOrders } from './purchases/orders.js';
+import { PurchaseControllers } from './purchases/purchases.controller.js';
+import { GoodsReceipts } from './purchases/receipts.js';
+import { SuppliersController } from './purchases/suppliers.controller.js';
 import { ExportsController } from './settings/exports.controller.js';
 import { TrashController } from './settings/trash.controller.js';
 import { ErrorFilter } from './common/http.js';
@@ -38,8 +46,8 @@ class HealthController {
 
 @Module({
   controllers: [HealthController, AuthController, PlatformController, CompanyController, ModulesController, UsersController, ApprovalsController,
-    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, TrashController, ExportsController],
-  providers: [Db, SalesDocuments, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
+    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController],
+  providers: [Db, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 
@@ -50,8 +58,9 @@ export async function createApp(options: { quiet?: boolean } = {}) {
   app.setGlobalPrefix('api/v1');
   app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } } }));
   app.use((_: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  // Spreadsheet imports are the only large requests.
+  // Spreadsheet imports, and deliveries with a signature and a photo, are the only large requests.
   app.use('/api/v1/imports', json({ limit: '3mb' }));
+  app.use('/api/v1/delivery-notes', json({ limit: '1mb' }));
   app.useBodyParser('json', { limit: '200kb' });
   app.use(cookieParser());
   app.enableShutdownHooks();

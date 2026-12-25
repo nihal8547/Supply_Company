@@ -1,13 +1,18 @@
-import { Controller, ForbiddenException, Get, NotFoundException, Param, Res } from '@nestjs/common';
+import { Controller, ForbiddenException, Get, NotFoundException, Param, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
+import { z } from 'zod';
 import { Me, Member, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { visible } from '../common/scope.js';
+import { Zod } from '../common/http.js';
+import { sheet } from '../items/import-columns.js';
+import { XLSX } from '../items/imports.controller.js';
+import { inBranch, visible } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
+import { stockRows } from '../inventory/stock.controller.js';
 
 const LIMIT = 20_000;
 type Rows = Record<string, unknown>[];
-const documents = (rows: { customers: { name: string } }[]) => rows.map(({ customers, ...r }: any) => ({ number: r.number, date: r.doc_date, customer: customers.name, status: r.status, ...(r.due_date && { due_date: r.due_date }), currency: r.currency, subtotal: r.subtotal, discount: r.discount_total, tax: r.tax_total, total: r.total, ...(r.amount_paid !== undefined && { paid: r.amount_paid }) }));
+const documents = (rows: { customers?: { name: string }; suppliers?: { name: string } }[]) => rows.map(({ customers, suppliers, ...r }: any) => ({ number: r.number, date: r.doc_date, ...(customers ? { customer: customers.name } : { supplier: suppliers.name, ...(r.supplier_invoice_number && { supplier_invoice: r.supplier_invoice_number }) }), status: r.status, ...(r.due_date && { due_date: r.due_date }), currency: r.currency, subtotal: r.subtotal, discount: r.discount_total, tax: r.tax_total, total: r.total, ...(r.amount_paid !== undefined && { paid: r.amount_paid }) }));
 const KINDS: Record<string, (tx: Tx, me: Ctx) => Promise<Rows>> = {
   // Same column names as the import, so an exported file can be changed and imported again.
   items: async (tx, me) =>
@@ -25,6 +30,18 @@ const KINDS: Record<string, (tx: Tx, me: Ctx) => Promise<Rows>> = {
   invoices: async (tx, me) => documents(await tx.invoices.findMany({ where: { AND: visible(me) as Prisma.invoicesWhereInput[] }, orderBy: { doc_date: 'desc' }, take: LIMIT, include: { customers: { select: { name: true } } } })),
 };
 
+const party = { suppliers: { select: { name: true } } } as const;
+const list = { orderBy: { doc_date: 'desc' }, take: LIMIT } as const;
+Object.assign(KINDS, {
+  suppliers: async (tx, me) => (await tx.suppliers.findMany({ where: { deleted_at: null }, orderBy: { name: 'asc' }, take: LIMIT })).map((s) => ({ code: s.code, name: s.name, group: s.group_name, phone: s.phone, whatsapp: s.whatsapp, email: s.email, cr_number: s.cr_number, tax_number: s.tax_number, address: s.address, payment_terms_days: s.payment_terms_days, lead_time_days: s.lead_time_days, active: s.is_active ? 'yes' : 'no' })),
+  purchase_orders: async (tx, me) => documents(await tx.purchase_orders.findMany({ where: { AND: visible(me, null) }, ...list, include: party })),
+  bills: async (tx, me) => documents(await tx.bills.findMany({ where: { AND: visible(me, null) }, ...list, include: party })),
+  goods_receipts: async (tx, me) => (await tx.goods_receipts.findMany({ where: { AND: visible(me, null, false), ...inBranch(me) }, ...list, include: { ...party, warehouses: { select: { name: true } }, purchase_orders: { select: { number: true } } } })).map((r) => ({ number: r.number, date: r.doc_date, supplier: r.suppliers.name, purchase_order: r.purchase_orders?.number, warehouse: r.warehouses.name, supplier_reference: r.supplier_reference, status: r.status })),
+  delivery_notes: async (tx, me) => (await tx.delivery_notes.findMany({ where: { AND: visible(me, null, false), ...inBranch(me) }, ...list, include: { customers: { select: { name: true } }, sales_orders: { select: { number: true } }, warehouses: { select: { name: true } } } })).map((r) => ({ number: r.number, date: r.doc_date, customer: r.customers.name, sales_order: r.sales_orders?.number, warehouse: r.warehouses.name, driver: r.driver_name, status: r.status, received_by: r.received_by, delivered_at: r.delivered_at })),
+  stock: async (tx, me) => (await stockRows(tx, me, { page: 1, size: 100, show: 'all' }, LIMIT, 0)).rows.map((r) => ({ sku: r.sku, name: r.name, unit: r.unit, in_stock: r.on_hand, reserved: r.reserved, incoming: r.incoming, available: r.available, reorder_level: r.reorder_level, ...(me.canSeeCost && { average_cost: r.average_cost, stock_value: r.stock_value }) })),
+  batches: async (tx, me) => (await tx.stock_balances.findMany({ where: { quantity: { gt: 0 }, batch_id: { not: null }, ...inBranch(me) }, orderBy: { batches: { expires_on: 'asc' } }, take: LIMIT, include: { items: { select: { name: true, sku: true } }, batches: true, warehouses: { select: { name: true } } } })).map((b) => ({ sku: b.items.sku, item: b.items.name, batch: b.batches!.batch_number, made_on: b.batches!.manufactured_on, expires_on: b.batches!.expires_on, warehouse: b.warehouses.name, quantity: b.quantity })),
+} satisfies typeof KINDS);
+
 /** Text that a spreadsheet would run as a formula is made harmless with a leading quote. */
 const cell = (v: unknown) => {
   if (v === null || v === undefined) return '';
@@ -38,7 +55,7 @@ export const csv = (rows: Rows) => `\ufeff${[Object.keys(rows[0] ?? {}).join(','
 export class ExportsController {
   constructor(private readonly db: Db) {}
   @Member() @Get(':kind')
-  async export(@Me() me: Ctx, @Param('kind') kind: string, @Res() res: Response) {
+  async export(@Me() me: Ctx, @Param('kind') kind: string, @Query(new Zod(z.strictObject({ format: z.enum(['csv', 'xlsx']).default('csv') }))) q: { format: 'csv' | 'xlsx' }, @Res() res: Response) {
     const load = Object.hasOwn(KINDS, kind) ? KINDS[kind] : undefined;
     if (!load || !me.modules.has(kind)) throw new NotFoundException();
     if (!me.permissions.has(`${kind}:export`)) throw new ForbiddenException('You do not have permission to export this');
@@ -47,6 +64,7 @@ export class ExportsController {
       await audit(tx, me, 'export', kind, null, `Exported ${r.length} ${kind.replaceAll('_', ' ')}`);
       return r;
     });
+    if (q.format === 'xlsx') return void res.set({ 'Content-Type': XLSX, 'Content-Disposition': `attachment; filename="${kind}.xlsx"` }).send(await sheet(kind, rows));
     res.set({ 'Content-Type': 'text/csv; charset=utf-8', 'Content-Disposition': `attachment; filename="${kind}.csv"` }).send(csv(rows));
   }
 }
