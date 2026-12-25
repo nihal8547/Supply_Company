@@ -1,0 +1,12 @@
+packages:
+  - apps/*
+onlyBuiltDependencies:
+  - '@prisma/engines'
+  - prisma
+  - esbuild
+  - sharp
+  - '@tailwindcss/oxide'
+# Prisma's own tools pull these in at versions with known vulnerabilities.
+overrides:
+  effect@<3.22.1: ^3.22.1
+  mysql2@<3.25.0: ^3.25.0

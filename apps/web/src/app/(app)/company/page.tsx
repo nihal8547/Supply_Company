@@ -1,0 +1,135 @@
+'use client';
+import { useState } from 'react';
+import { useMe } from '@/components/me';
+import { Badge, Button, Checkbox, Confirm, Dialog, ErrorNote, Field, Input, Loading, PageHeader, Section, Select, Table, Td, Textarea, useAction, useLoad } from '@/components/ui';
+import { api } from '@/lib/api';
+
+type Details = Record<'name' | 'name_ar' | 'cr_number' | 'tax_number' | 'email' | 'phone' | 'address' | 'logo_url', string | null>;
+interface Prefs { currency: string; timezone: string; fiscal_year_start_month: number; document_language: 'en' | 'ar' }
+interface Branch { id: string; name: string; code: string; address: string | null; phone: string | null; is_default: boolean }
+interface Sequence { id: string; document_type: string; prefix: string; next_number: number; padding: number }
+interface Data { company: Details; settings: Prefs; branches: Branch[]; sequences: Sequence[]; currencies: { code: string; name: string }[]; currency_locked: boolean; support: { reason: string; expires_at: string } | null }
+const label = (s: string) => s.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+const MONTHS = Array.from({ length: 12 }, (_, i) => new Date(2000, i).toLocaleString('en', { month: 'long' }));
+const ZONES = ['Asia/Qatar', 'Asia/Riyadh', 'Asia/Dubai', 'Asia/Kuwait', 'Asia/Bahrain', 'Asia/Muscat', 'Asia/Kolkata'];
+
+export default function Company() {
+  const { t } = useMe();
+  const { data, error, reload } = useLoad<Data>('/company');
+  if (!data) return <><PageHeader title={t('Company')} /><Loading error={error} /></>;
+  return <><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><Branches data={data} reload={reload} /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></>;
+}
+
+function DetailsForm({ data }: { data: Data }) {
+  const { t, can, reload } = useMe();
+  const [v, set] = useState(data.company);
+  const { run, busy, error, fields } = useAction();
+  const f = (k: keyof Details, name: string, required = false) => <Field label={name} required={required} error={fields[k]}>{(p) => <Input {...p} required={required} dir={k === 'name_ar' ? 'rtl' : undefined} value={v[k] ?? ''} onChange={(e) => set({ ...v, [k]: e.target.value })} />}</Field>;
+  return (
+    <Section title={t('Company details')} description="Printed on quotations, invoices and other documents.">
+      <form className="max-w-3xl" onSubmit={(e) => { e.preventDefault(); void run(async () => {
+        const { name, name_ar, cr_number, tax_number, email, phone, address, logo_url } = v;
+        await api('PATCH', '/company', { name, name_ar, cr_number, tax_number, email, phone, address, logo_url: logo_url || null }); await reload();
+      }); }}>
+        <fieldset disabled={!can('company:edit')} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-2">{f('name', t('Name'), true)}{f('name_ar', 'Name in Arabic')}{f('cr_number', 'CR number')}{f('tax_number', 'Tax number')}{f('email', t('Email'))}{f('phone', t('Phone'))}</div>
+          <Field label="Address" error={fields.address}>{(p) => <Textarea {...p} value={v.address ?? ''} onChange={(e) => set({ ...v, address: e.target.value })} />}</Field>
+          {f('logo_url', 'Logo link (https)')}
+          <ErrorNote error={error} />{can('company:edit') && <Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button>}
+        </fieldset>
+      </form>
+    </Section>
+  );
+}
+
+function Currency({ data, reload }: { data: Data; reload: () => Promise<void> }) {
+  const me = useMe();
+  const [open, setOpen] = useState(false);
+  const [v, set] = useState({ currency: data.settings.currency, rate: '', effective_on: new Date().toLocaleDateString('en-CA') });
+  const { run, busy, error, fields } = useAction();
+  return (
+    <Section title={me.t('Currency')} description="Used on every page and document, for everyone in this company." action={me.user.is_owner && <Button onClick={() => setOpen(true)}>Change currency</Button>}>
+      <p className="text-base font-medium">{data.settings.currency} · {data.currencies.find((c) => c.code === data.settings.currency)?.name}</p>
+      {!me.user.is_owner && <p className="mt-1 text-muted">Only the owner can change it.</p>}
+      {open && <Dialog title="Change currency" onClose={() => setOpen(false)}>
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', '/company/currency', { currency: v.currency, ...(v.rate && { rate: v.rate }), ...(data.currency_locked && { effective_on: v.effective_on }) }); await reload(); await me.reload(); setOpen(false); }); }}>
+          <Field label="New currency">{(p) => <Select {...p} value={v.currency} onChange={(e) => set({ ...v, currency: e.target.value })}>{data.currencies.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</Select>}</Field>
+          <Field label={`1 ${data.settings.currency} = how many ${v.currency}?`} required={data.currency_locked} error={fields.rate} hint="Prices, price lists and credit limits are converted at this rate. Leave empty to keep the numbers as they are. Issued documents never change.">{(p) => <Input {...p} inputMode="decimal" required={data.currency_locked} value={v.rate} onChange={(e) => set({ ...v, rate: e.target.value })} />}</Field>
+          {data.currency_locked && <Field label="From date" required>{(p) => <Input {...p} type="date" required value={v.effective_on} onChange={(e) => set({ ...v, effective_on: e.target.value })} />}</Field>}
+          <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={() => setOpen(false)}>{me.t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy} disabled={v.currency === data.settings.currency}>Change currency</Button></div>
+        </form>
+      </Dialog>}
+    </Section>
+  );
+}
+
+function Preferences({ data }: { data: Data }) {
+  const { t, can, reload } = useMe();
+  const [v, set] = useState(data.settings);
+  const { run, busy, error } = useAction();
+  return (
+    <Section title={t('Preferences')}>
+      <form className="max-w-3xl" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/company/settings', { timezone: v.timezone, fiscal_year_start_month: v.fiscal_year_start_month, document_language: v.document_language }); await reload(); }); }}>
+        <fieldset disabled={!can('company:edit')} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Document language">{(p) => <Select {...p} value={v.document_language} onChange={(e) => set({ ...v, document_language: e.target.value as 'en' })}><option value="en">English</option><option value="ar">Arabic</option></Select>}</Field>
+            <Field label="Time zone">{(p) => <Select {...p} value={v.timezone} onChange={(e) => set({ ...v, timezone: e.target.value })}>{[...new Set([v.timezone, ...ZONES])].map((z) => <option key={z}>{z}</option>)}</Select>}</Field>
+            <Field label="Financial year starts">{(p) => <Select {...p} value={v.fiscal_year_start_month} onChange={(e) => set({ ...v, fiscal_year_start_month: Number(e.target.value) })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</Select>}</Field>
+          </div>
+          <ErrorNote error={error} />{can('company:edit') && <Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button>}
+        </fieldset>
+      </form>
+    </Section>
+  );
+}
+
+function Branches({ data, reload }: { data: Data; reload: () => Promise<void> }) {
+  const { t, can } = useMe();
+  const [edit, setEdit] = useState<Partial<Branch> | null>(null);
+  const [remove, setRemove] = useState<Branch | null>(null);
+  const { run, busy, error, fields } = useAction();
+  const write = can('company:edit');
+  const f = (k: 'name' | 'code' | 'address' | 'phone', name: string, required = false) => <Field label={name} required={required} error={fields[k]}>{(p) => <Input {...p} required={required} value={edit?.[k] ?? ''} onChange={(e) => setEdit({ ...edit, [k]: e.target.value })} />}</Field>;
+  return (
+    <Section title={t('Branches')} action={write && <Button onClick={() => setEdit({})}>New branch</Button>}>
+      <div className="-mx-5"><Table head={[t('Name'), 'Code', t('Phone'), '']}>{data.branches.map((b) => <tr key={b.id}><Td>{b.name} {b.is_default && <Badge tone="green">Default</Badge>}</Td><Td>{b.code}</Td><Td>{b.phone ?? '–'}</Td><Td className="text-end">{write && <><Button variant="quiet" onClick={() => setEdit(b)}>{t('Edit')}</Button>{!b.is_default && <Button variant="quiet" onClick={() => setRemove(b)}>{t('Delete')}</Button>}</>}</Td></tr>)}</Table></div>
+      {edit && <Dialog title={edit.id ? 'Edit branch' : 'New branch'} onClose={() => setEdit(null)}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { const body = { name: edit.name, code: edit.code, address: edit.address, phone: edit.phone, is_default: !!edit.is_default }; await (edit.id ? api('PATCH', `/company/branches/${edit.id}`, body) : api('POST', '/company/branches', body)); await reload(); setEdit(null); }); }}>
+        {f('name', t('Name'), true)}{f('code', 'Code', true)}{f('phone', t('Phone'))}{f('address', 'Address')}<Checkbox label="Default branch" checked={!!edit.is_default} onChange={(e) => setEdit({ ...edit, is_default: e.target.checked })} />
+        <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={() => setEdit(null)}>{t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button></div></form></Dialog>}
+      {remove && <Confirm t={t} danger title={`Delete ${remove.name}?`} action={t('Delete')} onClose={() => setRemove(null)} onConfirm={async () => { await api('DELETE', `/company/branches/${remove.id}`); await reload(); }}>Old documents keep this branch’s name.</Confirm>}
+    </Section>
+  );
+}
+
+function Numbering({ data, reload }: { data: Data; reload: () => Promise<void> }) {
+  const { t, can } = useMe();
+  const [edit, setEdit] = useState<Sequence | null>(null);
+  const { run, busy, error, fields } = useAction();
+  const show = (s: Sequence) => `${s.prefix}${String(s.next_number).padStart(s.padding, '0')}`;
+  return (
+    <Section title={t('Numbering')} description="The next number each new document gets.">
+      <div className="-mx-5"><Table head={['Document', 'Next number', '']}>{data.sequences.map((s) => <tr key={s.id}><Td>{label(s.document_type)}</Td><Td className="tabular-nums"><bdi>{show(s)}</bdi></Td><Td className="text-end">{can('company:edit') && <Button variant="quiet" onClick={() => setEdit(s)}>{t('Edit')}</Button>}</Td></tr>)}</Table></div>
+      {edit && <Dialog title={`${label(edit.document_type)} numbers`} onClose={() => setEdit(null)}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', `/company/sequences/${edit.id}`, { prefix: edit.prefix, next_number: edit.next_number, padding: edit.padding }); await reload(); setEdit(null); }); }}>
+        <Field label="Prefix" error={fields.prefix}>{(p) => <Input {...p} value={edit.prefix} onChange={(e) => setEdit({ ...edit, prefix: e.target.value })} />}</Field>
+        <Field label="Next number" error={fields.next_number}>{(p) => <Input {...p} type="number" min={1} value={edit.next_number} onChange={(e) => setEdit({ ...edit, next_number: Number(e.target.value) })} />}</Field>
+        <Field label="Digits" error={fields.padding} hint={`Preview: ${show(edit)}`}>{(p) => <Input {...p} type="number" min={1} max={10} value={edit.padding} onChange={(e) => setEdit({ ...edit, padding: Number(e.target.value) })} />}</Field>
+        <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={() => setEdit(null)}>{t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button></div></form></Dialog>}
+    </Section>
+  );
+}
+
+function Support({ data, reload }: { data: Data; reload: () => Promise<void> }) {
+  const { t, user, date } = useMe();
+  const [v, set] = useState({ reason: '', hours: 4 });
+  const { run, busy, error, fields } = useAction();
+  if (!user.is_owner) return null;
+  return (
+    <Section title={t('Support access')} description="Platform support cannot open your data unless you allow it here. They can only look, and every visit is in your audit log.">
+      {data.support ? <div className="flex flex-wrap items-center gap-3"><p>Allowed until {date(data.support.expires_at, true)}: {data.support.reason}</p><Button busy={busy} onClick={() => run(async () => { await api('DELETE', '/company/support-access'); await reload(); })}>End now</Button></div>
+        : <form className="flex max-w-2xl flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', '/company/support-access', v); set({ reason: '', hours: 4 }); await reload(); }); }}>
+          <div className="min-w-60 flex-1"><Field label="Reason" error={fields.reason}>{(p) => <Input {...p} required value={v.reason} onChange={(e) => set({ ...v, reason: e.target.value })} />}</Field></div>
+          <Field label="For">{(p) => <Select {...p} value={v.hours} onChange={(e) => set({ ...v, hours: Number(e.target.value) })}>{[1, 4, 24, 72].map((h) => <option key={h} value={h}>{h} hours</option>)}</Select>}</Field><Button type="submit" busy={busy}>Allow access</Button></form>}
+      <div className="mt-3"><ErrorNote error={error} /></div>
+    </Section>
+  );
+}

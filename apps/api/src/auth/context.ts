@@ -1,0 +1,60 @@
+import { createParamDecorator, ExecutionContext, ForbiddenException, SetMetadata } from '@nestjs/common';
+import type { Request } from 'express';
+import type { Action, ModuleState } from '../modules.registry.js';
+
+export interface Identity {
+  sessionId: string;
+  userId: string;
+  userName: string;
+  email: string;
+  language: string;
+  isPlatformAdmin: boolean;
+  mustChangePassword: boolean;
+  ip: string;
+}
+/** Who is asking, for which company, and what they may do. Built once per request by the guard. */
+export interface Ctx extends Identity {
+  companyId: string;
+  isOwner: boolean;
+  roleIds: string[];
+  modules: Set<string>;
+  moduleStates: Map<string, ModuleState>;
+  moduleSort: Map<string, number>;
+  /** Permissions of modules that are switched on, as "module:action". */
+  permissions: Set<string>;
+  canSeeCost: boolean;
+  ownRecordsOnly: boolean;
+  /** null = no limit. */
+  approveLimit: string | null;
+  /** Empty = every branch. */
+  branchIds: string[];
+  /** Platform admin looking at a company with its permission; read-only. */
+  support: boolean;
+}
+export type AuthedRequest = Request & { identity?: Identity; ctx?: Ctx };
+
+export const ACCESS = 'access';
+export type Access = { kind: 'public' } | { kind: 'signed-in' } | { kind: 'platform' } | { kind: 'member' } | { kind: 'perm'; module: string; action: Action };
+/** Every route must carry one of these; the guard refuses routes without one. */
+export const Public = () => SetMetadata(ACCESS, { kind: 'public' } satisfies Access);
+/** Any signed-in account, even before its first password change. */
+export const SignedIn = () => SetMetadata(ACCESS, { kind: 'signed-in' } satisfies Access);
+export const PlatformAdmin = () => SetMetadata(ACCESS, { kind: 'platform' } satisfies Access);
+export const Member = () => SetMetadata(ACCESS, { kind: 'member' } satisfies Access);
+export const Allow = (module: string, action: Action) => SetMetadata(ACCESS, { kind: 'perm', module, action } satisfies Access);
+
+const req = (c: ExecutionContext) => c.switchToHttp().getRequest<AuthedRequest>();
+export const Me = createParamDecorator((_: unknown, c: ExecutionContext) => {
+  const ctx = req(c).ctx;
+  if (!ctx) throw new ForbiddenException();
+  return ctx;
+});
+export const Who = createParamDecorator((_: unknown, c: ExecutionContext) => {
+  const id = req(c).identity;
+  if (!id) throw new ForbiddenException();
+  return id;
+});
+
+export function ownerOnly(ctx: Ctx) {
+  if (!ctx.isOwner) throw new ForbiddenException('Only the company owner can do this');
+}

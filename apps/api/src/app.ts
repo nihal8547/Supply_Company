@@ -1,0 +1,52 @@
+import { Controller, Get, Module } from '@nestjs/common';
+import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
+import type { NestExpressApplication } from '@nestjs/platform-express';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import { ApprovalsController } from './approvals/approvals.controller.js';
+import { AuthController } from './auth/auth.controller.js';
+import { Public } from './auth/context.js';
+import { AccessGuard } from './auth/guard.js';
+import { SessionService } from './auth/sessions.js';
+import { ErrorFilter } from './common/http.js';
+import { RateLimiter } from './common/rate-limit.js';
+import { config } from './config.js';
+import { Db } from './db.js';
+import { PlatformController } from './platform/platform.controller.js';
+import { CompanyController } from './settings/company.controller.js';
+import { ModulesController } from './settings/modules.controller.js';
+import { UsersController } from './settings/users.controller.js';
+
+@Controller('health')
+class HealthController {
+  constructor(private readonly db: Db) {}
+  @Public() @Get()
+  async health() {
+    await this.db.ping();
+    return { ok: true };
+  }
+}
+
+@Module({
+  controllers: [HealthController, AuthController, PlatformController, CompanyController, ModulesController, UsersController, ApprovalsController],
+  providers: [Db, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
+})
+export class AppModule {}
+
+export async function createApp(options: { quiet?: boolean } = {}) {
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { bodyParser: false, logger: options.quiet ? ['error', 'fatal'] : undefined });
+  app.set('trust proxy', config.trustProxy);
+  app.disable('x-powered-by');
+  app.setGlobalPrefix('api/v1');
+  app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } } }));
+  app.use((_: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  app.useBodyParser('json', { limit: '200kb' });
+  app.use(cookieParser());
+  app.enableShutdownHooks();
+  // Slow or idle connections are dropped, so a few clients cannot hold the server.
+  const server = app.getHttpServer();
+  server.requestTimeout = 30_000;
+  server.headersTimeout = 10_000;
+  server.keepAliveTimeout = 5_000;
+  return app;
+}

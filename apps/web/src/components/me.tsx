@@ -1,0 +1,68 @@
+'use client';
+import { useRouter } from 'next/navigation';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { api, ApiError } from '@/lib/api';
+import { translate } from '@/lib/i18n';
+import { ErrorNote, Spinner } from './ui';
+
+export interface NavItem { key: string; name: string; path: string; phase: number }
+export interface Link { key: string; label: string; kind: 'button' | 'tab' | 'card' | 'agent'; module: string }
+export interface Me {
+  user: { id: string; name: string; email: string; language: 'en' | 'ar'; is_platform_admin: boolean; is_owner: boolean; must_change_password: boolean };
+  branding: { product_name: string; logo_url: string | null; primary_color: string };
+  company: { id: string; name: string; logo_url: string | null; timezone: string; currency: { code: string; symbol: string; decimals: number } } | null;
+  sidebar: { key: string; name: string; items: NavItem[] }[];
+  pages: NavItem[];
+  permissions: string[];
+  links: Record<string, Link[]>;
+}
+interface Value extends Me {
+  reload: () => Promise<void>;
+  can: (permission: string) => boolean;
+  t: (s: string) => string;
+  date: (d: string | Date | null | undefined, time?: boolean) => string;
+}
+const Context = createContext<Value | null>(null);
+export const useMe = () => {
+  const v = useContext(Context);
+  if (!v) throw new Error('useMe outside MeProvider');
+  return v;
+};
+
+export function MeProvider({ children }: { children: React.ReactNode }) {
+  const [me, setMe] = useState<Me | null>(null);
+  const [error, setError] = useState<ApiError | null>(null);
+  const router = useRouter();
+  const reload = useCallback(async () => {
+    try {
+      const next = await api<Me>('GET', '/auth/me');
+      if (next.user.must_change_password) return router.replace('/change-password');
+      setMe(next);
+      setError(null);
+    } catch (e) { setError(e as ApiError); }
+  }, [router]);
+  useEffect(() => { void reload(); }, [reload]);
+
+  useEffect(() => {
+    if (!me) return;
+    const html = document.documentElement;
+    html.lang = me.user.language;
+    html.dir = me.user.language === 'ar' ? 'rtl' : 'ltr';
+    html.style.setProperty('--brand', me.branding.primary_color);
+    document.title = me.branding.product_name;
+  }, [me]);
+
+  const value = useMemo<Value | null>(() => {
+    if (!me) return null;
+    const allowed = new Set(me.permissions);
+    const zone = me.company?.timezone;
+    return {
+      ...me, reload, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
+      date: (d, time) => d ? new Intl.DateTimeFormat(me.user.language === 'ar' ? 'ar-QA-u-nu-latn' : 'en-GB', { dateStyle: 'medium', ...(time && { timeStyle: 'short' }), timeZone: zone }).format(new Date(d)) : '–',
+    };
+  }, [me, reload]);
+
+  if (error && !me) return <div className="mx-auto mt-32 max-w-sm px-4"><ErrorNote error={error} /></div>;
+  if (!value) return <div className="grid h-dvh place-items-center"><Spinner /></div>;
+  return <Context value={value}>{children}</Context>;
+}
