@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api } from '@/lib/api';
-import { FilterButton, FilterChips, localSort, sorting, useList, type Filter } from '../filters';
+import { FilterButton, FilterChips, sorting, useList, type Filter } from '../filters';
 import { useMe } from '../me';
 import { pathOf } from '../paper';
 import { OrderFromSales } from '../purchases/from-sales';
@@ -12,9 +12,8 @@ import { Records } from '../records';
 import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, Field, Input, linkButton, Loading, PageHeader, Pager, RecordHeader, Select, Table, Td, useAction, useLoad } from '../ui';
 import type { Warehouse } from './parts';
 
-interface Row { id: string; name: string; sku: string; unit: string; on_hand: string; reserved: string; incoming: string; available: string; reorder_level: string; stock_value?: string }
+interface Row { id: string; name: string; sku: string; unit: string; on_hand: string; reserved: string; incoming: string; available: string; reorder_level: string; is_low: boolean; stock_value?: string }
 const PLACE: Filter = { name: 'warehouse_id', label: 'Warehouse', from: { path: '/warehouses' } };
-const isLow = (r: { on_hand: string; reserved: string; incoming: string; reorder_level: string }) => Number(r.reorder_level) > 0 && Number(r.on_hand) - Number(r.reserved) + Number(r.incoming) <= Number(r.reorder_level);
 
 export function StockPage() {
   const { can, can_see_cost, money } = useMe();
@@ -23,11 +22,11 @@ export function StockPage() {
   return <>
     <Records<Row> module="stock" path="/stock" title="Stock" one="item" name={(r) => r.name}
       columns={[
-        { head: 'Item', sort: 'name', cell: (r) => <span className="block max-w-80 truncate">{r.name}</span> }, { head: 'SKU', sort: 'sku', cell: (r) => r.sku }, { head: 'In stock', sort: 'on_hand', end: true, cell: (r) => <b className={cx('font-medium', isLow(r) && 'text-orange-700')}>{n(r.on_hand)} {r.unit}</b> },
+        { head: 'Item', sort: 'name', cell: (r) => <span className="block max-w-80 truncate">{r.name}</span> }, { head: 'SKU', sort: 'sku', cell: (r) => r.sku }, { head: 'In stock', sort: 'on_hand', end: true, cell: (r) => <b className={cx('font-medium', r.is_low && 'text-orange-700')}>{n(r.on_hand)} {r.unit}</b> },
         { head: 'Promised', sort: 'reserved', end: true, cell: (r) => n(r.reserved) }, { head: 'Free to sell', sort: 'available', end: true, cell: (r) => <span className={cx(Number(r.available) < 0 && 'text-red-700')}>{n(r.available)}</span> }, { head: 'On its way', sort: 'incoming', end: true, cell: (r) => n(r.incoming) },
         ...(can_see_cost ? [{ head: 'Value', sort: 'stock_value', end: true, cell: (r: Row) => money(r.stock_value) }] : []),
       ]}
-      line={(r) => ({ title: r.name, end: `${n(r.on_hand)} ${r.unit}`, sub: r.sku, subEnd: isLow(r) && <Badge tone="amber">Low</Badge> })}
+      line={(r) => ({ title: r.name, end: `${n(r.on_hand)} ${r.unit}`, sub: r.sku, subEnd: r.is_low && <Badge tone="amber">Low</Badge> })}
       filter={{ name: 'show', whole: true, options: [['in', 'In stock'], ['low', 'Running low'], ['out', 'Out of stock']] }}
       filters={[PLACE, { name: 'category_id', label: 'Category', from: { path: '/items/options', rows: (d: never) => (d as { categories: { id: string; name: string }[] }).categories } }]}
       bulk={[{ label: 'Create purchase order', need: 'purchase_orders:create', fits: () => true, all: async (rows) => setOrder(rows.map((r) => r.id)) }]}
@@ -48,7 +47,7 @@ function RecordHeaderOf({ id }: { id: string }) {
   </RecordHeader>;
 }
 
-interface ItemLevels { unit: string; on_hand: string; reserved: string; incoming: string; available: string; reorder_level: string; average_cost?: string; track_stock: boolean; places: { warehouse_id: string; warehouse: string; batch_id: string | null; batch_number: string | null; expires_on: string | null; quantity: string }[] }
+interface ItemLevels { unit: string; on_hand: string; reserved: string; incoming: string; available: string; is_low: boolean; reorder_level: string; average_cost?: string; track_stock: boolean; places: { warehouse_id: string; warehouse: string; batch_id: string | null; batch_number: string | null; expires_on: string | null; quantity: string }[] }
 /** Stock of one item: totals, then every place and batch. Also a tab on the item. */
 export function ItemStock({ id, movements }: { id: string; movements?: boolean }) {
   const { can, money, date, today } = useMe();
@@ -58,7 +57,7 @@ export function ItemStock({ id, movements }: { id: string; movements?: boolean }
   const q = (v: string) => `${Number(v)} ${s.unit}`;
   const batches = s.places.some((p) => p.batch_number);
   return <>
-    <dl className="grid grid-cols-2 gap-5 border-b border-line px-5 py-5 sm:grid-cols-3 xl:grid-cols-6 [&_dd]:text-base [&_dd]:font-semibold"><Fact label="In stock"><span className={cx(isLow(s) && 'text-orange-700')}>{q(s.on_hand)}</span></Fact><Fact label="Promised on orders">{q(s.reserved)}</Fact><Fact label="Free to sell">{q(s.available)}</Fact><Fact label="On its way">{q(s.incoming)}</Fact><Fact label="Reorder at">{Number(s.reorder_level) > 0 && q(s.reorder_level)}</Fact><Fact label="Average cost">{s.average_cost && money(s.average_cost, true)}</Fact></dl>
+    <dl className="grid grid-cols-2 gap-5 border-b border-line px-5 py-5 sm:grid-cols-3 xl:grid-cols-6 [&_dd]:text-base [&_dd]:font-semibold"><Fact label="In stock"><span className={cx(s.is_low && 'text-orange-700')}>{q(s.on_hand)}</span></Fact><Fact label="Promised on orders">{q(s.reserved)}</Fact><Fact label="Free to sell">{q(s.available)}</Fact><Fact label="On its way">{q(s.incoming)}</Fact><Fact label="Reorder at">{Number(s.reorder_level) > 0 && q(s.reorder_level)}</Fact><Fact label="Average cost">{s.average_cost && money(s.average_cost, true)}</Fact></dl>
     {s.places.length ? <Table head={['Warehouse', ...(batches ? ['Batch', 'Expiry date'] : []), 'Quantity']}>{s.places.map((p, i) => <tr key={i}><Td>{p.warehouse}</Td>{batches && <Td>{p.batch_id && can('batches:view') ? <Link className="text-brand hover:underline" href={`/batches/${p.batch_id}`}>{p.batch_number}</Link> : p.batch_number}</Td>}{batches && <Td className={cx(p.expires_on && p.expires_on.slice(0, 10) < today && 'text-red-700')}>{p.expires_on ? date(p.expires_on) : ''}</Td>}<Td className="tabular-nums">{q(p.quantity)}</Td></tr>)}</Table> : <Empty title="Nothing in stock" />}
     {movements && <><h2 className="px-5 pt-7 pb-3 text-base font-semibold">Latest movements</h2><MovementRows path={`/stock/movements?item_id=${id}&size=20`} /></>}
   </>;
@@ -81,17 +80,16 @@ function Movements() {
 }
 function Warehouses() {
   const { t, can } = useMe();
-  const { data, error, reload } = useLoad<Warehouse[]>('/warehouses');
+  const list = useList();
+  const { data, error, reload } = useLoad<Warehouse[]>(`/warehouses?sort=${list.sort}`);
   const branches = useLoad<{ branches: { id: string; name: string }[] }>(can('company:view') ? '/company' : null).data?.branches ?? [];
   const [edit, setEdit] = useState<Partial<Warehouse> | null>(null);
   const [remove, setRemove] = useState<Warehouse | null>(null);
   const { run, busy, error: failed, fields } = useAction();
-  const list = useList();
   const write = can('company:edit');
-  const rows = localSort(data ?? [], list.sort, { name: (r) => r.name, code: (r) => r.code, branch: (r) => r.branch, active: (r) => Number(!r.is_active) });
   return <>
     <PageHeader title="Warehouses">{write && <Button variant="primary" onClick={() => setEdit({ is_active: true })}><Plus size={16} />{t('New')}</Button>}{back}</PageHeader>
-    {!data ? <Loading error={error} /> : <Table sort={sorting(list)} head={[[t('Name'), 'name'], ['Code', 'code'], ['Branch', 'branch'], [t('Status'), 'active'], '']}>{rows.map((w) => <tr key={w.id}><Td className="font-medium">{w.name} {w.is_van && <Badge>Van</Badge>}</Td><Td>{w.code}</Td><Td>{w.branch ?? 'All branches'}</Td><Td><Badge tone={w.is_active ? 'green' : 'gray'}>{w.is_active ? 'Active' : 'Inactive'}</Badge></Td><Td className="text-end">{write && !w.is_van && <><Button variant="quiet" onClick={() => setEdit(w)}>{t('Edit')}</Button><Button variant="quiet" onClick={() => setRemove(w)}>{t('Delete')}</Button></>}</Td></tr>)}</Table>}
+    {!data ? <Loading error={error} /> : <Table sort={sorting(list)} head={[[t('Name'), 'name'], ['Code', 'code'], ['Branch', 'branch'], [t('Status'), 'active'], '']}>{data.map((w) => <tr key={w.id}><Td className="font-medium">{w.name} {w.is_van && <Badge>Van</Badge>}</Td><Td>{w.code}</Td><Td>{w.branch ?? 'All branches'}</Td><Td><Badge tone={w.is_active ? 'green' : 'gray'}>{w.is_active ? 'Active' : 'Inactive'}</Badge></Td><Td className="text-end">{write && !w.is_van && <><Button variant="quiet" onClick={() => setEdit(w)}>{t('Edit')}</Button><Button variant="quiet" onClick={() => setRemove(w)}>{t('Delete')}</Button></>}</Td></tr>)}</Table>}
     {edit && <Dialog title={edit.id ? 'Edit warehouse' : 'New warehouse'} onClose={() => setEdit(null)}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api(edit.id ? 'PATCH' : 'POST', edit.id ? `/warehouses/${edit.id}` : '/warehouses', { name: edit.name, code: edit.code, branch_id: edit.branch_id || null, is_active: !!edit.is_active }); await reload(); setEdit(null); }); }}>
       <Field label={t('Name')} required error={fields.name}>{(p) => <Input {...p} autoFocus required maxLength={100} value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />}</Field><Field label="Code" required hint="Short, such as WH2." error={fields.code}>{(p) => <Input {...p} required maxLength={20} value={edit.code ?? ''} onChange={(e) => setEdit({ ...edit, code: e.target.value })} />}</Field>
       <Field label="Branch">{(p) => <Select {...p} value={edit.branch_id ?? ''} onChange={(e) => setEdit({ ...edit, branch_id: e.target.value })}><option value="">All branches</option>{branches.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</Select>}</Field>{edit.id && <Checkbox label="Active" hint="An inactive warehouse cannot be chosen any more. It must be empty." checked={!!edit.is_active} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} />}

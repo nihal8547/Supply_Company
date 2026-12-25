@@ -1,5 +1,6 @@
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { checkBooks } from './books.js';
 import { addUser, asApi, client, newCompany, signIn, start, type Call } from './client.js';
 
 let app: NestExpressApplication;
@@ -61,6 +62,7 @@ afterEach(async () => {
   const [x] = await sql("SELECT (SELECT coalesce(sum(l.debit-l.credit),0) FROM journal_lines l JOIN accounts a ON a.id=l.account_id WHERE a.system_key='inventory')::float AS book, (SELECT coalesce(sum(s.quantity*i.average_cost),0) FROM stock_balances s JOIN items i ON i.id=s.item_id)::float AS shelf, (SELECT count(*) FROM (SELECT item_id, warehouse_id, batch_id, sum(quantity) q FROM stock_movements GROUP BY 1,2,3) m JOIN stock_balances s ON s.item_id=m.item_id AND s.warehouse_id=m.warehouse_id AND s.batch_id IS NOT DISTINCT FROM m.batch_id WHERE s.quantity<>m.q)::int AS off");
   expect(Math.abs(x.book - x.shelf), `inventory account ${x.book}, stock ${x.shelf}`).toBeLessThan(0.02);
   expect(x.off).toBe(0);
+  await checkBooks(a.id);
 });
 afterAll(() => app.close());
 

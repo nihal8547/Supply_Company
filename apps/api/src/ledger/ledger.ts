@@ -32,9 +32,18 @@ export async function post(tx: Tx, me: Pick<Ctx, 'companyId' | 'userId'>, j: { d
   return journal;
 }
 
-/** Cancels everything a document posted, with equal and opposite journals. */
+/** The given day, or the first day after it that is still open: a closed day and a locked month take no more entries. */
+export async function openDay(tx: Tx, date: Date): Promise<Date> {
+  const closed = await tx.day_closings.findFirst({ where: { deleted_at: null }, orderBy: { closing_date: 'desc' }, select: { closing_date: true } });
+  const locked = await tx.accounting_periods.findFirst({ where: { status: 'locked' }, orderBy: { ends_on: 'desc' }, select: { ends_on: true } });
+  const last = Math.max(+(closed?.closing_date ?? 0), +(locked?.ends_on ?? 0));
+  return +date > last ? date : new Date(last + 86_400_000);
+}
+
+/** Cancels everything a document posted, with equal and opposite journals, on the same day unless that day is closed. */
 export async function reverse(tx: Tx, me: Pick<Ctx, 'companyId' | 'userId'>, type: string, sourceId: string, date: Date, memo: string) {
-  const journals = await tx.journals.findMany({ where: { source_type: type, source_id: sourceId, reverses_id: null }, include: { journal_lines: true } });
+  date = await openDay(tx, date);
+  const journals = await tx.journals.findMany({ where: { source_type: type, source_id: sourceId, reverses_id: null, status: 'posted' }, include: { journal_lines: true } });
   const done = new Set((await tx.journals.findMany({ where: { reverses_id: { in: journals.map((j) => j.id) } }, select: { reverses_id: true } })).map((r) => r.reverses_id));
   for (const j of journals.filter((x) => !done.has(x.id))) {
     await post(tx, me, { date, memo, type, id: sourceId, reverses: j.id }, j.journal_lines.map((l) => ({ account: l.account_id, debit: l.credit, credit: l.debit, customer_id: l.customer_id, supplier_id: l.supplier_id })));

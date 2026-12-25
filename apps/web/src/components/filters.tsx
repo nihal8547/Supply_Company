@@ -76,10 +76,3 @@ export function FilterChips({ list, filters, className }: { list: List; filters:
   return <div className={cx('flex flex-wrap gap-2', className)}>{on.map((f) => <span key={f.name} className="flex items-center gap-1 rounded-full bg-brand-soft py-0.5 ps-3 pe-1">{f.label}{f.text && `: ${t(f.text)}`}<button type="button" aria-label={`Clear ${f.label.toLowerCase()}`} className="rounded-full p-1 hover:bg-black/5" onClick={() => list.go({ [f.name]: '' })}><X size={13} /></button></span>)}</div>;
 }
 export const sorting = (list: List) => ({ value: list.sort, set: (sort: string) => list.go({ sort }) });
-/** Orders a short list that is already here in full, by the keys the page gives. */
-export function localSort<T>(rows: T[], sort: string, keys: Record<string, (r: T) => string | number | null | undefined>): T[] {
-  const key = keys[sort.replace('-', '')];
-  if (!key) return rows;
-  const d = sort.startsWith('-') ? -1 : 1;
-  return [...rows].sort((a, b) => { const [x, y] = [key(a) ?? '', key(b) ?? '']; return d * (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })); });
-}

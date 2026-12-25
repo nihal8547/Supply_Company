@@ -40,7 +40,7 @@ export function ItemDetail({ id, changed }: { id: string; changed: () => void })
           <Fact label="Storage">{i.storage && words(i.storage)}</Fact><Fact label="Country of origin">{i.origin_country}</Fact><Fact label="HS code">{i.hs_code}</Fact><Fact label="Description">{i.description}</Fact>
         </dl>
       </div>
-      {!!i.packs.length && <Section title="Packs"><Table head={['Pack', 'Holds', 'Price']}>{i.packs.map((p) => <tr key={p.unit_id}><Td>{p.name}</Td><Td>{Number(p.factor)} {i.unit.symbol}</Td><Td>{p.selling_price ? money(p.selling_price) : `${money(Number(i.selling_price) * Number(p.factor))} (from unit price)`}</Td></tr>)}</Table></Section>}
+      {!!i.packs.length && <Section title="Packs"><Table head={['Pack', 'Holds', 'Price']}>{i.packs.map((p) => <tr key={p.unit_id}><Td>{p.name}</Td><Td>{Number(p.factor)} {i.unit.symbol}</Td><Td>{p.selling_price ? money(p.selling_price) : `${money(p.price)} (from unit price)`}</Td></tr>)}</Table></Section>}
       <Section title="Barcodes" action={can('items:edit') && <Button busy={busy} onClick={() => run(async () => { await api('POST', `/items/${id}/barcode`); await reload(); })}>Make a barcode</Button>}>
         <ErrorNote error={failed} />
         {i.barcodes.length ? <ul className="divide-y divide-line">{i.barcodes.map((b) => <li key={b.barcode} className="flex items-center gap-3 py-2"><code dir="ltr">{b.barcode}</code><span className="me-auto text-muted">{i.packs.find((p) => p.unit_id === b.unit_id)?.name ?? i.unit.name}</span><Button variant="quiet" onClick={() => setLabel(b.barcode)}>Print label</Button></li>)}</ul> : <p className="text-muted">No barcode yet. Edit the item to scan one, or make your own.</p>}
@@ -56,7 +56,7 @@ function Label({ item, code, onClose }: { item: Item; code: string; onClose: () 
   const { money, company, t } = useMe();
   const [copies, setCopies] = useState(1);
   const pack = item.packs.find((p) => item.barcodes.some((b) => b.barcode === code && b.unit_id === p.unit_id));
-  const price = pack ? (pack.selling_price ?? Number(item.selling_price) * Number(pack.factor)) : item.selling_price;
+  const price = pack ? pack.price : item.selling_price;
   const source = useRef<SVGSVGElement>(null);
   const [svg, setSvg] = useState('');
   useEffect(() => { void import('jsbarcode').then(({ default: draw }) => { draw(source.current, code, { format: /^\d{13}$/.test(code) ? 'EAN13' : 'CODE128', height: 48, width: 1.6, fontSize: 13, margin: 2, valid: (ok) => { if (!ok) draw(source.current, code, { format: 'CODE128', height: 48, width: 1.6, fontSize: 13, margin: 2 }); } }); setSvg(`data:image/svg+xml;utf8,${encodeURIComponent(new XMLSerializer().serializeToString(source.current!))}`); }); }, [code]);

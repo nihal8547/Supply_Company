@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { Me, Member, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { Zod } from '../common/http.js';
+import { model, SIDES, type Side } from '../accounts/settle.js';
 import { sheet } from '../items/import-columns.js';
 import { XLSX } from '../items/imports.controller.js';
 import { inBranch, visible } from '../common/scope.js';
@@ -40,7 +41,20 @@ Object.assign(KINDS, {
   delivery_notes: async (tx, me) => (await tx.delivery_notes.findMany({ where: { AND: visible(me, null, false), ...inBranch(me) }, ...list, include: { customers: { select: { name: true } }, sales_orders: { select: { number: true } }, warehouses: { select: { name: true } } } })).map((r) => ({ number: r.number, date: r.doc_date, customer: r.customers.name, sales_order: r.sales_orders?.number, warehouse: r.warehouses.name, driver: r.driver_name, status: r.status, received_by: r.received_by, delivered_at: r.delivered_at })),
   stock: async (tx, me) => (await stockRows(tx, me, { page: 1, size: 100, show: 'all' }, LIMIT, 0)).rows.map((r) => ({ sku: r.sku, name: r.name, unit: r.unit, in_stock: r.on_hand, reserved: r.reserved, incoming: r.incoming, available: r.available, reorder_level: r.reorder_level, ...(me.canSeeCost && { average_cost: r.average_cost, stock_value: r.stock_value }) })),
   batches: async (tx, me) => (await tx.stock_balances.findMany({ where: { quantity: { gt: 0 }, batch_id: { not: null }, ...inBranch(me) }, orderBy: { batches: { expires_on: 'asc' } }, take: LIMIT, include: { items: { select: { name: true, sku: true } }, batches: true, warehouses: { select: { name: true } } } })).map((b) => ({ sku: b.items.sku, item: b.items.name, batch: b.batches!.batch_number, made_on: b.batches!.manufactured_on, expires_on: b.batches!.expires_on, warehouse: b.warehouses.name, quantity: b.quantity })),
+  payments_received: (tx, me) => payments(tx, me, 'customer'), payments_made: (tx, me) => payments(tx, me, 'supplier'),
+  credit_notes: async (tx, me) => documents(await tx.credit_notes.findMany({ where: { AND: visible(me) as Prisma.credit_notesWhereInput[] }, ...list, include: { customers: { select: { name: true } } } })),
+  supplier_credits: async (tx, me) => documents(await tx.supplier_credits.findMany({ where: { AND: visible({ ...me, ownRecordsOnly: false }, null) }, ...list, include: party })),
+  expenses: async (tx, me) => (await tx.expenses.findMany({ where: { deleted_at: null, ...(me.ownRecordsOnly && { created_by: me.userId }) }, orderBy: { expense_date: 'desc' }, take: LIMIT, include: { accounts: true, bank_accounts: true, suppliers: { select: { name: true } } } })).map((e) => ({ number: e.number, date: e.expense_date, account: e.accounts.name, description: e.description, paid_from: e.bank_accounts?.name, supplier: e.suppliers?.name, tax: e.tax_amount, amount: e.amount, status: e.status })),
+  cheques: async (tx) => (await tx.cheques.findMany({ where: { OR: [{ payments_received: { some: { status: { not: 'draft' } } } }, { payments_made: { some: { status: { not: 'draft' } } } }] }, orderBy: { due_on: 'asc' }, take: LIMIT, include: { customers: { select: { name: true } }, suppliers: { select: { name: true } } } })).map((c) => ({ cheque_number: c.cheque_number, bank: c.bank_name, direction: c.direction, party: c.customers?.name ?? c.suppliers?.name, date: c.due_on, amount: c.amount, status: c.status, cleared_on: c.cleared_on })),
+  journals: async (tx) => (await tx.journal_lines.findMany({ where: { journals: { status: 'posted', deleted_at: null } }, orderBy: [{ journals: { journal_date: 'desc' } }, { journal_id: 'asc' }], take: LIMIT, include: { journals: true, accounts: true } })).map((l) => ({ number: l.journals.number, date: l.journals.journal_date, memo: l.journals.memo, code: l.accounts.code, account: l.accounts.name, description: l.description, debit: l.debit, credit: l.credit })),
+  chart_of_accounts: async (tx) => (await tx.accounts.findMany({ where: { deleted_at: null }, orderBy: { code: 'asc' } })).map((a) => ({ code: a.code, name: a.name, name_ar: a.name_ar, type: a.type, active: a.is_active ? 'yes' : 'no' })),
 } satisfies typeof KINDS);
+async function payments(tx: Tx, me: Ctx, side: Side) {
+  const x = SIDES[side];
+  const own = me.ownRecordsOnly ? { OR: [{ created_by: me.userId }, ...(side === 'customer' ? [{ collected_by: me.userId }, { customers: { salesman_id: me.userId } }] : [])] } : {};
+  const rows: any[] = await model(tx, x.payments).findMany({ where: { deleted_at: null, ...own }, orderBy: { payment_date: 'desc' }, take: LIMIT, include: { [x.parties]: { select: { name: true } }, bank_accounts: { select: { name: true } }, cheques: { select: { cheque_number: true } } } });
+  return rows.map((p) => ({ number: p.number, date: p.payment_date, [side]: p[x.parties].name, method: p.method, account: p.bank_accounts?.name, cheque: p.cheques?.cheque_number, reference: p.reference, amount: p.amount, status: p.status }));
+}
 
 /** Text that a spreadsheet would run as a formula is made harmless with a leading quote. */
 const cell = (v: unknown) => {

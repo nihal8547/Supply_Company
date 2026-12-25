@@ -7,13 +7,12 @@ import { api, ApiError } from '@/lib/api';
 import { useMe } from '../me';
 import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
 import { DocStatus, Reason } from '../sales/detail';
-import { isOverdue } from '../sales/kinds';
 import { dateOnly } from '../stock/parts';
 import { Button, Confirm, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, NextStep, primaryLink, RecordHeader, Status, Textarea, useAction, useLoad, words } from '../ui';
 import { KINDS, type Doc, type Kind } from './kinds';
 
 export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; changed: () => void }) {
-  const { t, can, money, date, today } = useMe();
+  const { t, can, money, date } = useMe();
   const router = useRouter();
   const k = KINDS[kind];
   const bill = kind === 'bill';
@@ -28,7 +27,7 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
   const mark = (status: string, reason?: string) => api('POST', `${url}/status`, { status, ...(reason && { reason }) }).then(refresh);
   const submit = () => run(async () => { const r = await api<{ status: string; reason: string }>('POST', `${url}/submit`); setMessage(r.status === 'pending_approval' ? `Waiting for approval: ${r.reason}` : ''); await refresh(); });
   const post = (accept_differences: boolean) => api('POST', `${url}/post`, { accept_differences }).then(refresh);
-  const late = bill ? isOverdue(d as { status: string; total: string }, today) && 'Overdue' : ['approved', 'sent', 'partially_received'].includes(d.status) && !!d.expected_on && dateOnly(d.expected_on) < today && 'Late';
+  const late = bill ? d.state === 'overdue' && 'Overdue' : d.late && 'Late';
   const goods = d.lines.some((l) => l.track_stock && Number(l.received_quantity) < Number(l.quantity));
   const unbilled = d.lines.some((l) => Number(l.billed_quantity) < Number(l.quantity));
   const receive = !bill && ['approved', 'sent', 'partially_received'].includes(d.status) && goods && can('goods_receipts:create');
@@ -49,7 +48,6 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
     : toBill ? ['Enter the supplier’s invoice.', <Link key="p" href={`/bills/new?order=${id}`} className={primaryLink}>Enter the bill</Link>]
     : bill && d.awaiting_goods && can('goods_receipts:create') ? ['The goods of this bill have not been received yet.', <Link key="p" href={`/goods-receipts/new?bill=${id}`} className={primaryLink}>Receive goods</Link>] : [null, null];
   const discounts = d.lines.some((l) => Number(l.discount_percent) > 0);
-  const paid = Number(d.amount_paid ?? 0);
   return (
     <>
       <RecordHeader title={d.number} sub={words(k.one)} onClose={() => router.push(k.path)}>
@@ -63,8 +61,8 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
         {!!d.problems?.length && <ul className="mx-5 mt-4 space-y-1 rounded-md bg-amber-50 px-4 py-3 text-amber-900">{d.problems.map((x) => <li key={x.line_no + x.message}>{x.message}</li>)}</ul>}
         {d.status === 'draft' && d.approval?.status === 'rejected' && <Stopped>Sent back by {d.approval.decided_by}: {d.approval.note}</Stopped>}
         {['cancelled', 'void'].includes(d.status) && d.void_reason && <Stopped>{words(d.status)}: {d.void_reason}</Stopped>}
-        <DocFacts related={d.related}><Fact label={t('Status')}>{bill ? <DocStatus r={d} /> : <Status value={late ? 'overdue' : d.status}>{late || undefined}</Status>}</Fact>{bill && d.status === 'posted' && <Fact label="Balance due"><b>{money(Number(d.total) - paid, true)}</b></Fact>}</DocFacts>
-        <Paper company={d.company ?? null} one={k.one} number={d.number} status={d.status} late={late} party={d.supplier} partyLabel={bill ? 'From' : 'To'} partyPath="/suppliers" notes={d.notes} terms={d.terms} total={<Totals d={d} paid={paid} />}
+        <DocFacts related={d.related}><Fact label={t('Status')}>{bill ? <DocStatus r={d} /> : <Status value={late ? 'overdue' : d.status}>{late || undefined}</Status>}</Fact>{bill && d.status === 'posted' && <Fact label="Balance due"><b>{money(d.balance, true)}</b></Fact>}</DocFacts>
+        <Paper company={d.company ?? null} one={k.one} number={d.number} status={d.status} late={late} party={d.supplier} partyLabel={bill ? 'From' : 'To'} partyPath="/suppliers" notes={d.notes} terms={d.terms} total={<Totals d={d} />}
           facts={[['Date', date(d.doc_date)], ['Supplier’s invoice', d.supplier_invoice_number], ['Due date', d.due_date && date(d.due_date)], ['Expected on', d.expected_on && date(d.expected_on)], ['Deliver to', d.warehouse]]}
           heads={['#', 'Item & description', 'Qty', 'Rate', ...(discounts ? ['Discount'] : []), 'Amount']}
           rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku || l.account}</p></td>

@@ -26,7 +26,7 @@ const START: Record<string, (b: Buffer) => boolean> = {
   'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
 };
 /** A picture sent by the browser. The content is checked, not only what it says it is. */
-const picture = (kb: number) =>
+export const picture = (kb: number) =>
   z.string().max(Math.ceil((kb * 1024 * 4) / 3) + 100, `At most ${kb} KB`).transform((v, c) => {
     const m = /^data:(image\/png|image\/jpeg);base64,([A-Za-z0-9+/]+=*)$/.exec(v);
     const content = m && Buffer.from(m[2]!, 'base64');

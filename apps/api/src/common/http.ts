@@ -34,6 +34,15 @@ export function sorted<T extends object>(sort: string | undefined, allowed: Reco
   const by = Object.hasOwn(allowed, key) ? allowed[key] : undefined;
   return [...(by ? [by(sort!.startsWith('-') ? 'desc' : 'asc')] : fallback), { id: 'asc' }];
 }
+/** Orders a list that was put together from several tables. */
+export function arrange<T extends object>(rows: T[], sort: string | undefined, allowed: Record<string, keyof T>): T[] {
+  const name = sort?.replace('-', '') ?? '';
+  if (!Object.hasOwn(allowed, name)) return rows;
+  const key = allowed[name]!;
+  const d = sort!.startsWith('-') ? -1 : 1;
+  const plain = (v: unknown) => (v instanceof Date ? v.getTime() : Prisma.Decimal.isDecimal(v) || typeof v === 'boolean' ? Number(v) : v);
+  return [...rows].sort((a, b) => { const [x, y] = [plain(a[key]), plain(b[key])]; if (x == null || y == null) return x == null && y == null ? 0 : x == null ? 1 : -1; return d * (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y), 'en', { numeric: true })); });
+}
 /** Sorts by the table's own columns. */
 export const columns = (...names: string[]) => Object.fromEntries(names.map((n) => [n, (d: Dir) => ({ [n]: d })])) as Record<string, (d: Dir) => object>;
 export const text = (max = 200) => z.string().trim().min(1, 'Required').max(max);
@@ -67,8 +76,8 @@ export class ErrorFilter implements ExceptionFilter {
       if (error.code === 'P2025') return { status: 404, message: 'Not found' };
     }
     const text = String((error as Error)?.message ?? '');
-    if (/is not balanced|period for .* is locked|Posted journals cannot/.test(text)) {
-      return { status: 409, message: /(Journal \S+ is not balanced|The accounting period for \S+ is locked|Posted journals cannot be changed; reverse them instead)/.exec(text)?.[1] ?? 'Not allowed by accounting rules' };
+    if (/is not balanced|period for .* is locked|The day \S+ is closed|Posted journals cannot/.test(text)) {
+      return { status: 409, message: /(Journal \S+ is not balanced|The accounting period for \S+ is locked|The day \S+ is closed|Posted journals cannot be changed; reverse them instead)/.exec(text)?.[1] ?? 'Not allowed by accounting rules' };
     }
     return null;
   }

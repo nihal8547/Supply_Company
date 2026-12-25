@@ -11,6 +11,7 @@ import { FormPage } from '../records';
 import { ScanInput } from '../scanner';
 import { WarehouseField } from '../stock/parts';
 import { Button, cx, ErrorNote, Field, FormFoot, Input, Loading, Select, Textarea, useAction, useDebounced, useLoad, carry } from '../ui';
+import { SalespersonField } from './salesperson';
 import { KINDS, type Doc, type Kind } from './kinds';
 
 interface Draft { key: number; item: Item | null; unit_id: string; description: string; quantity: string; unit_price: string; discount_percent: string; tax_rate_id: string | null; sales_order_item_id?: string }
@@ -58,7 +59,7 @@ function Editor({ kind, id, start }: { kind: Kind; id: string | null; start: Sta
   const [adding, setAdding] = useState<string | null>(null);
   const [lines, setLines] = useState<Draft[]>(start.lines);
   const [note, setNote] = useState('');
-  const [v, setV] = useState({ doc_date: d?.doc_date.slice(0, 10) ?? today, valid_until: d?.valid_until?.slice(0, 10) ?? '', due_date: d?.due_date?.slice(0, 10) ?? '', delivery_date: d?.delivery_date?.slice(0, 10) ?? '', customer_reference: d?.customer_reference ?? '', notes: d?.notes ?? '', terms: d?.terms ?? '', warehouse_id: d?.warehouse_id ?? '' });
+  const [v, setV] = useState({ doc_date: d?.doc_date.slice(0, 10) ?? today, valid_until: d?.valid_until?.slice(0, 10) ?? '', due_date: d?.due_date?.slice(0, 10) ?? '', delivery_date: d?.delivery_date?.slice(0, 10) ?? '', customer_reference: d?.customer_reference ?? '', notes: d?.notes ?? '', terms: d?.terms ?? '', warehouse_id: d?.warehouse_id ?? '', salesman_id: d?.salesman_id ?? '' });
   const { run, busy, error, fields } = useAction();
   const set = (c: Partial<typeof v>) => setV((x) => ({ ...x, ...c }));
   const change = (key: number, c: Partial<Draft>) => setLines((x) => x.map((l) => (l.key === key ? { ...l, ...c } : l)));
@@ -99,7 +100,7 @@ function Editor({ kind, id, start }: { kind: Kind; id: string | null; start: Sta
     if (bad >= 0) throw new Error(`Line ${bad + 1}: choose an item and enter a quantity above 0`);
     if (!used.length) throw new Error('Add at least one item');
     const extra = kind === 'quotation' ? { valid_until: v.valid_until || null, enquiry_id: start.enquiry_id } : kind === 'invoice' ? { due_date: v.due_date || null } : { delivery_date: v.delivery_date || null, customer_reference: v.customer_reference };
-    const body = { ...(kind !== 'quotation' && { warehouse_id: v.warehouse_id || null }), customer_id: customer.id, doc_date: v.doc_date || undefined, ...(d && { branch_id: d.branch_id, salesman_id: d.salesman_id }), notes: v.notes, ...(v.terms && { terms: v.terms }), lines: used.map(send), ...extra };
+    const body = { ...(kind !== 'quotation' && { warehouse_id: v.warehouse_id || null }), customer_id: customer.id, doc_date: v.doc_date || undefined, ...(d && { branch_id: d.branch_id }), salesman_id: v.salesman_id || null, notes: v.notes, ...(v.terms && { terms: v.terms }), lines: used.map(send), ...extra };
     const r = await api<{ id: string }>(id ? 'PATCH' : 'POST', id ? `${k.path}/${id}` : k.path, body);
     // Saved from here on: a problem while submitting is shown on the document itself, not on a form that would save it twice.
     if (submit) await api('POST', `${k.path}/${r.id}/submit`).catch(carry);
@@ -115,6 +116,7 @@ function Editor({ kind, id, start }: { kind: Kind; id: string | null; start: Sta
           {date('doc_date', 'Date')}
           {kind === 'quotation' && date('valid_until', 'Valid until', 'Empty: your standard number of days.')}{kind === 'invoice' && date('due_date', 'Due date', 'Empty: from the customer’s payment terms.')}
           {kind === 'sales_order' && <>{date('delivery_date', 'Delivery date')}<Field label="Customer’s reference" hint="Their purchase order number.">{(p) => <Input {...p} maxLength={100} value={v.customer_reference} onChange={(e) => set({ customer_reference: e.target.value })} />}</Field></>}
+          <SalespersonField value={v.salesman_id} name={d?.salesman} onChange={(salesman_id) => set({ salesman_id })} error={fields.salesman_id} />
           {kind !== 'quotation' && <WarehouseField value={v.warehouse_id} onChange={(warehouse_id) => set({ warehouse_id })} error={fields.warehouse_id} />}
         </div>
         <div>

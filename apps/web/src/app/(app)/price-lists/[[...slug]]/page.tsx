@@ -11,7 +11,7 @@ import { api } from '@/lib/api';
 import { unitsOf, type Item } from '@/lib/types';
 
 interface Row { id: string; name: string; valid_from: string | null; valid_to: string | null; is_active: boolean; item_count: number; customer_count: number }
-interface Full extends Row { items: { item_id: string; unit_id: string; unit: string; min_quantity: string; price: string; item: Item }[] }
+interface Full extends Row { items: { item_id: string; unit_id: string; unit: string; min_quantity: string; price: string; normal_price: string; item: Item }[] }
 export default function PriceLists() {
   const { date } = useMe();
   const dates = (r: Row) => (r.valid_from || r.valid_to ? `${r.valid_from ? date(r.valid_from) : '…'} – ${r.valid_to ? date(r.valid_to) : '…'}` : 'Always');
@@ -29,7 +29,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
   return <>
     <RecordHeader title={p.name} onClose={() => router.push('/price-lists')}>{can('price_lists:edit') && <Link href={`/price-lists/${id}/edit`} className={linkButton}>{t('Edit')}</Link>}{can('price_lists:delete') && <Button variant="danger" onClick={() => setRemove(true)}>{t('Delete')}</Button>}</RecordHeader>
     <dl className="flex gap-10 border-b border-line px-5 py-5"><Fact label={t('Status')}>{p.is_active ? 'Active' : 'Inactive'}</Fact><Fact label="Valid from">{p.valid_from && date(p.valid_from)}</Fact><Fact label="Valid to">{p.valid_to && date(p.valid_to)}</Fact></dl>
-    <Table head={['Item', 'Unit', 'From quantity', 'Price', 'Normal price']}>{p.items.map((r, i) => { const f = unitsOf(r.item).find((u) => u.id === r.unit_id); const own = r.item.packs.find((x) => x.unit_id === r.unit_id)?.selling_price; return <tr key={i}><Td>{r.item.name}<p className="text-xs text-muted">{r.item.sku}</p></Td><Td>{r.unit}</Td><Td>{Number(r.min_quantity)}</Td><Td className="font-medium tabular-nums">{money(r.price)}</Td><Td className="text-muted tabular-nums">{money(own ?? Number(r.item.selling_price) * Number(f?.factor ?? 1))}</Td></tr>; })}</Table>
+    <Table head={['Item', 'Unit', 'From quantity', 'Price', 'Normal price']}>{p.items.map((r, i) => <tr key={i}><Td>{r.item.name}<p className="text-xs text-muted">{r.item.sku}</p></Td><Td>{r.unit}</Td><Td>{Number(r.min_quantity)}</Td><Td className="font-medium tabular-nums">{money(r.price)}</Td><Td className="text-muted tabular-nums">{money(r.normal_price)}</Td></tr>)}</Table>
     {remove && <Confirm t={t} danger title={`Delete ${p.name}?`} action={t('Delete')} onClose={() => setRemove(false)} onConfirm={async () => { await api('DELETE', `/price-lists/${id}`); changed(); router.push('/price-lists'); }}>You can bring it back from Trash for 30 days.</Confirm>}
   </>;
 }

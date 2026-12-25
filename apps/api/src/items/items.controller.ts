@@ -31,7 +31,7 @@ const include = {
 type Loaded = Prisma.itemsGetPayload<{ include: typeof include }>;
 export const shape = ({ categories, brands, units, item_barcodes, unit_conversions, item_unit_prices, ...i }: Loaded) => ({
   ...i, category: categories, brand: brands, unit: units, barcodes: item_barcodes,
-  packs: unit_conversions.map((c) => ({ unit_id: c.unit_id, name: c.units.name, symbol: c.units.symbol, factor: c.factor, selling_price: item_unit_prices.find((p) => p.unit_id === c.unit_id)?.selling_price ?? null })),
+  packs: unit_conversions.map((c) => ({ unit_id: c.unit_id, name: c.units.name, symbol: c.units.symbol, factor: c.factor, selling_price: item_unit_prices.find((p) => p.unit_id === c.unit_id)?.selling_price ?? null, price: item_unit_prices.find((p) => p.unit_id === c.unit_id)?.selling_price ?? i.selling_price.mul(c.factor) })),
 });
 
 export async function saveItem(tx: Tx, me: Pick<Ctx, 'companyId' | 'userId'>, id: string | null, b: ItemInput, import_job_id?: string) {
@@ -194,7 +194,7 @@ export class PriceListsController {
       const p = await tx.price_lists.findFirst({ where: { id, deleted_at: null }, include: { price_list_items: { orderBy: [{ items: { name: 'asc' } }, { min_quantity: 'asc' }], include: { items: { include }, units: { select: { symbol: true } } } } } });
       if (!p) throw new NotFoundException('Price list not found');
       const { price_list_items, ...rest } = p;
-      return hideCost(me, { ...rest, items: price_list_items.map((r) => ({ item_id: r.item_id, unit_id: r.unit_id, unit: r.units.symbol, min_quantity: r.min_quantity, price: r.price, item: shape(r.items) })) });
+      return hideCost(me, { ...rest, items: price_list_items.map((r) => ({ item_id: r.item_id, unit_id: r.unit_id, unit: r.units.symbol, min_quantity: r.min_quantity, price: r.price, normal_price: r.unit_id === r.items.base_unit_id ? r.items.selling_price : (shape(r.items).packs.find((x) => x.unit_id === r.unit_id)?.price ?? r.items.selling_price), item: shape(r.items) })) });
     });
   }
   @Allow('price_lists', 'create') @Post()

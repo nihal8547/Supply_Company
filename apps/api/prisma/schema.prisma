@@ -32,28 +32,29 @@ model accounting_periods {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model accounts {
-  id                                                   String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id                                           String          @db.Uuid
+  id                                                   String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                           String                  @db.Uuid
   code                                                 String
   name                                                 String
   name_ar                                              String?
   type                                                 String
   system_key                                           String?
-  parent_id                                            String?         @db.Uuid
-  is_active                                            Boolean         @default(true)
-  created_by                                           String?         @db.Uuid
-  created_at                                           DateTime        @default(now()) @db.Timestamptz(6)
-  updated_at                                           DateTime        @default(now()) @db.Timestamptz(6)
-  deleted_at                                           DateTime?       @db.Timestamptz(6)
-  companies                                            companies       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  accounts                                             accounts?       @relation("accountsToaccounts", fields: [company_id, parent_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "accounts_parent_id_fkey")
-  other_accounts                                       accounts[]      @relation("accountsToaccounts")
+  parent_id                                            String?                 @db.Uuid
+  is_active                                            Boolean                 @default(true)
+  created_by                                           String?                 @db.Uuid
+  created_at                                           DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at                                           DateTime                @default(now()) @db.Timestamptz(6)
+  deleted_at                                           DateTime?               @db.Timestamptz(6)
+  companies                                            companies               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  accounts                                             accounts?               @relation("accountsToaccounts", fields: [company_id, parent_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "accounts_parent_id_fkey")
+  other_accounts                                       accounts[]              @relation("accountsToaccounts")
   bank_accounts                                        bank_accounts[]
   bill_items                                           bill_items[]
   expenses                                             expenses[]
-  items_items_company_id_purchase_account_idToaccounts items[]         @relation("items_company_id_purchase_account_idToaccounts")
-  items_items_company_id_sales_account_idToaccounts    items[]         @relation("items_company_id_sales_account_idToaccounts")
+  items_items_company_id_purchase_account_idToaccounts items[]                 @relation("items_company_id_purchase_account_idToaccounts")
+  items_items_company_id_sales_account_idToaccounts    items[]                 @relation("items_company_id_sales_account_idToaccounts")
   journal_lines                                        journal_lines[]
+  supplier_credit_items                                supplier_credit_items[]
 
   @@unique([company_id, code])
   @@unique([company_id, id])
@@ -329,6 +330,7 @@ model bank_accounts {
   expenses          expenses[]
   payments_made     payments_made[]
   payments_received payments_received[]
+  refunds           refunds[]
 
   @@unique([company_id, id])
   @@unique([company_id, name])
@@ -337,6 +339,7 @@ model bank_accounts {
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model bank_transactions {
   id               String         @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   company_id       String         @db.Uuid
@@ -419,38 +422,39 @@ model bill_allocations {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model bill_items {
-  id                     String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id             String                @db.Uuid
-  bill_id                String                @db.Uuid
+  id                     String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id             String                  @db.Uuid
+  bill_id                String                  @db.Uuid
   line_no                Int
-  item_id                String?               @db.Uuid
-  variant_id             String?               @db.Uuid
+  item_id                String?                 @db.Uuid
+  variant_id             String?                 @db.Uuid
   description            String
-  unit_id                String?               @db.Uuid
-  unit_factor            Decimal               @default(1) @db.Decimal(18, 6)
-  quantity               Decimal               @db.Decimal(18, 4)
-  unit_price             Decimal               @default(0) @db.Decimal(18, 4)
-  discount_percent       Decimal               @default(0) @db.Decimal(7, 4)
-  tax_rate_id            String?               @db.Uuid
-  tax_percent            Decimal               @default(0) @db.Decimal(7, 4)
-  tax_amount             Decimal               @default(0) @db.Decimal(18, 4)
-  line_total             Decimal               @default(0) @db.Decimal(18, 4)
-  goods_receipt_item_id  String?               @db.Uuid
-  account_id             String?               @db.Uuid
-  created_by             String?               @db.Uuid
-  created_at             DateTime              @default(now()) @db.Timestamptz(6)
-  updated_at             DateTime              @default(now()) @db.Timestamptz(6)
-  deleted_at             DateTime?             @db.Timestamptz(6)
-  purchase_order_item_id String?               @db.Uuid
-  accounts               accounts?             @relation(fields: [company_id, account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_account_id_fkey")
-  bills                  bills                 @relation(fields: [company_id, bill_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "bill_items_bill_id_fkey")
-  companies              companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  goods_receipt_items    goods_receipt_items?  @relation(fields: [company_id, goods_receipt_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_goods_receipt_item_id_fkey")
-  items                  items?                @relation(fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_item_id_fkey")
-  purchase_order_items   purchase_order_items? @relation(fields: [company_id, purchase_order_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_purchase_order_item_fkey")
-  tax_rates              tax_rates?            @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_tax_rate_id_fkey")
-  units                  units?                @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_unit_id_fkey")
-  item_variants          item_variants?        @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_variant_id_fkey")
+  unit_id                String?                 @db.Uuid
+  unit_factor            Decimal                 @default(1) @db.Decimal(18, 6)
+  quantity               Decimal                 @db.Decimal(18, 4)
+  unit_price             Decimal                 @default(0) @db.Decimal(18, 4)
+  discount_percent       Decimal                 @default(0) @db.Decimal(7, 4)
+  tax_rate_id            String?                 @db.Uuid
+  tax_percent            Decimal                 @default(0) @db.Decimal(7, 4)
+  tax_amount             Decimal                 @default(0) @db.Decimal(18, 4)
+  line_total             Decimal                 @default(0) @db.Decimal(18, 4)
+  goods_receipt_item_id  String?                 @db.Uuid
+  account_id             String?                 @db.Uuid
+  created_by             String?                 @db.Uuid
+  created_at             DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at             DateTime                @default(now()) @db.Timestamptz(6)
+  deleted_at             DateTime?               @db.Timestamptz(6)
+  purchase_order_item_id String?                 @db.Uuid
+  accounts               accounts?               @relation(fields: [company_id, account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_account_id_fkey")
+  bills                  bills                   @relation(fields: [company_id, bill_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "bill_items_bill_id_fkey")
+  companies              companies               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  goods_receipt_items    goods_receipt_items?    @relation(fields: [company_id, goods_receipt_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_goods_receipt_item_id_fkey")
+  items                  items?                  @relation(fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_item_id_fkey")
+  purchase_order_items   purchase_order_items?   @relation(fields: [company_id, purchase_order_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_purchase_order_item_fkey")
+  tax_rates              tax_rates?              @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_tax_rate_id_fkey")
+  units                  units?                  @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_unit_id_fkey")
+  item_variants          item_variants?          @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_variant_id_fkey")
+  supplier_credit_items  supplier_credit_items[]
 
   @@unique([company_id, bill_id, line_no])
   @@unique([company_id, id])
@@ -658,6 +662,7 @@ model cheques {
   @@index([company_id, bank_account_id])
   @@index([company_id, customer_id])
   @@index([company_id, supplier_id])
+  @@index([company_id, due_on], map: "cheques_due", where: raw("(status = ANY (ARRAY['pending'::text, 'deposited'::text]))"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -756,6 +761,7 @@ model companies {
   quotations               quotations[]
   recurring_invoices       recurring_invoices[]
   recurring_journals       recurring_journals[]
+  refunds                  refunds[]
   role_permissions         role_permissions[]
   roles                    roles[]
   route_stops              route_stops[]
@@ -763,6 +769,7 @@ model companies {
   routes                   routes[]
   sales_order_items        sales_order_items[]
   sales_orders             sales_orders[]
+  sales_targets            sales_targets[]
   sending_rules            sending_rules?
   sessions                 sessions[]
   sidebar_items            sidebar_items[]
@@ -953,9 +960,11 @@ model credit_note_items {
   created_at       DateTime       @default(now()) @db.Timestamptz(6)
   updated_at       DateTime       @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime?      @db.Timestamptz(6)
+  invoice_item_id  String?        @db.Uuid
   batches          batches?       @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_batch_id_fkey")
   companies        companies      @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   credit_notes     credit_notes   @relation(fields: [company_id, credit_note_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "credit_note_items_credit_note_id_fkey")
+  invoice_items    invoice_items? @relation(fields: [company_id, invoice_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_invoice_item_fkey")
   items            items?         @relation(fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_item_id_fkey")
   tax_rates        tax_rates?     @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_tax_rate_id_fkey")
   units            units?         @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_unit_id_fkey")
@@ -969,6 +978,7 @@ model credit_note_items {
   @@index([company_id, tax_rate_id])
   @@index([company_id, unit_id])
   @@index([company_id, variant_id])
+  @@index([company_id, invoice_item_id], map: "credit_note_items_invoice_item")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1001,14 +1011,17 @@ model credit_notes {
   created_at          DateTime              @default(now()) @db.Timestamptz(6)
   updated_at          DateTime              @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?             @db.Timestamptz(6)
+  salesman_id         String?               @db.Uuid
   credit_note_items   credit_note_items[]
   branches            branches?             @relation(fields: [company_id, branch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_notes_branch_id_fkey")
   companies           companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   currencies          currencies            @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
   customers           customers             @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_notes_customer_id_fkey")
   invoices            invoices?             @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_notes_invoice_id_fkey")
+  users               users?                @relation(fields: [company_id, salesman_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_notes_salesman_fkey")
   warehouses          warehouses?           @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_notes_warehouse_id_fkey")
   payment_allocations payment_allocations[]
+  refunds             refunds[]
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -1016,6 +1029,7 @@ model credit_notes {
   @@index([company_id, customer_id])
   @@index([company_id, invoice_id])
   @@index([company_id, warehouse_id])
+  @@index([company_id, salesman_id, doc_date], map: "credit_notes_salesman")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1125,6 +1139,7 @@ model customers {
   message_queue      message_queue[]
   payments_received  payments_received[]
   quotations         quotations[]
+  refunds            refunds[]
   route_stops        route_stops[]
   route_visits       route_visits[]
   sales_orders       sales_orders[]
@@ -1140,6 +1155,7 @@ model customers {
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model day_closings {
   id                String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   company_id        String    @db.Uuid
@@ -1159,7 +1175,6 @@ model day_closings {
   users             users     @relation(fields: [company_id, closed_by], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "day_closings_closed_by_fkey")
   companies         companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
-  @@unique([company_id, branch_id, closing_date])
   @@unique([company_id, id])
   @@index([company_id, branch_id])
   @@index([company_id, closed_by])
@@ -1570,37 +1585,38 @@ model import_rows {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model invoice_items {
-  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id          String             @db.Uuid
-  invoice_id          String             @db.Uuid
+  id                  String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id          String              @db.Uuid
+  invoice_id          String              @db.Uuid
   line_no             Int
-  item_id             String?            @db.Uuid
-  variant_id          String?            @db.Uuid
+  item_id             String?             @db.Uuid
+  variant_id          String?             @db.Uuid
   description         String
-  unit_id             String?            @db.Uuid
-  unit_factor         Decimal            @default(1) @db.Decimal(18, 6)
-  quantity            Decimal            @db.Decimal(18, 4)
-  unit_price          Decimal            @default(0) @db.Decimal(18, 4)
-  discount_percent    Decimal            @default(0) @db.Decimal(7, 4)
-  tax_rate_id         String?            @db.Uuid
-  tax_percent         Decimal            @default(0) @db.Decimal(7, 4)
-  tax_amount          Decimal            @default(0) @db.Decimal(18, 4)
-  line_total          Decimal            @default(0) @db.Decimal(18, 4)
-  sales_order_item_id String?            @db.Uuid
-  batch_id            String?            @db.Uuid
-  unit_cost           Decimal            @default(0) @db.Decimal(18, 6)
-  created_by          String?            @db.Uuid
-  created_at          DateTime           @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime           @default(now()) @db.Timestamptz(6)
-  deleted_at          DateTime?          @db.Timestamptz(6)
-  batches             batches?           @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_batch_id_fkey")
-  companies           companies          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  invoices            invoices           @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "invoice_items_invoice_id_fkey")
-  items               items?             @relation(fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_item_id_fkey")
-  sales_order_items   sales_order_items? @relation(fields: [company_id, sales_order_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_sales_order_item_id_fkey")
-  tax_rates           tax_rates?         @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_tax_rate_id_fkey")
-  units               units?             @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_unit_id_fkey")
-  item_variants       item_variants?     @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_variant_id_fkey")
+  unit_id             String?             @db.Uuid
+  unit_factor         Decimal             @default(1) @db.Decimal(18, 6)
+  quantity            Decimal             @db.Decimal(18, 4)
+  unit_price          Decimal             @default(0) @db.Decimal(18, 4)
+  discount_percent    Decimal             @default(0) @db.Decimal(7, 4)
+  tax_rate_id         String?             @db.Uuid
+  tax_percent         Decimal             @default(0) @db.Decimal(7, 4)
+  tax_amount          Decimal             @default(0) @db.Decimal(18, 4)
+  line_total          Decimal             @default(0) @db.Decimal(18, 4)
+  sales_order_item_id String?             @db.Uuid
+  batch_id            String?             @db.Uuid
+  unit_cost           Decimal             @default(0) @db.Decimal(18, 6)
+  created_by          String?             @db.Uuid
+  created_at          DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime            @default(now()) @db.Timestamptz(6)
+  deleted_at          DateTime?           @db.Timestamptz(6)
+  credit_note_items   credit_note_items[]
+  batches             batches?            @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_batch_id_fkey")
+  companies           companies           @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoices            invoices            @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "invoice_items_invoice_id_fkey")
+  items               items?              @relation(fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_item_id_fkey")
+  sales_order_items   sales_order_items?  @relation(fields: [company_id, sales_order_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_sales_order_item_id_fkey")
+  tax_rates           tax_rates?          @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_tax_rate_id_fkey")
+  units               units?              @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_unit_id_fkey")
+  item_variants       item_variants?      @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_variant_id_fkey")
 
   @@unique([company_id, id])
   @@unique([company_id, invoice_id, line_no])
@@ -1891,6 +1907,7 @@ model journal_lines {
   @@index([company_id, customer_id])
   @@index([company_id, journal_id])
   @@index([company_id, supplier_id])
+  @@index([company_id, account_id, journal_id], map: "journal_lines_account_recent")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2190,12 +2207,14 @@ model payments_made {
   created_at       DateTime           @default(now()) @db.Timestamptz(6)
   updated_at       DateTime           @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime?          @db.Timestamptz(6)
+  notes            String?
   bill_allocations bill_allocations[]
   bank_accounts    bank_accounts?     @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_made_bank_account_id_fkey")
   cheques          cheques?           @relation(fields: [company_id, cheque_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_made_cheque_id_fkey")
   companies        companies          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   currencies       currencies         @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
   suppliers        suppliers          @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_made_supplier_id_fkey")
+  refunds          refunds[]
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2207,35 +2226,39 @@ model payments_made {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model payments_received {
-  id                  String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id          String                @db.Uuid
-  number              String
-  customer_id         String                @db.Uuid
-  payment_date        DateTime              @default(dbgenerated("CURRENT_DATE")) @db.Date
-  method              String
-  amount              Decimal               @db.Decimal(18, 4)
-  currency            String                @db.Char(3)
-  exchange_rate       Decimal               @default(1) @db.Decimal(18, 8)
-  bank_account_id     String?               @db.Uuid
-  cheque_id           String?               @db.Uuid
-  trip_id             String?               @db.Uuid
-  collected_by        String?               @db.Uuid
-  reference           String?
-  client_ref          String?
-  status              String                @default("posted")
-  void_reason         String?
-  created_by          String?               @db.Uuid
-  created_at          DateTime              @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime              @default(now()) @db.Timestamptz(6)
-  deleted_at          DateTime?             @db.Timestamptz(6)
-  payment_allocations payment_allocations[]
-  bank_accounts       bank_accounts?        @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_bank_account_id_fkey")
-  cheques             cheques?              @relation(fields: [company_id, cheque_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_cheque_id_fkey")
-  users               users?                @relation(fields: [company_id, collected_by], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_collected_by_fkey")
-  companies           companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  currencies          currencies            @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
-  customers           customers             @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_customer_id_fkey")
-  trips               trips?                @relation(fields: [company_id, trip_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_trip_id_fkey")
+  id                                                    String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                            String                @db.Uuid
+  number                                                String
+  customer_id                                           String                @db.Uuid
+  payment_date                                          DateTime              @default(dbgenerated("CURRENT_DATE")) @db.Date
+  method                                                String
+  amount                                                Decimal               @db.Decimal(18, 4)
+  currency                                              String                @db.Char(3)
+  exchange_rate                                         Decimal               @default(1) @db.Decimal(18, 8)
+  bank_account_id                                       String?               @db.Uuid
+  cheque_id                                             String?               @db.Uuid
+  trip_id                                               String?               @db.Uuid
+  collected_by                                          String?               @db.Uuid
+  reference                                             String?
+  client_ref                                            String?
+  status                                                String                @default("posted")
+  void_reason                                           String?
+  created_by                                            String?               @db.Uuid
+  created_at                                            DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at                                            DateTime              @default(now()) @db.Timestamptz(6)
+  deleted_at                                            DateTime?             @db.Timestamptz(6)
+  notes                                                 String?
+  salesman_id                                           String?               @db.Uuid
+  payment_allocations                                   payment_allocations[]
+  bank_accounts                                         bank_accounts?        @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_bank_account_id_fkey")
+  cheques                                               cheques?              @relation(fields: [company_id, cheque_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_cheque_id_fkey")
+  users                                                 users?                @relation(fields: [company_id, collected_by], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_collected_by_fkey")
+  companies                                             companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  currencies                                            currencies            @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
+  customers                                             customers             @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_customer_id_fkey")
+  users_payments_received_company_id_salesman_idTousers users?                @relation("payments_received_company_id_salesman_idTousers", fields: [company_id, salesman_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_salesman_fkey")
+  trips                                                 trips?                @relation(fields: [company_id, trip_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_trip_id_fkey")
+  refunds                                               refunds[]
 
   @@unique([company_id, client_ref])
   @@unique([company_id, id])
@@ -2245,6 +2268,7 @@ model payments_received {
   @@index([company_id, collected_by])
   @@index([company_id, customer_id])
   @@index([company_id, trip_id])
+  @@index([company_id, salesman_id, payment_date], map: "payments_received_salesman")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -3053,7 +3077,11 @@ model supplier_credit_items {
   created_at         DateTime         @default(now()) @db.Timestamptz(6)
   updated_at         DateTime         @default(now()) @db.Timestamptz(6)
   deleted_at         DateTime?        @db.Timestamptz(6)
+  bill_item_id       String?          @db.Uuid
+  account_id         String?          @db.Uuid
+  accounts           accounts?        @relation(fields: [company_id, account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_account_fkey")
   batches            batches?         @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_batch_id_fkey")
+  bill_items         bill_items?      @relation(fields: [company_id, bill_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_bill_item_fkey")
   companies          companies        @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   items              items?           @relation(fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_item_id_fkey")
   supplier_credits   supplier_credits @relation(fields: [company_id, supplier_credit_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "supplier_credit_items_supplier_credit_id_fkey")
@@ -3069,6 +3097,8 @@ model supplier_credit_items {
   @@index([company_id, tax_rate_id])
   @@index([company_id, unit_id])
   @@index([company_id, variant_id])
+  @@index([company_id, account_id], map: "supplier_credit_items_account")
+  @@index([company_id, bill_item_id], map: "supplier_credit_items_bill_item")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -3100,7 +3130,9 @@ model supplier_credits {
   created_at            DateTime                @default(now()) @db.Timestamptz(6)
   updated_at            DateTime                @default(now()) @db.Timestamptz(6)
   deleted_at            DateTime?               @db.Timestamptz(6)
+  goods_returned        Boolean                 @default(true)
   bill_allocations      bill_allocations[]
+  refunds               refunds[]
   supplier_credit_items supplier_credit_items[]
   bills                 bills?                  @relation(fields: [company_id, bill_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credits_bill_id_fkey")
   branches              branches?               @relation(fields: [company_id, branch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credits_branch_id_fkey")
@@ -3174,6 +3206,7 @@ model suppliers {
   journal_lines      journal_lines[]
   payments_made      payments_made[]
   purchase_orders    purchase_orders[]
+  refunds            refunds[]
   supplier_credits   supplier_credits[]
   supplier_items     supplier_items[]
   companies          companies          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -3407,46 +3440,49 @@ model user_roles {
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 /// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
 model users {
-  id                                                           String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id                                                   String?             @db.Uuid
-  email                                                        String
-  name                                                         String
-  phone                                                        String?
-  password_hash                                                String
-  is_platform_admin                                            Boolean             @default(false)
-  is_owner                                                     Boolean             @default(false)
-  status                                                       String              @default("active")
-  must_change_password                                         Boolean             @default(false)
-  language                                                     String              @default("en")
-  failed_logins                                                Int                 @default(0)
-  locked_until                                                 DateTime?           @db.Timestamptz(6)
-  last_login_at                                                DateTime?           @db.Timestamptz(6)
-  created_by                                                   String?             @db.Uuid
-  created_at                                                   DateTime            @default(now()) @db.Timestamptz(6)
-  updated_at                                                   DateTime            @default(now()) @db.Timestamptz(6)
-  deleted_at                                                   DateTime?           @db.Timestamptz(6)
-  approval_rules                                               approval_rules[]
-  approvals_approvals_company_id_approver_idTousers            approvals[]         @relation("approvals_company_id_approver_idTousers")
-  approvals_approvals_company_id_decided_byTousers             approvals[]         @relation("approvals_company_id_decided_byTousers")
-  cash_handovers_cash_handovers_company_id_from_user_idTousers cash_handovers[]    @relation("cash_handovers_company_id_from_user_idTousers")
-  cash_handovers_cash_handovers_company_id_to_user_idTousers   cash_handovers[]    @relation("cash_handovers_company_id_to_user_idTousers")
-  conversations                                                conversations[]
-  customers                                                    customers[]
-  day_closings                                                 day_closings[]
-  drivers                                                      drivers[]
-  enquiries                                                    enquiries[]
-  invoices                                                     invoices[]
-  payments_received                                            payments_received[]
-  quotations                                                   quotations[]
-  routes                                                       routes[]
-  sales_orders                                                 sales_orders[]
-  sessions                                                     sessions[]
-  sidebar_items                                                sidebar_items[]
-  tasks                                                        tasks[]
-  user_roles                                                   user_roles[]
-  companies                                                    companies?          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  van_loads                                                    van_loads[]
-  van_settlements                                              van_settlements[]
+  id                                                                String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                        String?             @db.Uuid
+  email                                                             String
+  name                                                              String
+  phone                                                             String?
+  password_hash                                                     String
+  is_platform_admin                                                 Boolean             @default(false)
+  is_owner                                                          Boolean             @default(false)
+  status                                                            String              @default("active")
+  must_change_password                                              Boolean             @default(false)
+  language                                                          String              @default("en")
+  failed_logins                                                     Int                 @default(0)
+  locked_until                                                      DateTime?           @db.Timestamptz(6)
+  last_login_at                                                     DateTime?           @db.Timestamptz(6)
+  created_by                                                        String?             @db.Uuid
+  created_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
+  updated_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
+  deleted_at                                                        DateTime?           @db.Timestamptz(6)
+  approval_rules                                                    approval_rules[]
+  approvals_approvals_company_id_approver_idTousers                 approvals[]         @relation("approvals_company_id_approver_idTousers")
+  approvals_approvals_company_id_decided_byTousers                  approvals[]         @relation("approvals_company_id_decided_byTousers")
+  cash_handovers_cash_handovers_company_id_from_user_idTousers      cash_handovers[]    @relation("cash_handovers_company_id_from_user_idTousers")
+  cash_handovers_cash_handovers_company_id_to_user_idTousers        cash_handovers[]    @relation("cash_handovers_company_id_to_user_idTousers")
+  conversations                                                     conversations[]
+  credit_notes                                                      credit_notes[]
+  customers                                                         customers[]
+  day_closings                                                      day_closings[]
+  drivers                                                           drivers[]
+  enquiries                                                         enquiries[]
+  invoices                                                          invoices[]
+  payments_received                                                 payments_received[]
+  payments_received_payments_received_company_id_salesman_idTousers payments_received[] @relation("payments_received_company_id_salesman_idTousers")
+  quotations                                                        quotations[]
+  routes                                                            routes[]
+  sales_orders                                                      sales_orders[]
+  sales_targets                                                     sales_targets[]
+  sessions                                                          sessions[]
+  sidebar_items                                                     sidebar_items[]
+  tasks                                                             tasks[]
+  user_roles                                                        user_roles[]
+  companies                                                         companies?          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  van_loads                                                         van_loads[]
+  van_settlements                                                   van_settlements[]
 
   @@unique([company_id, id])
 }
@@ -3699,4 +3735,66 @@ model whatsapp_numbers {
   @@unique([company_id, phone])
   @@index([company_id, backup_number_id])
   @@index([company_id, channel_id])
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model refunds {
+  id                  String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id          String             @db.Uuid
+  number              String
+  refund_date         DateTime           @db.Date
+  method              String
+  amount              Decimal            @db.Decimal(18, 4)
+  bank_account_id     String             @db.Uuid
+  customer_id         String?            @db.Uuid
+  supplier_id         String?            @db.Uuid
+  payment_received_id String?            @db.Uuid
+  credit_note_id      String?            @db.Uuid
+  payment_made_id     String?            @db.Uuid
+  supplier_credit_id  String?            @db.Uuid
+  reference           String?
+  status              String             @default("posted")
+  void_reason         String?
+  created_by          String?            @db.Uuid
+  created_at          DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at          DateTime           @default(now()) @db.Timestamptz(6)
+  deleted_at          DateTime?          @db.Timestamptz(6)
+  bank_accounts       bank_accounts      @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  credit_notes        credit_notes?      @relation(fields: [company_id, credit_note_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  customers           customers?         @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  companies           companies          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  payments_made       payments_made?     @relation(fields: [company_id, payment_made_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  payments_received   payments_received? @relation(fields: [company_id, payment_received_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  supplier_credits    supplier_credits?  @relation(fields: [company_id, supplier_credit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  suppliers           suppliers?         @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@unique([company_id, number])
+  @@index([company_id, bank_account_id], map: "refunds_bank")
+  @@index([company_id, credit_note_id], map: "refunds_credit_note")
+  @@index([company_id, customer_id], map: "refunds_customer")
+  @@index([company_id, payment_made_id], map: "refunds_payment_made")
+  @@index([company_id, payment_received_id], map: "refunds_payment_received")
+  @@index([company_id, supplier_id], map: "refunds_supplier")
+  @@index([company_id, supplier_credit_id], map: "refunds_supplier_credit")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model sales_targets {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id String    @db.Uuid
+  user_id    String    @db.Uuid
+  month      DateTime  @db.Date
+  amount     Decimal   @db.Decimal(18, 4)
+  created_by String?   @db.Uuid
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @db.Timestamptz(6)
+  companies  companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users     @relation(fields: [company_id, user_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@unique([company_id, user_id, month])
+  @@index([company_id, month], map: "sales_targets_month")
 }

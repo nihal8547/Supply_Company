@@ -12,12 +12,12 @@ const BOLD = require.resolve(`${FONT}/600SemiBold/IBMPlexSansArabic_600SemiBold.
 const bidi = bidiFactory();
 
 const WORDS = {
-  en: { quotation: 'Quotation', sales_order: 'Sales Order', invoice: 'Invoice', purchase_order: 'Purchase Order', delivery_note: 'Delivery Note', expected: 'Expected on', from: 'Ship to', batch: 'Batch', expiry: 'Expiry', signed: 'Received by', signature: 'Signature', supplier: 'Supplier', number: 'Number', date: 'Date', valid: 'Valid until', due: 'Due date', reference: 'Your reference', to: 'To', item: 'Item', qty: 'Qty', price: 'Price', discount: 'Disc. %', amount: 'Amount', subtotal: 'Subtotal', less: 'Discount', tax: 'Tax', total: 'Total', paid: 'Paid', balance: 'Balance due', notes: 'Notes', terms: 'Terms', cr: 'CR', taxNo: 'Tax no.', page: 'Page', draft: 'DRAFT', void: 'VOID' },
-  ar: { quotation: 'عرض سعر', sales_order: 'أمر بيع', invoice: 'فاتورة', purchase_order: 'أمر شراء', delivery_note: 'إشعار تسليم', expected: 'التاريخ المتوقع', from: 'التسليم إلى', batch: 'التشغيلة', expiry: 'الانتهاء', signed: 'استلمها', signature: 'التوقيع', supplier: 'المورد', number: 'الرقم', date: 'التاريخ', valid: 'صالح حتى', due: 'تاريخ الاستحقاق', reference: 'مرجعكم', to: 'إلى', item: 'الصنف', qty: 'الكمية', price: 'السعر', discount: 'خصم %', amount: 'المبلغ', subtotal: 'المجموع الفرعي', less: 'الخصم', tax: 'الضريبة', total: 'الإجمالي', paid: 'المدفوع', balance: 'المبلغ المستحق', notes: 'ملاحظات', terms: 'الشروط', cr: 'س.ت', taxNo: 'الرقم الضريبي', page: 'صفحة', draft: 'مسودة', void: 'ملغاة' },
+  en: { salesperson: 'Salesperson', quotation: 'Quotation', sales_order: 'Sales Order', invoice: 'Invoice', purchase_order: 'Purchase Order', delivery_note: 'Delivery Note', receipt: 'Payment Receipt', payment_voucher: 'Payment Voucher', credit_note: 'Credit Note', supplier_credit: 'Supplier Credit', from_payer: 'Received from', method: 'Paid by', cash: 'Cash', cheque: 'Cheque', bank: 'Bank transfer', card: 'Card', chequeNo: 'Cheque no.', chequeDate: 'Cheque date', received: 'Amount received', given: 'Amount paid', forDocs: 'Used for', docTotal: 'Document total', unused: 'Kept as credit', refunded: 'Given back', source: 'For', reason: 'Reason', expected: 'Expected on', from: 'Ship to', batch: 'Batch', expiry: 'Expiry', signed: 'Received by', signature: 'Signature', supplier: 'Supplier', number: 'Number', date: 'Date', valid: 'Valid until', due: 'Due date', reference: 'Your reference', to: 'To', item: 'Item', qty: 'Qty', price: 'Price', discount: 'Disc. %', amount: 'Amount', subtotal: 'Subtotal', less: 'Discount', tax: 'Tax', total: 'Total', paid: 'Paid', balance: 'Balance due', notes: 'Notes', terms: 'Terms', cr: 'CR', taxNo: 'Tax no.', page: 'Page', draft: 'DRAFT', void: 'VOID' },
+  ar: { salesperson: 'مندوب المبيعات', quotation: 'عرض سعر', sales_order: 'أمر بيع', invoice: 'فاتورة', purchase_order: 'أمر شراء', delivery_note: 'إشعار تسليم', receipt: 'سند قبض', payment_voucher: 'سند صرف', credit_note: 'إشعار دائن', supplier_credit: 'إشعار مدين للمورد', from_payer: 'استلمنا من', method: 'طريقة الدفع', cash: 'نقدا', cheque: 'شيك', bank: 'تحويل بنكي', card: 'بطاقة', chequeNo: 'رقم الشيك', chequeDate: 'تاريخ الشيك', received: 'المبلغ المستلم', given: 'المبلغ المدفوع', forDocs: 'مقابل', docTotal: 'إجمالي المستند', unused: 'رصيد دائن', refunded: 'المبلغ المعاد', source: 'مقابل', reason: 'السبب', expected: 'التاريخ المتوقع', from: 'التسليم إلى', batch: 'التشغيلة', expiry: 'الانتهاء', signed: 'استلمها', signature: 'التوقيع', supplier: 'المورد', number: 'الرقم', date: 'التاريخ', valid: 'صالح حتى', due: 'تاريخ الاستحقاق', reference: 'مرجعكم', to: 'إلى', item: 'الصنف', qty: 'الكمية', price: 'السعر', discount: 'خصم %', amount: 'المبلغ', subtotal: 'المجموع الفرعي', less: 'الخصم', tax: 'الضريبة', total: 'الإجمالي', paid: 'المدفوع', balance: 'المبلغ المستحق', notes: 'ملاحظات', terms: 'الشروط', cr: 'س.ت', taxNo: 'الرقم الضريبي', page: 'صفحة', draft: 'مسودة', void: 'ملغاة' },
 };
 export const PAPER = ['A3', 'A4', 'A5', 'B2', 'B4', 'B5'] as const;
 export type Paper = (typeof PAPER)[number];
-export type PdfType = 'quotation' | 'sales_order' | 'invoice' | 'purchase_order' | 'delivery_note';
+export type PdfType = 'quotation' | 'sales_order' | 'invoice' | 'purchase_order' | 'delivery_note' | 'receipt' | 'payment_voucher' | 'credit_note' | 'supplier_credit';
 export interface PdfInput {
   type: PdfType; timezone: string; paper: Paper; lang: 'en' | 'ar'; color: string; decimals: number; currency: string; footer: string | null;
   company: { name: string; name_ar: string | null; address: string | null; phone: string | null; email: string | null; cr_number: string | null; tax_number: string | null };
@@ -106,28 +106,36 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   pdf.moveTo(L, y).lineTo(R, y).lineWidth(0.7).strokeColor('#d5dae1').stroke();
   y += 14;
 
+  const voucher = p.type === 'receipt' || p.type === 'payment_voucher'; // money that came or went, with the documents it paid
+  const credit = p.type === 'credit_note' || p.type === 'supplier_credit';
   const cust = p.doc.customer;
-  let left = y + text(p.type === 'purchase_order' ? w.supplier : w.to, side(L, 280), y, 280, { color: MUTED });
+  let left = y + text(['purchase_order', 'payment_voucher', 'supplier_credit'].includes(p.type) ? w.supplier : p.type === 'receipt' ? w.from_payer : w.to, side(L, 280), y, 280, { color: MUTED });
   left += text((rtl && cust.name_ar) || cust.name, side(L, 280), left, 280, { size: 11, bold: true });
   for (const s of [cust.address, cust.phone, cust.tax_number && `${w.taxNo}: ${cust.tax_number}`]) if (s) left += text(s, side(L, 280), left, 280, { color: MUTED });
   let right = y;
-  const facts: [string, string | null][] = [[w.number, p.doc.number], [w.date, date(p.doc.doc_date)], [w.valid, p.type === 'quotation' && p.doc.valid_until ? date(p.doc.valid_until) : null], [w.due, p.type === 'invoice' ? date(p.doc.due_date) : null], [w.expected, p.type === 'purchase_order' && p.doc.expected_on ? date(p.doc.expected_on) : null], [w.from, p.type === 'purchase_order' ? p.doc.warehouse : null], [w.reference, p.doc.customer_reference ?? null]];
+  const facts: [string, string | null][] = [[w.number, p.doc.number], [w.date, date(p.doc.doc_date)], [w.valid, p.type === 'quotation' && p.doc.valid_until ? date(p.doc.valid_until) : null], [w.due, p.type === 'invoice' ? date(p.doc.due_date) : null], [w.expected, p.type === 'purchase_order' && p.doc.expected_on ? date(p.doc.expected_on) : null], [w.from, p.type === 'purchase_order' ? p.doc.warehouse : null], [w.reference, p.doc.customer_reference ?? null], [w.salesperson, p.doc.salesman ?? null],
+    [w.method, voucher ? w[p.doc.method as 'cash'] : null], [w.chequeNo, p.doc.cheque?.cheque_number ?? null], [w.chequeDate, p.doc.cheque ? date(p.doc.cheque.due_on) : null], [w.reference, voucher ? p.doc.reference : null], [w.source, credit ? p.doc.document : null]];
   for (const [k, v] of facts) if (v) { text(k, side(355, 90), right, 90, { color: MUTED }); right += text(v, side(445, 110), right, 110, { align: 'end', bold: k === w.number }) + 2; }
   y = Math.max(left, right) + 16;
 
-  const discounts = p.doc.lines.some((l: any) => Number(l.discount_percent) > 0);
+  if (voucher) {
+    text(p.type === 'receipt' ? w.received : w.given, side(L, 200), y + 3, 200, { size: 11, bold: true });
+    y += text(amount(p.doc.amount), side(255, 300), y, 300, { size: 15, bold: true, align: 'end', color: p.color }) + 16;
+  }
+  const lines: any[] = voucher ? p.doc.allocations : p.doc.lines;
+  const discounts = lines.some((l: any) => Number(l.discount_percent) > 0);
   const note = p.type === 'delivery_note'; // goods only, without prices
-  const batches = note && p.doc.lines.some((l: any) => l.batches.length);
-  const cols: [string, number, 'start' | 'end'][] = note ? (batches ? [['#', 20, 'start'], [w.item, 255, 'start'], [w.batch, 95, 'start'], [w.expiry, 70, 'start'], [w.qty, 75, 'end']] : [['#', 20, 'start'], [w.item, 395, 'start'], [w.qty, 100, 'end']]) : discounts ? [['#', 20, 'start'], [w.item, 230, 'start'], [w.qty, 70, 'end'], [w.price, 65, 'end'], [w.discount, 50, 'end'], [w.amount, 80, 'end']] : [['#', 20, 'start'], [w.item, 265, 'start'], [w.qty, 75, 'end'], [w.price, 70, 'end'], [w.amount, 85, 'end']];
+  const batches = note && lines.some((l: any) => l.batches.length);
+  const cols: [string, number, 'start' | 'end'][] = voucher ? [['#', 20, 'start'], [w.forDocs, 210, 'start'], [w.date, 85, 'start'], [w.docTotal, 100, 'end'], [w.amount, 100, 'end']] : note ? (batches ? [['#', 20, 'start'], [w.item, 255, 'start'], [w.batch, 95, 'start'], [w.expiry, 70, 'start'], [w.qty, 75, 'end']] : [['#', 20, 'start'], [w.item, 395, 'start'], [w.qty, 100, 'end']]) : discounts ? [['#', 20, 'start'], [w.item, 230, 'start'], [w.qty, 70, 'end'], [w.price, 65, 'end'], [w.discount, 50, 'end'], [w.amount, 80, 'end']] : [['#', 20, 'start'], [w.item, 265, 'start'], [w.qty, 75, 'end'], [w.price, 70, 'end'], [w.amount, 85, 'end']];
   const row = (cells: string[], bold = false, color = INK) => { let x = L; let h = 0; cols.forEach(([, cw, align], i) => { h = Math.max(h, text(cells[i]!, side(x + 4, cw - 8), y, cw - 8, { bold, color, align })); x += cw; }); return h; };
   const head = () => { pdf.rect(L, y - 5, W, 23).fill(p.color); row(cols.map(([n]) => n), true, '#ffffff'); y += 25; };
   const room = (h: number, onNew?: () => void) => { if (y + h > 775) { newPage(); y = 45; onNew?.(); } };
-  head();
-  p.doc.lines.forEach((l: any, i: number) => {
-    const title = rtl && l.name_ar ? l.name_ar : l.description;
+  if (lines.length) head();
+  lines.forEach((l: any, i: number) => {
+    const title = voucher ? l.number : rtl && l.name_ar ? l.name_ar : l.description;
     pdf.font('r').fontSize(9);
     room(wrap(title, cols[1]![1] - 8).length * 13 + 22, head);
-    const cells = note ? [String(i + 1), title, ...(batches ? [l.batches.map((b: any) => b.batch_number).join('\n'), l.batches.map((b: any) => (b.expires_on ? date(b.expires_on) : '-')).join('\n')] : []), `${Number(l.quantity)} ${l.unit}`] : [String(i + 1), title, `${Number(l.quantity)} ${l.unit}`, money(l.unit_price), ...(discounts ? [String(Number(l.discount_percent))] : []), money(l.line_total)];
+    const cells = voucher ? [String(i + 1), title, date(l.doc_date), money(l.total), money(l.amount)] : note ? [String(i + 1), title, ...(batches ? [l.batches.map((b: any) => b.batch_number).join('\n'), l.batches.map((b: any) => (b.expires_on ? date(b.expires_on) : '-')).join('\n')] : []), `${Number(l.quantity)} ${l.unit}`] : [String(i + 1), title, `${Number(l.quantity)} ${l.unit}`, money(l.unit_price), ...(discounts ? [String(Number(l.discount_percent))] : []), money(l.line_total)];
     let h = row(cells);
     if (l.sku) h += text(l.sku, side(L + 24, cols[1]![1] - 8), y + h, cols[1]![1] - 8, { size: 7.5, color: MUTED });
     y += h + 5;
@@ -136,21 +144,23 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   });
 
   const d = p.doc;
-  const totals: [string, string, boolean][] = note ? [] : [[w.subtotal, amount(d.subtotal), false]];
+  const totals: [string, string, boolean][] = note || voucher ? [] : [[w.subtotal, amount(d.subtotal), false]];
+  if (voucher) { const back = d.refunds.reduce((n: number, r: any) => n + (r.status === 'posted' ? Number(r.amount) : 0), 0); if (back) totals.push([w.refunded, amount(back), false]); if (Number(d.unused) > 0) totals.push([w.unused, amount(d.unused), true]); }
   if (Number(d.discount_total) > 0) totals.push([w.less, `-${amount(d.discount_total)}`, false]);
   if (Number(d.tax_total) > 0) totals.push([w.tax, amount(d.tax_total), false]);
-  if (!note) totals.push([w.total, amount(d.total), true]);
+  if (!note && !voucher) totals.push([w.total, amount(d.total), true]);
   if (Number(d.amount_paid) > 0) totals.push([w.paid, amount(d.amount_paid), false], [w.balance, amount(Number(d.total) - Number(d.amount_paid)), true]);
   room(totals.length * 20 + 10);
   y += 6;
   for (const [k, v, bold] of totals) { text(k, side(325, 100), y, 100, { bold, size: bold ? 11 : 9 }); y += text(v, side(425, 126), y, 126, { bold, size: bold ? 11 : 9, align: 'end' }) + 4; }
-  for (const [k, v] of [[w.notes, d.notes], [w.terms, d.terms]] as [string, string | null][]) {
+  for (const [k, v] of [[w.reason, credit ? d.reason : null], [w.notes, d.notes], [w.terms, d.terms]] as [string, string | null][]) {
     if (!v) continue;
     pdf.font('r').fontSize(9);
     room(Math.min(wrap(v, W).length * 13 + 30, 300));
     y += 12 + text(k, side(L, W), y + 10, W, { bold: true });
     for (const para of v.split('\n')) { pdf.font('r').fontSize(9); room(wrap(para, W).length * 13); y += text(para || ' ', side(L, W), y, W, { color: MUTED }); }
   }
+  if (voucher) { room(70); y += 46; pdf.moveTo(side(335, 220), y).lineTo(side(335, 220) + 220, y).lineWidth(0.7).strokeColor('#9aa4b2').stroke(); text(w.signature, side(335, 220), y + 4, 220, { color: MUTED }); }
   if (note) {
     room(120);
     y += 24;

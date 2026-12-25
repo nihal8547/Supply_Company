@@ -4,6 +4,14 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { json } from 'express';
 import helmet from 'helmet';
+import { BankingController, Cheques, ChequesController } from './accounts/banking.js';
+import { AccountsController, CollectionsController, ExpensesController, JournalsController } from './accounts/books.controller.js';
+import { DayClosingController, PeriodsController } from './accounts/closing.controller.js';
+import { Credits } from './accounts/credits.js';
+import { MoneyControllers } from './accounts/money.controller.js';
+import { Payments } from './accounts/payments.js';
+import { SalesPerformanceController } from './accounts/performance.controller.js';
+import { AgeingReportsController, FinancialReportsController, InventoryReportsController, SalesReportsController } from './accounts/reports.controller.js';
 import { ApprovalsController } from './approvals/approvals.controller.js';
 import { AuthController } from './auth/auth.controller.js';
 import { Public } from './auth/context.js';
@@ -46,8 +54,10 @@ class HealthController {
 
 @Module({
   controllers: [HealthController, AuthController, PlatformController, CompanyController, ModulesController, UsersController, ApprovalsController,
+    ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
+    FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController],
-  providers: [Db, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 
@@ -58,9 +68,11 @@ export async function createApp(options: { quiet?: boolean } = {}) {
   app.setGlobalPrefix('api/v1');
   app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] } } }));
   app.use((_: unknown, res: { setHeader(k: string, v: string): void }, next: () => void) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  // Spreadsheet imports, and deliveries with a signature and a photo, are the only large requests.
+  // Spreadsheet imports, bank statements, receipts, and deliveries with a signature and a photo, are the only large requests.
   app.use('/api/v1/imports', json({ limit: '3mb' }));
   app.use('/api/v1/delivery-notes', json({ limit: '1mb' }));
+  app.use('/api/v1/expenses', json({ limit: '1mb' }));
+  app.use('/api/v1/banking', json({ limit: '1mb' }));
   app.useBodyParser('json', { limit: '200kb' });
   app.use(cookieParser());
   app.enableShutdownHooks();

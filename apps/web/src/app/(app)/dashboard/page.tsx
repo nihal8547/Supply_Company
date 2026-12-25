@@ -7,7 +7,7 @@ import { useMe } from '@/components/me';
 import { cx, Loading, useLoad } from '@/components/ui';
 
 interface Sum { count: number; total: string; open: string }
-interface Data { receivable?: Sum; overdue?: Sum; sales_today?: Sum; sales_month?: Sum; enquiries?: number; quotations?: number; sales_orders?: number; purchase_orders?: number; payable?: string; deliveries?: number; low_stock?: { count: number; items: { id: string; name: string; unit: string; on_hand: string }[] }; expiring?: number; tasks?: { id: string; title: string; due_at: string | null }[]; set_up: boolean }
+interface Data { receivable?: Sum; current?: { open: string; late_percent: string }; overdue?: Sum; sales_today?: Sum; sales_month?: Sum; enquiries?: number; quotations?: number; sales_orders?: number; purchase_orders?: number; payable?: string; deliveries?: number; low_stock?: { count: number; items: { id: string; name: string; unit: string; on_hand: string }[] }; expiring?: number; tasks?: { id: string; title: string; due_at: string | null }[]; set_up: boolean }
 
 const STEPS = [
   { need: 'company:edit', href: '/company', title: 'Company details', text: 'Name, CR number, currency, branches and document numbers.' },
@@ -25,8 +25,6 @@ export default function Dashboard() {
   if (user.is_platform_admin) return null;
   if (!data) return <Loading error={error} />;
   const steps = data.set_up ? [] : STEPS.filter((s) => can(s.need));
-  const owed = Number(data.receivable?.open ?? 0);
-  const late = Number(data.overdue?.open ?? 0);
   const open = ([['Open enquiries', data.enquiries, '/enquiries'], ['Quotations waiting for an answer', data.quotations, '/quotations'], ['Orders to deliver or invoice', data.sales_orders, '/sales-orders'], ['Deliveries on the way', data.deliveries, '/delivery-notes?status=open'], ['Purchase orders to receive', data.purchase_orders, '/purchase-orders?status=open'], ['Batches that expire within 30 days', data.expiring, '/batches?show=expiring&days=30']] as const).filter(([, n]) => n !== undefined);
   const count = (n: number) => `${n} ${n === 1 ? 'invoice' : 'invoices'}`;
   const card = 'overflow-hidden rounded-lg border border-line bg-white';
@@ -36,9 +34,9 @@ export default function Dashboard() {
       <header className="flex items-center gap-4 border-b border-line bg-side px-6 py-6"><span aria-hidden className="grid size-11 place-items-center rounded-md border border-line bg-white text-lg font-semibold text-brand">{company?.name[0]}</span><div><h1 className="text-lg font-semibold">Hello, {user.name}</h1><p className="text-muted">{company?.name}</p></div></header>
       <div className="grid items-start gap-5 p-6 max-md:p-4 lg:grid-cols-2">
         {data.receivable && <section className={card}><h2 className={head}>Total receivables</h2><div className="p-5">
-          <p className="text-muted">Unpaid invoices: <b className="text-ink">{money(owed, true)}</b></p>
-          <div role="img" aria-label={`${money(late)} of ${money(owed)} is overdue`} className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-line">{owed > 0 && <><span className="bg-brand" style={{ width: `${((owed - late) / owed) * 100}%` }} /><span className="bg-orange-500" style={{ width: `${(late / owed) * 100}%` }} /></>}</div>
-          <dl className="mt-5 grid grid-cols-2"><Link href="/invoices?status=posted"><dt className="text-xs font-medium text-brand uppercase">Current</dt><dd className="mt-1 text-xl font-medium tabular-nums">{money(owed - late)}</dd></Link><Link href="/invoices?status=overdue" className="border-s border-line ps-5"><dt className="text-xs font-medium text-orange-700 uppercase">Overdue</dt><dd className="mt-1 text-xl font-medium tabular-nums">{money(late)}</dd></Link></dl></div></section>}
+          <p className="text-muted">Unpaid invoices: <b className="text-ink">{money(data.receivable.open, true)}</b></p>
+          <div role="img" aria-label={`${data.current!.late_percent}% is overdue`} className="mt-3 flex h-2.5 overflow-hidden rounded-full bg-line">{Number(data.receivable.open) > 0 && <><span className="flex-1 bg-brand" /><span className="bg-orange-500" style={{ width: `${data.current!.late_percent}%` }} /></>}</div>
+          <dl className="mt-5 grid grid-cols-2"><Link href="/invoices?status=posted"><dt className="text-xs font-medium text-brand uppercase">Current</dt><dd className="mt-1 text-xl font-medium tabular-nums">{money(data.current!.open)}</dd></Link><Link href="/invoices?status=overdue" className="border-s border-line ps-5"><dt className="text-xs font-medium text-orange-700 uppercase">Overdue</dt><dd className="mt-1 text-xl font-medium tabular-nums">{money(data.overdue?.open)}</dd></Link></dl></div></section>}
         {data.sales_month && <section className={card}><h2 className={head}>Sales</h2><dl className="grid grid-cols-2 p-5"><div><dt className="text-muted">Today</dt><dd className="mt-1 text-xl font-medium tabular-nums">{money(data.sales_today?.total)}</dd><dd className="mt-1 text-xs text-muted">{count(data.sales_today?.count ?? 0)}</dd></div><div className="border-s border-line ps-5"><dt className="text-muted">This month</dt><dd className="mt-1 text-xl font-medium tabular-nums">{money(data.sales_month.total)}</dd><dd className="mt-1 text-xs text-muted">{count(data.sales_month.count)}</dd></div></dl></section>}
         {data.payable !== undefined && <section className={card}><h2 className={head}>Total payables</h2><Link href="/bills?status=unpaid" className="block p-5"><span className="text-muted">Unpaid bills: </span><b className="tabular-nums">{money(data.payable, true)}</b></Link></section>}
         {!!open.length && <section className={card}><h2 className={head}>In progress</h2><ul className="divide-y divide-line px-5">{open.map(([name, n, href]) => <li key={href}><Link href={href} className="flex justify-between py-3 hover:text-brand"><span>{name}</span><b className="tabular-nums">{n}</b></Link></li>)}</ul></section>}

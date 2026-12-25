@@ -12,7 +12,7 @@ import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, F
 
 interface Contact { name: string; designation: string | null; email: string | null; phone: string | null; whatsapp: string | null; is_primary: boolean }
 interface Address { label: string; line1: string; city: string | null; is_default: boolean }
-interface Full extends Customer { contacts: Contact[]; addresses: Address[]; group: string | null; price_list: string | null; credit: { owed: string; ordered: string; overdue: string } }
+interface Full extends Customer { contacts: Contact[]; addresses: Address[]; group: string | null; price_list: string | null; credit: { net: string; ordered: string; overdue: string; left: string | null } }
 interface Statement { opening: string; closing: string; lines: { date: string; kind: string; number: string; debit: string; credit: string; balance: string }[] }
 
 export function CustomerDetail({ id, changed }: { id: string; changed: () => void }) {
@@ -22,7 +22,6 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
   const [tab, setTab] = useState<'overview' | 'statement'>('overview');
   const [remove, setRemove] = useState(false);
   if (!c) return <Loading error={error} />;
-  const left = Number(c.credit_limit) - Number(c.credit.owed) - Number(c.credit.ordered);
   const make = [['quotations', 'Quotation'], ['sales_orders', 'Sales order'], ['delivery_notes', 'Delivery note'], ['invoices', 'Invoice'], ['enquiries', 'Enquiry']].filter(([m]) => can(`${m}:create`));
   return (
     <>
@@ -32,15 +31,15 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
         {can('customers:delete') && <Button variant="danger" onClick={() => setRemove(true)}>{t('Delete')}</Button>}
       </RecordHeader>
       <dl className="grid grid-cols-2 gap-5 border-b border-line px-5 py-5 sm:grid-cols-4 [&_dd]:text-base [&_dd]:font-semibold">
-        <Fact label="Owes now">{money(c.credit.owed, true)}</Fact><Fact label="Overdue"><span className={cx(Number(c.credit.overdue) > 0 && 'text-red-700')}>{money(c.credit.overdue, true)}</span></Fact><Fact label="Approved orders not invoiced">{money(c.credit.ordered, true)}</Fact>
-        <Fact label="Credit left">{Number(c.credit_limit) ? <span className={cx(left < 0 && 'text-red-700')}>{money(left, true)}</span> : 'No credit given'}</Fact>
+        <Fact label="Owes now">{money(c.credit.net, true)}</Fact><Fact label="Overdue"><span className={cx(Number(c.credit.overdue) > 0 && 'text-red-700')}>{money(c.credit.overdue, true)}</span></Fact><Fact label="Approved orders not invoiced">{money(c.credit.ordered, true)}</Fact>
+        <Fact label="Credit left">{c.credit.left != null ? <span className={cx(Number(c.credit.left) < 0 && 'text-red-700')}>{money(c.credit.left, true)}</span> : 'No credit given'}</Fact>
       </dl>
       {can('invoices:view') && <Tabs value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['statement', 'Statement']]} />}
       {tab === 'statement' ? <StatementTab id={id} /> : <>
         <dl className="grid gap-x-8 gap-y-4 border-b border-line px-5 py-6 sm:grid-cols-2 xl:grid-cols-3">
           <Fact label="Code">{c.code}</Fact><Fact label={t('Status')}><Badge tone={c.is_active ? 'green' : 'gray'}>{c.is_active ? 'Active' : 'Inactive'}</Badge></Fact><Fact label="Name in Arabic">{c.name_ar && <span dir="rtl">{c.name_ar}</span>}</Fact>
           <Fact label={t('Phone')}>{c.phone && <a dir="ltr" className="text-brand" href={`tel:${c.phone}`}>{c.phone}</a>}</Fact><Fact label="WhatsApp">{c.whatsapp && <span dir="ltr">{c.whatsapp}</span>}</Fact><Fact label={t('Email')}>{c.email && <a className="text-brand" href={`mailto:${c.email}`}>{c.email}</a>}</Fact>
-          <Fact label="CR number">{c.cr_number}</Fact><Fact label="Tax number">{c.tax_number}</Fact><Fact label="Salesman">{c.salesman}</Fact><Fact label="Group">{c.group}</Fact><Fact label="Price list">{c.price_list}</Fact>
+          <Fact label="CR number">{c.cr_number}</Fact><Fact label="Tax number">{c.tax_number}</Fact><Fact label="Salesperson">{c.salesman}</Fact><Fact label="Group">{c.group}</Fact><Fact label="Price list">{c.price_list}</Fact>
           <Fact label="Credit limit">{money(c.credit_limit, true)}</Fact><Fact label="Payment terms">{c.payment_terms_days ? `${c.payment_terms_days} days` : 'Cash'}</Fact><Fact label="Document language">{c.document_language && (c.document_language === 'ar' ? 'Arabic' : 'English')}</Fact><Fact label="Notes">{c.notes && <span className="whitespace-pre-line">{c.notes}</span>}</Fact>
         </dl>
         {!!c.contacts.length && <Section title="Contacts"><Table head={[t('Name'), 'Role', t('Phone'), t('Email')]}>{c.contacts.map((x, i) => <tr key={i}><Td>{x.name} {x.is_primary && <Badge>Main</Badge>}</Td><Td>{x.designation}</Td><Td dir="ltr">{x.phone}</Td><Td>{x.email}</Td></tr>)}</Table></Section>}
@@ -100,7 +99,7 @@ function Form({ id, c, options, reload }: { id: string | null; c: Full | null; o
         {!options.locked && <fieldset><legend className="mb-3 text-base font-semibold">Prices and credit</legend><div className="grid gap-x-10 gap-y-4 lg:grid-cols-2">
           {f('credit_limit', `Credit limit (${company?.currency.code})`, { hint: 'With 0, every sale on credit needs approval.' })}{f('payment_terms_days', 'Payment due after (days)', { type: 'number' })}
           {pick('price_list_id', 'Price list', options.price_lists)}<Field label="Group">{(p) => <div className="flex gap-2"><Select {...p} value={v.group_id} onChange={(e) => set({ group_id: e.target.value })}><option value="">None</option>{options.groups.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select><Button aria-label="New group" onClick={() => setGroup(true)}><Plus size={16} /></Button></div>}</Field>
-          {pick('salesman_id', 'Salesman', options.salesmen)}{options.branches.length > 1 && pick('branch_id', 'Branch', options.branches, 'All branches')}
+          {pick('salesman_id', 'Salesperson', options.salesmen)}{options.branches.length > 1 && pick('branch_id', 'Branch', options.branches, 'All branches')}
         </div></fieldset>}
         <fieldset className="space-y-3"><legend className="mb-3 text-base font-semibold">Addresses</legend>
           {addresses.map((a, i) => <div key={i} className="stack grid items-end gap-3 sm:grid-cols-[8rem_1fr_9rem_auto]">{cell('Label', a.label, (x) => edit(addresses, setAddresses, i, { label: x }), true)}{cell('Address', a.line1, (x) => edit(addresses, setAddresses, i, { line1: x }), true)}{cell('City', a.city, (x) => edit(addresses, setAddresses, i, { city: x }))}<div className="flex h-9 items-center gap-2"><Checkbox label="Default" checked={a.is_default} onChange={() => setAddresses(addresses.map((o, k) => ({ ...o, is_default: k === i })))} /><Button variant="quiet" aria-label="Remove address" onClick={() => setAddresses(addresses.filter((_, k) => k !== i))}><Trash2 size={16} /></Button></div></div>)}

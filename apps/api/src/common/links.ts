@@ -11,6 +11,8 @@ export const LINKED: Record<string, { table: string; module: string; owner: 'sal
   invoice: { table: 'invoices', module: 'invoices', owner: 'salesman_id', branch: 'own' },
   purchase_order: { table: 'purchase_orders', module: 'purchase_orders', owner: null, branch: 'own' },
   goods_receipt: { table: 'goods_receipts', module: 'goods_receipts', owner: null, branch: 'warehouse' },
+  credit_note: { table: 'credit_notes', module: 'credit_notes', owner: null, branch: 'own' },
+  supplier_credit: { table: 'supplier_credits', module: 'supplier_credits', owner: null, branch: 'own' },
   bill: { table: 'bills', module: 'bills', owner: null, branch: 'own' },
 };
 export const link = (tx: Tx, me: Pick<Ctx, 'companyId' | 'userId'>, from_type: string, from_id: string, to_type: string, to_id: string) =>

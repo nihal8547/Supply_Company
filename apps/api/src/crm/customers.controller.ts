@@ -5,6 +5,7 @@ import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
 import { contains, visible } from '../common/scope.js';
+import { credits } from '../accounts/settle.js';
 import { Db, Prisma, type Tx } from '../db.js';
 
 export const email = z.union([z.email().max(200), z.literal('').transform(() => null)]).nullish();
@@ -53,7 +54,10 @@ export async function creditPosition(tx: Tx, customerId: string) {
       (SELECT coalesce(sum((total - amount_paid) * exchange_rate), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted' AND due_date < (now() AT TIME ZONE (SELECT timezone FROM company_settings))::date) AS overdue,
       (SELECT coalesce(sum(o.exchange_rate * i.line_total * (i.quantity - i.invoiced_quantity) / i.quantity), 0) FROM sales_orders o JOIN sales_order_items i ON i.sales_order_id = o.id
         WHERE o.customer_id = ${customerId}::uuid AND o.status IN ('approved','partially_delivered','delivered') AND o.deleted_at IS NULL) AS ordered`;
-  return r!;
+  // Advances and credit notes that were not used yet belong to the customer.
+  const [left] = await credits(tx, 'customer', customerId);
+  const unused = left?.amount ?? new Prisma.Decimal(0);
+  return { ...r!, credits: unused, net: r!.owed.minus(unused) };
 }
 
 const customerList = page.extend({ active: z.enum(['true', 'false']).optional(), group_id: z.uuid().optional(), salesman_id: z.uuid().optional(), owing: z.enum(['true']).optional() });
@@ -73,6 +77,7 @@ export class CustomersController {
       const rows = await tx.customers.findMany({ where, orderBy: sorted<Prisma.customersOrderByWithRelationInput>(q.sort, { ...columns('name', 'code', 'credit_limit', 'created_at'), salesman: (d) => ({ users: { name: d } }) }, [{ name: 'asc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { users: { select: { name: true } } } });
       const owed = await tx.invoices.groupBy({ by: ['customer_id'], where: { customer_id: { in: rows.map((r) => r.id) }, status: 'posted' }, _sum: { total: true, amount_paid: true } });
       const balance = new Map(owed.map((o) => [o.customer_id, (o._sum.total ?? new Prisma.Decimal(0)).minus(o._sum.amount_paid ?? 0)]));
+      for (const c of await credits(tx, 'customer', rows.map((r) => r.id))) balance.set(c.party, (balance.get(c.party) ?? new Prisma.Decimal(0)).minus(c.amount));
       return { total: await tx.customers.count({ where }), rows: rows.map(({ users, ...c }) => ({ ...c, salesman: users?.name ?? null, balance: balance.get(c.id) ?? '0' })) };
     });
   }
@@ -98,7 +103,8 @@ export class CustomersController {
       });
       if (!c) throw new NotFoundException('Customer not found');
       const { users, customer_groups, price_lists, ...rest } = c;
-      return { ...rest, salesman: users?.name ?? null, group: customer_groups?.name ?? null, price_list: price_lists?.name ?? null, credit: await creditPosition(tx, id) };
+      const credit = await creditPosition(tx, id);
+      return { ...rest, salesman: users?.name ?? null, group: customer_groups?.name ?? null, price_list: price_lists?.name ?? null, credit: { ...credit, left: c.credit_limit.gt(0) ? c.credit_limit.minus(credit.net).minus(credit.ordered) : null } };
     });
   }
 
@@ -113,7 +119,8 @@ export class CustomersController {
         SELECT * FROM (
           SELECT doc_date AS date, 'invoice' AS kind, number, total AS debit, 0::numeric AS credit FROM invoices WHERE customer_id = ${id}::uuid AND status = 'posted'
           UNION ALL SELECT payment_date, 'payment', number, 0, amount FROM payments_received WHERE customer_id = ${id}::uuid AND status = 'posted'
-          UNION ALL SELECT doc_date, 'credit_note', number, 0, total FROM credit_notes WHERE customer_id = ${id}::uuid AND status = 'posted') t
+          UNION ALL SELECT doc_date, 'credit_note', number, 0, total FROM credit_notes WHERE customer_id = ${id}::uuid AND status = 'posted'
+          UNION ALL SELECT refund_date, 'refund', number, amount, 0 FROM refunds WHERE customer_id = ${id}::uuid AND status = 'posted') t
         WHERE date <= ${to}::date ORDER BY date, kind, number`;
       let balance = new Prisma.Decimal(0);
       let opening = balance;
@@ -162,6 +169,6 @@ export class CustomersController {
 }
 export async function customerUsed(tx: Tx, id: string) {
   const [r] = await tx.$queryRaw<{ used: boolean }[]>`SELECT EXISTS (SELECT 1 FROM quotations WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM sales_orders WHERE customer_id = ${id}::uuid)
-    OR EXISTS (SELECT 1 FROM invoices WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM enquiries WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM payments_received WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM delivery_notes WHERE customer_id = ${id}::uuid) AS used`;
+    OR EXISTS (SELECT 1 FROM invoices WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM enquiries WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM payments_received WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM credit_notes WHERE customer_id = ${id}::uuid) OR EXISTS (SELECT 1 FROM delivery_notes WHERE customer_id = ${id}::uuid) AS used`;
   return !!r?.used;
 }

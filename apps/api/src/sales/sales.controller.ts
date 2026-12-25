@@ -2,12 +2,13 @@ import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query, Res
 import type { Response } from 'express';
 import { z } from 'zod';
 import { Allow, Me, SavesNothing, type Ctx } from '../auth/context.js';
-import { Id, optionalText, text, Zod } from '../common/http.js';
+import { Id, optionalText, page, text, Zod } from '../common/http.js';
 import { Db } from '../db.js';
 import { calcInput, docInput, listDocs, SALES, SalesDocuments, type DocInput, type SalesDoc } from './documents.js';
 import { sendPdf } from './pdf.js';
 
 const language = z.strictObject({ lang: z.enum(['en', 'ar']).optional() });
+const waitingList = page.extend({ type: z.enum(['quotation', 'sales_order', 'purchase_order', 'invoice']).optional(), mine: z.enum(['true']).optional() });
 const statusInput = z.strictObject({ status: z.enum(['sent', 'accepted', 'rejected', 'cancelled', 'draft']), reason: optionalText(500) });
 
 /** Quotations, sales orders and invoices share these routes. */
@@ -55,10 +56,10 @@ export class ConversionsController {
   @Allow('invoices', 'delete') @Post('invoices/:id/void') @HttpCode(200)
   void(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(z.strictObject({ reason: text(500) }))) b: { reason: string }) { return this.docs.voidInvoice(me, id, b.reason); }
   @Allow('invoices', 'edit') @Patch('invoices/:id/posted')
-  posted(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(z.strictObject({ due_date: z.iso.date().optional(), notes: optionalText(2000).optional(), is_disputed: z.boolean().optional() }))) b: { due_date?: string; notes?: string | null; is_disputed?: boolean }) { return this.docs.editPosted(me, id, b); }
+  posted(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(z.strictObject({ due_date: z.iso.date().optional(), notes: optionalText(2000).optional(), is_disputed: z.boolean().optional(), salesman_id: z.uuid().optional() }))) b: { due_date?: string; notes?: string | null; is_disputed?: boolean; salesman_id?: string }) { return this.docs.editPosted(me, id, b); }
 
   @Allow('approvals', 'view') @Get('approvals')
-  approvals(@Me() me: Ctx) { return this.docs.approvals(me); }
+  approvals(@Me() me: Ctx, @Query(new Zod(waitingList)) q: z.infer<typeof waitingList>) { return this.docs.approvals(me, q); }
   @Allow('approvals', 'approve') @Post('approvals/:id') @HttpCode(200)
   decide(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(z.strictObject({ approve: z.boolean(), note: optionalText(500) }))) b: { approve: boolean; note: string | null }) { return this.docs.decide(me, id, b.approve, b.note); }
 }

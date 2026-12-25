@@ -9,7 +9,7 @@ import { contains, day, hideCost, inBranch, today, visible } from '../common/sco
 import { Db, Prisma, type Tx } from '../db.js';
 import { base, batchFor, receive, sum, undo, value, warehouseFor } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
-import { post, reverse } from '../ledger/ledger.js';
+import { openDay, post, reverse } from '../ledger/ledger.js';
 import { amount } from './costing.js';
 import { dates, refreshOrder, supplierFor, type PurchaseList } from './orders.js';
 
@@ -72,8 +72,10 @@ export class GoodsReceipts {
       if ('goods_receipt_id' in src && src.goods_receipt_id) throw new ConflictException('The goods of this bill were already received');
       const include = { items: true, units: { select: { symbol: true } } } as const;
       const rows = isOrder ? await tx.purchase_order_items.findMany({ where: { purchase_order_id: id }, orderBy: { line_no: 'asc' }, include }) : await tx.bill_items.findMany({ where: { bill_id: id, goods_receipt_item_id: null }, orderBy: { line_no: 'asc' }, include });
+      // What the supplier already credited is not coming any more.
+      const credited = isOrder ? [] : await tx.supplier_credit_items.groupBy({ by: ['bill_item_id'], where: { bill_item_id: { in: rows.map((l) => l.id) }, supplier_credits: { status: 'posted' } }, _sum: { quantity: true } });
       const lines = rows.flatMap((l) => {
-        const left = 'received_quantity' in l ? l.quantity.minus(l.received_quantity as Prisma.Decimal) : l.quantity;
+        const left = 'received_quantity' in l ? l.quantity.minus(l.received_quantity as Prisma.Decimal) : l.quantity.minus(credited.find((c) => c.bill_item_id === l.id)?._sum.quantity ?? 0);
         if (!l.items?.track_stock || left.lte(0)) return [];
         return [{ item_id: l.item_id, unit_id: l.unit_id, unit: l.units?.symbol, description: l.items.name, sku: l.items.sku, track_expiry: l.items.track_expiry, quantity: left, unit_cost: l.line_total.div(l.quantity).toDecimalPlaces(4), purchase_order_item_id: isOrder ? l.id : (l as { purchase_order_item_id: string | null }).purchase_order_item_id }];
       });
@@ -184,7 +186,7 @@ export class GoodsReceipts {
       if (await tx.bill_items.count({ where: { goods_receipt_items: { goods_receipt_id: id }, bills: { status: { not: 'void' }, deleted_at: null } } })) throw new ConflictException('These goods are on a bill. Void or delete the bill first.');
       const difference = await undo(tx, me, 'goods_receipt', id, 'Void goods receipt');
       await reverse(tx, me, 'goods_receipt', id, r.doc_date, `Void goods receipt ${r.number}`);
-      await post(tx, me, { date: r.doc_date, memo: `Void goods receipt ${r.number}: cost difference`, type: 'goods_receipt_void', id }, [{ account: 'cogs', debit: difference }, { account: 'inventory', credit: difference }]);
+      await post(tx, me, { date: await openDay(tx, r.doc_date), memo: `Void goods receipt ${r.number}: cost difference`, type: 'goods_receipt_void', id }, [{ account: 'cogs', debit: difference }, { account: 'inventory', credit: difference }]);
       await tx.$executeRaw`UPDATE purchase_order_items o SET received_quantity = o.received_quantity - g.q FROM (SELECT purchase_order_item_id, sum(quantity) q FROM goods_receipt_items WHERE goods_receipt_id = ${id}::uuid GROUP BY 1) g WHERE o.id = g.purchase_order_item_id`;
       await tx.goods_receipts.update({ where: { id }, data: { status: 'void', void_reason: reason } });
       if (r.purchase_order_id) await refreshOrder(tx, me, r.purchase_order_id);

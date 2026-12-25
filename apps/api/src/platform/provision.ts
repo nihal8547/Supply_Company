@@ -12,11 +12,11 @@ const HOME = ['dashboard', 'tasks'];
 export const ROLE_SEEDS: RoleSeed[] = [
   { key: 'admin', name: 'Admin', description: 'Everything except changing the owner', cost: true, grants: [[MODULES.map((m) => m.key), ALL]] },
   { key: 'sales_manager', name: 'Sales Manager', description: 'CRM, sales, price lists and team approvals', cost: true,
-    grants: [[[...HOME, 'approvals'], ALL], [group('crm', 'sales'), ALL], [['price_lists'], ALL], [['items', 'stock', 'sales_reports', 'ageing_reports'], ['view', 'export']]] },
+    grants: [[[...HOME, 'approvals'], ALL], [group('crm', 'sales'), ALL], [['price_lists', 'sales_performance'], ALL], [['items', 'stock', 'sales_reports', 'ageing_reports'], ['view', 'export']]] },
   { key: 'salesman', name: 'Salesman', description: 'Own customers, enquiries and quotations; no cost prices', own: true,
-    grants: [[HOME, WORK], [['inbox', 'customers', 'enquiries', 'follow_ups', 'quotations', 'sales_orders'], [...WORK, 'send']], [['invoices', 'items', 'stock', 'price_lists'], ['view']]] },
+    grants: [[HOME, WORK], [['inbox', 'customers', 'enquiries', 'follow_ups', 'quotations', 'sales_orders'], [...WORK, 'send']], [['invoices', 'items', 'stock', 'price_lists', 'sales_performance'], ['view']]] },
   { key: 'van_salesman', name: 'Van Salesman', description: 'Own route, van stock, van invoices and settlement; no cost prices', own: true,
-    grants: [[['dashboard', 'customers', 'items', 'routes', 'price_lists'], ['view']], [['van_loading', 'van_sales', 'van_settlement', 'payments_received'], [...WORK, 'send']]] },
+    grants: [[['dashboard', 'customers', 'items', 'routes', 'price_lists', 'sales_performance'], ['view']], [['van_loading', 'van_sales', 'van_settlement', 'payments_received'], [...WORK, 'send']]] },
   { key: 'purchase', name: 'Purchase', description: 'Suppliers, purchase orders, goods receipt and bills', cost: true,
     grants: [[HOME, WORK], [['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'supplier_credits'], [...WORK, 'send', 'export']], [['items', 'stock', 'batches'], ['view', 'export']]] },
   { key: 'storekeeper', name: 'Storekeeper', description: 'Inventory, goods receipt and delivery; no prices',
@@ -65,7 +65,7 @@ const UNITS: [string, string, boolean][] = [
 ];
 export const SEQUENCES: Record<string, string> = {
   customer: 'CUS-', supplier: 'SUP-', item: 'ITM-', enquiry: 'ENQ-', quotation: 'QT-', sales_order: 'SO-', delivery_note: 'DN-', invoice: 'INV-',
-  credit_note: 'CN-', payment_received: 'RCP-', purchase_order: 'PO-', goods_receipt: 'GRN-', bill: 'BILL-', payment_made: 'PAY-', supplier_credit: 'DN-S-',
+  credit_note: 'CN-', payment_received: 'RCP-', purchase_order: 'PO-', goods_receipt: 'GRN-', bill: 'BILL-', payment_made: 'PAY-', supplier_credit: 'SC-', refund: 'RF-',
   journal: 'JV-', expense: 'EXP-', stock_transfer: 'TRF-', stock_count: 'CNT-', van_load: 'VL-', van_settlement: 'VS-', trip: 'TRP-',
 };
 
@@ -81,6 +81,8 @@ export async function provisionCompany(tx: Tx, company: { id: string; name: stri
   await tx.categories.createMany({ data: [{ company_id, name: 'General' }, { company_id, name: 'Food', track_expiry_default: true }] });
   await tx.units.createMany({ data: UNITS.map(([name, symbol, allow_fraction]) => ({ company_id, name, symbol, allow_fraction })) });
   await tx.accounts.createMany({ data: ACCOUNTS.map(([code, name, name_ar, type, system_key]) => ({ company_id, code, name, name_ar, type, system_key })) });
+  const money = await tx.accounts.findMany({ where: { system_key: { in: ['cash', 'petty_cash', 'bank'] } } });
+  await tx.bank_accounts.createMany({ data: money.map((a) => ({ company_id, account_id: a.id, name: a.name, kind: a.system_key! })) });
   await tx.number_sequences.createMany({ data: Object.entries(SEQUENCES).map(([document_type, prefix]) => ({ company_id, document_type, prefix })) });
   await tx.company_modules.createMany({ data: (SECTORS[company.sector]?.off ?? []).map((module_key) => ({ company_id, module_key, state: 'disabled' })) });
   for (const r of ROLE_SEEDS) {

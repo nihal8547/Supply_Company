@@ -75,7 +75,7 @@ export class PurchaseOrders {
     let can = approval?.status === 'pending' && me.permissions.has('approvals:approve');
     if (approval && can) try { mayApprove(me, 'purchase_orders', approval); } catch { can = false; }
     return {
-      ...o, warehouse: w?.name ?? null, supplier: { id: s.id, name: s.name, phone: s.phone, email: s.email, tax_number: s.tax_number, address: s.address },
+      ...o, late: ['approved', 'sent', 'partially_received'].includes(o.status) && !!o.expected_on && o.expected_on < today((await settings(tx)).timezone), warehouse: w?.name ?? null, supplier: { id: s.id, name: s.name, phone: s.phone, email: s.email, tax_number: s.tax_number, address: s.address },
       lines: lines.map(({ units, items, ...l }) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null, track_stock: items?.track_stock ?? false })),
       related: await related(tx, me, 'purchase_order', id), history: await history(tx, 'purchase_order', id),
       approval: approval && { id: approval.id, can_decide: can, status: approval.status, reason: approval.reason, note: approval.decision_note, decided_by: approval.users_approvals_company_id_decided_byTousers?.name ?? null, rule: approval.approval_rules?.name ?? null },

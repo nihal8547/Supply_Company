@@ -6,6 +6,7 @@ import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/ht
 import { nextNumber } from '../common/numbers.js';
 import { contains, hideCost } from '../common/scope.js';
 import { email, phone } from '../crm/customers.controller.js';
+import { credits } from '../accounts/settle.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { price, quantity } from '../items/items.controller.js';
 
@@ -53,6 +54,7 @@ export class SuppliersController {
       const rows = await tx.suppliers.findMany({ where, orderBy: sorted<Prisma.suppliersOrderByWithRelationInput>(q.sort, columns('name', 'code', 'group_name', 'lead_time_days', 'payment_terms_days'), [{ name: 'asc' }]), skip: (q.page - 1) * q.size, take: q.size });
       const owed = await tx.bills.groupBy({ by: ['supplier_id'], where: { supplier_id: { in: rows.map((r) => r.id) }, status: 'posted' }, _sum: { total: true, amount_paid: true } });
       const balance = new Map(owed.map((o) => [o.supplier_id, (o._sum.total ?? new Prisma.Decimal(0)).minus(o._sum.amount_paid ?? 0)]));
+      for (const c of await credits(tx, 'supplier', rows.map((r) => r.id))) balance.set(c.party, (balance.get(c.party) ?? new Prisma.Decimal(0)).minus(c.amount));
       return { total: await tx.suppliers.count({ where }), rows: rows.map((r) => ({ ...r, balance: balance.get(r.id) ?? '0' })) };
     });
   }
@@ -63,8 +65,9 @@ export class SuppliersController {
       if (!s) throw new NotFoundException('Supplier not found');
       const { supplier_items, ...rest } = s;
       const owed = await tx.bills.aggregate({ where: { supplier_id: id, status: 'posted' }, _sum: { total: true, amount_paid: true } });
+      const unused = (await credits(tx, 'supplier', id))[0]?.amount ?? new Prisma.Decimal(0);
       return hideCost(me, {
-        ...rest, balance: (owed._sum.total ?? new Prisma.Decimal(0)).minus(owed._sum.amount_paid ?? 0),
+        ...rest, unused, balance: (owed._sum.total ?? new Prisma.Decimal(0)).minus(owed._sum.amount_paid ?? 0).minus(unused),
         items: supplier_items.map(({ items, price: p, ...i }) => ({ ...i, ...(me.canSeeCost && { price: p }), name: items.name, sku: items.sku, unit: items.units.symbol })),
       });
     });

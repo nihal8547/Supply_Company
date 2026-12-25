@@ -8,8 +8,9 @@ import { nextNumber } from '../common/numbers.js';
 import { addDays, contains, day, today, visible } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { base, receive, revalue, undo, value, warehouseFor } from '../inventory/stock.js';
-import { post, reverse, type Entry } from '../ledger/ledger.js';
-import { costLines, purchaseLine } from './costing.js';
+import { detach, settlements, standing } from '../accounts/settle.js';
+import { openDay, post, reverse, type Entry } from '../ledger/ledger.js';
+import { costLines, LINE_ACCOUNTS, purchaseLine } from './costing.js';
 import { dates, refreshOrder, supplierFor, type PurchaseList } from './orders.js';
 import { perBase } from './receipts.js';
 
@@ -40,7 +41,7 @@ export class Bills {
         ...(q.q && { OR: [{ number: contains(q.q) }, { supplier_invoice_number: contains(q.q) }, { suppliers: { name: contains(q.q) } }] }),
       };
       const rows = await tx.bills.findMany({ where, orderBy: sorted<Prisma.billsOrderByWithRelationInput>(q.sort, { ...columns('number', 'doc_date', 'status', 'total', 'due_date', 'supplier_invoice_number'), supplier: (d) => ({ suppliers: { name: d } }) }, [{ doc_date: 'desc' }, { created_at: 'desc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { suppliers: { select: { name: true } } } });
-      return { total: await tx.bills.count({ where }), rows: rows.map(({ suppliers, ...r }) => ({ ...r, supplier: suppliers.name })) };
+      return { total: await tx.bills.count({ where }), rows: rows.map(({ suppliers, ...r }) => ({ ...r, supplier: suppliers.name, ...standing(r, now) })) };
     });
   }
   one(me: Ctx, id: string) {
@@ -52,14 +53,14 @@ export class Bills {
       return {
         ...b, supplier: s, awaiting_goods: waits, problems: b.status === 'void' ? [] : await this.check(tx, me, b),
         lines: lines.map(({ units, items, accounts, ...l }) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', account: accounts?.name ?? null })),
-        related: await related(tx, me, 'bill', id), history: await history(tx, 'bill', id),
+        ...standing(b, today((await settings(tx)).timezone)), settlements: await settlements(tx, me, 'supplier', id), related: await related(tx, me, 'bill', id), history: await history(tx, 'bill', id),
       };
     });
   }
   /** Accounts for lines that are not items. */
   options(me: Ctx) {
     return this.db.tenant(me.companyId, async (tx) => ({
-      accounts: await tx.accounts.findMany({ where: { deleted_at: null, OR: [{ type: { in: ['expense', 'asset'] } }, { system_key: 'grn_clearing' }], NOT: { system_key: { in: ['receivable', 'inventory', 'bank', 'cash', 'pdc_receivable', 'van_cash', 'petty_cash'] } } }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, system_key: true } }),
+      accounts: await tx.accounts.findMany({ where: LINE_ACCOUNTS, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, system_key: true } }),
     }));
   }
 
@@ -211,6 +212,7 @@ export class Bills {
       const b = await this.load(tx, me, id, true);
       if (b.status !== 'posted') throw new ConflictException('Only a posted bill can be voided');
       if (b.amount_paid.gt(0)) throw new ConflictException('This bill has payments. Void those first.');
+      await detach(tx, 'supplier', id);
       const lines = await tx.bill_items.findMany({ where: { bill_id: id, goods_receipt_item_id: { not: null } }, include: { goods_receipt_items: true } });
       // Goods that came after the bill were received at its price, so there was nothing to correct for them.
       const after = new Set((await tx.document_links.findMany({ where: { from_type: 'bill', from_id: id, to_type: 'goods_receipt' } })).map((l) => l.to_id));
@@ -226,7 +228,7 @@ export class Bills {
       }
       if (moved.length) change = change.minus(await undo(tx, me, 'bill', id, 'Void bill'));
       await reverse(tx, me, 'bill', id, b.doc_date, `Void bill ${b.number}`);
-      await post(tx, me, { date: b.doc_date, memo: `Void bill ${b.number}: cost difference`, type: 'bill_void', id }, [{ account: 'inventory', debit: change }, { account: 'cogs', credit: change }]);
+      await post(tx, me, { date: await openDay(tx, b.doc_date), memo: `Void bill ${b.number}: cost difference`, type: 'bill_void', id }, [{ account: 'inventory', debit: change }, { account: 'cogs', credit: change }]);
       await this.count(tx, me, id, -1);
       await tx.bills.update({ where: { id }, data: { status: 'void', void_reason: reason, voided_at: new Date() } });
       await audit(tx, me, 'void', 'bill', id, `Voided bill ${b.number}: ${reason}`);

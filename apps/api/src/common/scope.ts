@@ -1,4 +1,6 @@
+import { BadRequestException } from '@nestjs/common';
 import type { Ctx } from '../auth/context.js';
+import type { Tx } from '../db.js';
 
 /** Records this person may see: own records only, and only their branches, when the role says so. */
 export function visible(me: Ctx, owner: 'salesman_id' | 'assigned_to' | null = 'salesman_id', branch = true) {
@@ -16,6 +18,10 @@ export function hideCost<T>(me: Ctx, value: T): T {
 }
 export const contains = (q: string) => ({ contains: q, mode: 'insensitive' as const });
 export const day = (d: string | Date = new Date()) => new Date(typeof d === 'string' ? d : d.toISOString().slice(0, 10));
+/** The person a sale counts for must work here. */
+export async function salesperson(tx: Tx, id: string) {
+  if (!(await tx.users.count({ where: { id, deleted_at: null, status: 'active' } }))) throw new BadRequestException({ message: 'Choose a salesperson', fields: [{ field: 'salesman_id', message: 'Choose a salesperson' }] });
+}
 /** Today's date where the company is, not where the server is. */
 export const today = (timezone: string) => day(new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date()));
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);

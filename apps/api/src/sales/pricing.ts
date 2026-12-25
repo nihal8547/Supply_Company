@@ -16,7 +16,7 @@ export interface Priced {
  * Prices a document. Prices, tax, cost and totals always come from here, never from the browser or an AI.
  * Price order: the customer's price list, their group's list, the pack's own price, the item's selling price.
  */
-export async function priceLines(tx: Tx, customerId: string | null, date: Date, input: LineInput[], decimals: number): Promise<Priced> {
+export async function priceLines(tx: Tx, customerId: string | null, date: Date, input: LineInput[], decimals: number, inactive = false): Promise<Priced> {
   const items = new Map(
     (await tx.items.findMany({ where: { id: { in: input.map((l) => l.item_id) }, deleted_at: null }, include: { unit_conversions: true, item_unit_prices: true, tax_rates: true, units: { select: { name: true } } } })).map((i) => [i.id, i]),
   );
@@ -37,7 +37,7 @@ export async function priceLines(tx: Tx, customerId: string | null, date: Date, 
   const lines = input.map((l, n): Line => {
     const item = items.get(l.item_id);
     if (!item) throw new BadRequestException(`Line ${n + 1}: this item does not exist any more`);
-    if (!item.is_active) throw new BadRequestException(`${item.name} is inactive`);
+    if (!item.is_active && !inactive) throw new BadRequestException(`${item.name} is inactive`);
     const factor = l.unit_id === item.base_unit_id ? new D(1) : item.unit_conversions.find((c) => c.unit_id === l.unit_id)?.factor;
     if (!factor) throw new BadRequestException(`${item.name} is not sold in this unit`);
     const quantity = new D(l.quantity);

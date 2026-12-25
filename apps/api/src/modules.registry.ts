@@ -94,6 +94,7 @@ export const MODULES: ModuleDef[] = [
   m('reports', 4, 'financial_reports', 'Financial', PAGE),
   m('reports', 4, 'ageing_reports', 'Receivables & Payables', PAGE),
   m('reports', 4, 'sales_reports', 'Sales Reports', PAGE, { dependsOn: ['invoices'] }),
+  m('reports', 4, 'sales_performance', 'Sales Performance', ['view', 'edit', 'export'], { dependsOn: ['invoices'] }),
   m('reports', 4, 'inventory_reports', 'Inventory Reports', PAGE, { dependsOn: ['stock'] }),
   m('reports', 6, 'daily_report', 'Daily Report', CONFIG, { dependsOn: ['day_closing'] }),
   m('reports', 5, 'van_reports', 'Van & Fleet Reports', PAGE, { dependsOn: ['vehicles'] }),

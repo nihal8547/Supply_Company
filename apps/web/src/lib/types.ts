@@ -1,6 +1,6 @@
 export interface Named { id: string; name: string }
 export interface Unit extends Named { symbol: string; allow_fraction: boolean }
-export interface Pack { unit_id: string; name: string; symbol: string; factor: string; selling_price: string | null }
+export interface Pack { unit_id: string; name: string; symbol: string; factor: string; selling_price: string | null; /** Its own price, or worked out from the unit price. */ price: string }
 export interface Item extends Named {
   sku: string; name_ar: string | null; description: string | null; category: Named; brand: Named | null; unit: Unit; category_id: string; brand_id: string | null; base_unit_id: string; selling_price: string; purchase_price?: string;
   track_expiry: boolean; track_stock: boolean; shelf_life_days: number | null; storage: string | null; origin_country: string | null; weight_kg: string | null; hs_code: string | null; photo_url: string | null; reorder_level: string; reorder_quantity: string; tax_rate_id: string | null; is_active: boolean;

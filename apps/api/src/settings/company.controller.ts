@@ -17,6 +17,7 @@ const settings = z.strictObject({
   location_retention_days: z.int().min(1).max(365), location_interval_seconds: z.int().min(10).max(600),
 }).partial();
 const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), paper_size: z.enum(PAPER), quotation_terms: optionalText(5000), invoice_terms: optionalText(5000), document_footer: optionalText(160), quotation_valid_days: z.int().min(1).max(365) }).partial();
+const taxRate = z.strictObject({ name: text(60), percent: z.string().regex(/^\d{1,2}(\.\d{1,4})?$/, 'Enter a percentage below 100'), is_default: z.boolean().default(false), is_active: z.boolean().default(true) });
 const branch = z.strictObject({ name: text(100), code: text(20).toUpperCase(), address: optionalText(300), phone: optionalText(40), is_default: z.boolean().default(false) });
 const sequence = z.strictObject({ prefix: z.string().trim().max(12).regex(/^[A-Za-z0-9/_-]*$/, 'Letters, numbers, / - _ only'), next_number: z.int().min(1).max(2_000_000_000), padding: z.int().min(1).max(10) }).partial();
 const currency = z.strictObject({ currency: z.enum(GCC), rate: z.string().regex(/^\d{1,8}(\.\d{1,8})?$/, 'Enter a rate').optional(), effective_on: z.iso.date().optional() });
@@ -108,6 +109,23 @@ export class CompanyController {
       await tx.currency_changes.create({ data: { company_id: me.companyId, created_by: me.userId, from_currency: s.currency, to_currency: b.currency, rate, effective_on: new Date(b.effective_on ?? new Date().toISOString().slice(0, 10)) } });
       await audit(tx, me, 'update', 'company_settings', s.id, `Changed currency from ${s.currency} to ${b.currency} at ${rate}`);
       return after;
+    });
+  }
+
+  @Allow('company', 'view') @Get('tax-rates')
+  taxRates(@Me() me: Ctx) { return this.db.tenant(me.companyId, (tx) => tx.tax_rates.findMany({ where: { deleted_at: null }, orderBy: [{ is_default: 'desc' }, { name: 'asc' }] })); }
+  @Allow('company', 'edit') @Post('tax-rates') addTax(@Me() me: Ctx, @Body(new Zod(taxRate)) b: z.infer<typeof taxRate>) { return this.saveTax(me, null, b); }
+  /** Documents keep the percentage they were made with, so a change is for new ones only. */
+  @Allow('company', 'edit') @Patch('tax-rates/:id') editTax(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(taxRate)) b: z.infer<typeof taxRate>) { return this.saveTax(me, id, b); }
+  private saveTax(me: Ctx, id: string | null, b: z.infer<typeof taxRate>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const before = id ? await tx.tax_rates.findFirstOrThrow({ where: { id, deleted_at: null } }) : null;
+      if (before?.is_default && (!b.is_default || !b.is_active)) throw new ConflictException('Make another tax the default first');
+      if (b.is_default && !b.is_active) throw new BadRequestException('The default tax has to be active');
+      if (b.is_default) await tx.tax_rates.updateMany({ where: { is_default: true }, data: { is_default: false } });
+      const row = id ? await tx.tax_rates.update({ where: { id }, data: b }) : await tx.tax_rates.create({ data: { ...b, company_id: me.companyId, created_by: me.userId } });
+      await audit(tx, me, id ? 'update' : 'create', 'tax_rate', row.id, `${id ? 'Changed' : 'Added'} tax ${row.name}`, { before, after: row });
+      return row;
     });
   }
 

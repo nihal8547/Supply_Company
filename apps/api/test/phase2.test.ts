@@ -281,7 +281,7 @@ describe('the rest', () => {
     const q = await ok(a.owner('POST', '/quotations', doc(shop.id, [line(cup)])));
     await ok(a.owner('DELETE', `/quotations/${q.id}`));
     expect((await a.owner('GET', `/quotations/${q.id}`)).status).toBe(404);
-    expect((await ok(a.owner('GET', '/trash'))).map((x: any) => x.id)).toContain(q.id);
+    expect((await ok(a.owner('GET', '/trash'))).rows.map((x: any) => x.id)).toContain(q.id);
     await ok(a.owner('POST', `/trash/quotation/${q.id}/restore`));
     expect((await a.owner('GET', `/quotations/${q.id}`)).status).toBe(200);
     expect((await a.owner('DELETE', `/customers/${shop.id}`)).status).toBe(409);

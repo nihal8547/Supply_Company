@@ -2,13 +2,13 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Get, 
 import { z } from 'zod';
 import { Allow, Me, Member, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
+import { arrange, columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { history, settings } from '../common/links.js';
 import { nextNumber } from '../common/numbers.js';
 import { addDays, contains, day, hideCost, today, visible } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { quantity } from '../items/items.controller.js';
-import { post, reverse } from '../ledger/ledger.js';
+import { openDay, post, reverse } from '../ledger/ledger.js';
 import { amount } from '../purchases/costing.js';
 import { batchFor, issue, levels, lockItems, move, receive, undo, value, warehouseFor, type Source } from './stock.js';
 
@@ -26,9 +26,9 @@ export class WarehousesController {
   constructor(private readonly db: Db) {}
   /** Every page that moves goods needs the names. */
   @Member() @Get()
-  list(@Me() me: Ctx) {
+  list(@Me() me: Ctx, @Query(new Zod(page)) q: z.infer<typeof page>) {
     return this.db.tenant(me.companyId, async (tx) =>
-      (await tx.warehouses.findMany({ where: { deleted_at: null, ...mine(me) }, orderBy: [{ vehicle_id: { sort: 'asc', nulls: 'first' } }, { created_at: 'asc' }], include: { branches: { select: { name: true } } } })).map(({ branches, ...w }) => ({ ...w, branch: branches?.name ?? null, is_van: !!w.vehicle_id })));
+      arrange((await tx.warehouses.findMany({ where: { deleted_at: null, ...mine(me) }, orderBy: [{ vehicle_id: { sort: 'asc', nulls: 'first' } }, { created_at: 'asc' }], include: { branches: { select: { name: true } } } })).map(({ branches, ...w }) => ({ ...w, branch: branches?.name ?? null, is_van: !!w.vehicle_id })), q.sort, { name: 'name', code: 'code', branch: 'branch', active: 'is_active' }));
   }
   @Allow('company', 'edit') @Post()
   add(@Me() me: Ctx, @Body(new Zod(warehouse)) b: z.infer<typeof warehouse>) {
@@ -68,6 +68,8 @@ export class WarehousesController {
 }
 
 /** One row per item with what is in stock, promised, on its way and free to sell. */
+/** Time to order more: what is free, with what is on its way, reached the reorder level. */
+const low = (r: { on_hand: Dec; reserved: Dec; incoming: Dec; reorder_level: Dec }) => r.reorder_level.gt(0) && r.on_hand.minus(r.reserved).plus(r.incoming).lte(r.reorder_level);
 export async function stockRows(tx: Tx, me: Ctx, q: z.infer<typeof stockList>, limit = q.size, offset = (q.page - 1) * q.size) {
   const branches = me.branchIds.length ? Prisma.sql`AND s.warehouse_id IN (SELECT id FROM warehouses WHERE branch_id = ANY (${me.branchIds}::uuid[]) OR branch_id IS NULL)` : Prisma.empty;
   const here = q.warehouse_id ? Prisma.sql`AND s.warehouse_id = ${q.warehouse_id}::uuid` : branches;
@@ -88,7 +90,7 @@ export async function stockRows(tx: Tx, me: Ctx, q: z.infer<typeof stockList>, l
       FROM items i JOIN units u ON u.id = i.base_unit_id WHERE i.deleted_at IS NULL AND i.track_stock AND (i.is_active OR EXISTS (SELECT 1 FROM stock_balances s WHERE s.item_id = i.id AND s.quantity > 0)) ${find} ${category}),
     calc AS (SELECT *, on_hand - reserved AS available, round(on_hand * average_cost, 4) AS stock_value FROM base)
     SELECT *, count(*) OVER ()::int AS total, sum(stock_value) OVER () AS total_value FROM calc WHERE ${show} ORDER BY ${by} ${dir}, name, id LIMIT ${limit} OFFSET ${offset}`;
-  return { total: rows[0]?.total ?? 0, stock_value: rows[0]?.total_value ?? '0', rows: rows.map(({ total: _, total_value: _v, ...r }) => r) };
+  return { total: rows[0]?.total ?? 0, stock_value: rows[0]?.total_value ?? '0', rows: rows.map(({ total: _, total_value: _v, ...r }) => ({ ...r, is_low: low(r) })) };
 }
 /** The document behind a movement, for showing and opening it. */
 const SOURCES: Record<string, { table: string; module: string }> = {
@@ -128,7 +130,7 @@ export class StockController {
       const held = await tx.stock_balances.findMany({ where: { item_id: id, quantity: { gt: 0 }, warehouses: mine(me) }, include: { warehouses: { select: { name: true } }, batches: true }, orderBy: [{ warehouses: { name: 'asc' } }, { batches: { expires_on: 'asc' } }] });
       const level = (await levels(tx, [id])).get(id)!;
       const { units, ...rest } = i;
-      return hideCost(me, { ...rest, ...level, available: level.on_hand.minus(level.reserved), unit: units.symbol, places: held.map((h) => ({ warehouse_id: h.warehouse_id, warehouse: h.warehouses.name, batch_id: h.batch_id, batch_number: h.batches?.batch_number ?? null, expires_on: h.batches?.expires_on ?? null, quantity: h.quantity })) });
+      return hideCost(me, { ...rest, ...level, available: level.on_hand.minus(level.reserved), is_low: low({ ...level, reorder_level: i.reorder_level }), unit: units.symbol, places: held.map((h) => ({ warehouse_id: h.warehouse_id, warehouse: h.warehouses.name, batch_id: h.batch_id, batch_number: h.batches?.batch_number ?? null, expires_on: h.batches?.expires_on ?? null, quantity: h.quantity })) });
     });
   }
   /** What a warehouse should hold, line by line, to count against. */
@@ -434,7 +436,7 @@ export class StockCountsController {
       if (c.status !== 'posted') throw new ConflictException('Only a posted count can be voided');
       const difference = await undo(tx, me, 'stock_count', id, 'Void stock count');
       await reverse(tx, me, 'stock_count', id, c.count_date, `Void stock count ${c.number}`);
-      await post(tx, me, { date: c.count_date, memo: `Void stock count ${c.number}: cost difference`, type: 'stock_count_void', id }, [{ account: 'cogs', debit: difference }, { account: 'inventory', credit: difference }]);
+      await post(tx, me, { date: await openDay(tx, c.count_date), memo: `Void stock count ${c.number}: cost difference`, type: 'stock_count_void', id }, [{ account: 'cogs', debit: difference }, { account: 'inventory', credit: difference }]);
       await tx.stock_counts.update({ where: { id }, data: { status: 'void', reason: [c.reason, `Void: ${b.reason}`].filter(Boolean).join('. ') } });
       await audit(tx, me, 'void', 'stock_count', id, `Voided stock count ${c.number}: ${b.reason}`);
       return { ok: true };

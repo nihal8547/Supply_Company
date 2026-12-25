@@ -9,7 +9,7 @@ export interface Line {
   id: string; item_id: string | null; unit_id: string | null; account_id?: string | null; account?: string | null; description: string; quantity: string; unit_price: string; discount_percent: string; tax_rate_id: string | null; line_total: string; unit: string; sku: string; track_stock?: boolean;
   received_quantity?: string; billed_quantity?: string; purchase_order_item_id?: string | null; goods_receipt_item_id?: string | null;
 }
-export interface Row { id: string; number: string; status: string; doc_date: string; supplier: string; total: string; expected_on?: string | null; late?: boolean; due_date?: string; amount_paid?: string; supplier_invoice_number?: string | null }
+export interface Row { id: string; number: string; status: string; doc_date: string; supplier: string; total: string; expected_on?: string | null; late?: boolean; due_date?: string; amount_paid?: string; balance?: string | null; state?: string; days_left?: number | null; supplier_invoice_number?: string | null }
 export interface Doc extends Omit<Row, 'supplier'> {
   supplier: Party & { email: string | null }; supplier_id: string; company?: Letterhead; branch_id: string | null; warehouse_id?: string | null; warehouse?: string | null; purchase_order_id?: string | null; goods_receipt_id?: string | null;
   notes: string | null; terms?: string | null; subtotal: string; discount_total: string; tax_total: string; void_reason?: string | null; lines: Line[]; related: Related[]; history: Event[];

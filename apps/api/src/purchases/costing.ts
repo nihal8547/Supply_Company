@@ -19,13 +19,18 @@ export interface CostedLine {
   account_id: string | null; purchase_order_item_id: string | null; goods_receipt_item_id: string | null;
 }
 
+/** Accounts a purchase line may go to. Customers, stock and cash are kept by their own documents, so they are not among them. */
+export const LINE_ACCOUNTS = {
+  deleted_at: null, is_active: true, bank_accounts: { none: {} }, AND: [{ OR: [{ type: { in: ['expense', 'asset'] } }, { system_key: { in: ['grn_clearing', 'opening_equity'] } }] }, { OR: [{ system_key: null }, { system_key: { notIn: ['receivable', 'inventory', 'pdc_receivable', 'van_cash', 'cash', 'petty_cash', 'bank'] } }] }],
+} satisfies Prisma.accountsWhereInput;
+
 /** Totals of a purchase document. Without a typed price: this supplier's price, then the item's purchase price. */
 export async function costLines(tx: Tx, supplierId: string | null, input: PurchaseLine[], decimals: number) {
   const ids = input.flatMap((l) => (l.item_id ? [l.item_id] : []));
   const items = new Map((await tx.items.findMany({ where: { id: { in: ids }, deleted_at: null }, include: { unit_conversions: true, tax_rates: true } })).map((i) => [i.id, i]));
   const own = new Map(supplierId ? (await tx.supplier_items.findMany({ where: { supplier_id: supplierId, item_id: { in: ids } } })).map((s) => [s.item_id, s.price]) : []);
   const rates = await tx.tax_rates.findMany({ where: { deleted_at: null, is_active: true } });
-  const accounts = new Set((await tx.accounts.findMany({ where: { deleted_at: null }, select: { id: true } })).map((a) => a.id));
+  const accounts = new Set((await tx.accounts.findMany({ where: LINE_ACCOUNTS, select: { id: true } })).map((a) => a.id));
   const round = (d: Dec) => d.toDecimalPlaces(decimals, D.ROUND_HALF_UP);
   let gross = new D(0), net = new D(0), tax = new D(0);
   const lines = input.map((l, n): CostedLine => {

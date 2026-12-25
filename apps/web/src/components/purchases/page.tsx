@@ -21,7 +21,7 @@ export function PurchasePage({ kind }: { kind: Kind }) {
     columns={[
       { head: 'Number', sort: 'number', cell: (r) => r.number }, { head: 'Date', sort: 'doc_date', cell: (r) => date(r.doc_date) }, { head: 'Supplier', sort: 'supplier', cell: (r) => <span className="block max-w-72 truncate">{r.supplier}</span> },
       ...(bill ? [{ head: 'Supplier’s invoice', sort: 'supplier_invoice_number', cell: (r: Row) => r.supplier_invoice_number }] : []), { head: 'Status', sort: 'status', cell: status },
-      ...(bill ? [{ head: 'Due', sort: 'due_date', cell: (r: Row) => date(r.due_date) }, { head: 'Balance', end: true, cell: (r: Row) => (r.status === 'posted' ? money(Number(r.total) - Number(r.amount_paid)) : '–') }] : [{ head: 'Expected', sort: 'expected_on', cell: (r: Row) => date(r.expected_on) }]),
+      ...(bill ? [{ head: 'Due', sort: 'due_date', cell: (r: Row) => date(r.due_date) }, { head: 'Balance', end: true, cell: (r: Row) => (r.balance == null ? '–' : money(r.balance)) }] : [{ head: 'Expected', sort: 'expected_on', cell: (r: Row) => date(r.expected_on) }]),
       { head: 'Total', sort: 'total', end: true, cell: (r) => money(r.total) },
     ]}
     line={(r) => ({ title: r.supplier, end: money(r.total), sub: `${r.number} · ${date(r.doc_date)}`, subEnd: status(r) })}
