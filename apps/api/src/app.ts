@@ -15,6 +15,7 @@ import { ItemsController, PriceListsController } from './items/items.controller.
 import { ImportsController } from './items/imports.controller.js';
 import { SalesDocuments } from './sales/documents.js';
 import { SalesControllers } from './sales/sales.controller.js';
+import { ExportsController } from './settings/exports.controller.js';
 import { TrashController } from './settings/trash.controller.js';
 import { ErrorFilter } from './common/http.js';
 import { RateLimiter } from './common/rate-limit.js';
@@ -37,7 +38,7 @@ class HealthController {
 
 @Module({
   controllers: [HealthController, AuthController, PlatformController, CompanyController, ModulesController, UsersController, ApprovalsController,
-    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, TrashController],
+    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, TrashController, ExportsController],
   providers: [Db, SalesDocuments, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}

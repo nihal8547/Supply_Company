@@ -292,3 +292,26 @@ describe('the rest', () => {
     expect(d.overdue.count).toBe(0);
   });
 });
+
+describe('exports', () => {
+  it('gives a safe CSV, only with the export right, and never cost to people who may not see it', async () => {
+    const raw = async (path: string, token: string) => { const r = await fetch(`${await app.getUrl()}/api/v1${path}`, { headers: { authorization: `Bearer ${token}` } }); return { status: r.status, text: await r.text() }; };
+    const token = async (email: string) => (await client()('POST', '/auth/login', { email, password: 'Own-Secret-2041', token: true })).body.token;
+    await ok(a.owner('POST', '/customers', { name: '=HYPERLINK("http://bad.test")', phone: '+974 5555 1234' }));
+    const mine = await raw('/exports/customers', await token(a.email));
+    expect(mine.text).toContain(`"'=HYPERLINK(""http://bad.test"")"`);
+    expect(mine.text).toContain(',+974 5555 1234,');
+    expect((await raw('/exports/items', await token(a.email))).text).toContain('purchase_price');
+    const theirs = await raw('/exports/items', await token('man@salesco.test'));
+    expect(theirs.status === 403 || !theirs.text.includes('purchase_price')).toBe(true);
+    expect((await raw('/exports/customers', await token(b.email))).text).not.toContain('Al Noor');
+    expect((await raw('/exports/constructor', await token(a.email))).status).toBe(404);
+  });
+  it('lists overdue invoices only', async () => {
+    const c = await ok(a.owner('POST', '/customers', { name: 'Late payer', credit_limit: '9000' }));
+    const inv = await ok(a.owner('POST', '/invoices', doc(c.id, [line(box, '2')], { doc_date: '2026-01-01', due_date: '2026-01-31' })));
+    await ok(a.owner('POST', `/invoices/${inv.id}/submit`));
+    expect((await ok(a.owner('GET', '/invoices?status=overdue'))).rows.map((r: any) => r.id)).toEqual([inv.id]);
+    expect((await ok(a.owner('GET', `/customers/${c.id}`))).credit.overdue).toBe('8');
+  });
+});

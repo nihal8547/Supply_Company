@@ -50,7 +50,7 @@ export async function saveCustomer(tx: Tx, me: Ctx, id: string | null, b: Custom
 export async function creditPosition(tx: Tx, customerId: string) {
   const [r] = await tx.$queryRaw<{ owed: Prisma.Decimal; ordered: Prisma.Decimal; overdue: Prisma.Decimal }[]>`
     SELECT (SELECT coalesce(sum((total - amount_paid) * exchange_rate), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted') AS owed,
-      (SELECT coalesce(sum((total - amount_paid) * exchange_rate), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted' AND due_date < current_date) AS overdue,
+      (SELECT coalesce(sum((total - amount_paid) * exchange_rate), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted' AND due_date < (now() AT TIME ZONE (SELECT timezone FROM company_settings))::date) AS overdue,
       (SELECT coalesce(sum(o.exchange_rate * i.line_total * (i.quantity - i.invoiced_quantity) / i.quantity), 0) FROM sales_orders o JOIN sales_order_items i ON i.sales_order_id = o.id
         WHERE o.customer_id = ${customerId}::uuid AND o.status IN ('approved','partially_delivered','delivered') AND o.deleted_at IS NULL) AS ordered`;
   return r!;

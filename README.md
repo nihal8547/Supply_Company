@@ -35,16 +35,18 @@ pnpm test                  # creates and drops its own database, supply_test
 - **Company separation.** Code can reach the database only through `Db.tenant()` or `Db.platform()`. Row-level security applies to every table with a `company_id`, and foreign keys include `company_id`.
 - **Access.** Every route carries one of `@Public`, `@SignedIn`, `@Member`, `@PlatformAdmin` or `@Allow(module, action)`. A route without one is refused.
 - **Accounting.** The database itself refuses unbalanced journals, changes to posted ones and entries in a locked period.
+- **Sales documents.** `apps/api/src/sales/documents.ts` runs quotations, sales orders and invoices. `pricing.ts` works out every price and total; the browser only shows them. Posted invoices are never edited, only voided.
+- **Interface.** The page structure follows Zoho Books, with our own colours: view menu and table, record beside its list, action strip, “What’s next”, paper preview, labels left of inputs, save bar at the bottom. Build new pages from `components/records.tsx` and `components/ui.tsx` so they match.
 - **Schema.** Edit the database with a new SQL file in `apps/api/prisma/migrations`, then run `prisma db pull` and `prisma generate`.
 
 ## In production
 
-Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and replaces `X-Forwarded-For`, and set `TRUST_PROXY=1`. Without one, keep `TRUST_PROXY=0`; otherwise callers can fake their address and avoid the sign-in limits. Set `NODE_ENV=production` so cookies are sent over HTTPS only.
+Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and replaces `X-Forwarded-For`, and set `TRUST_PROXY=1`. Without one, keep `TRUST_PROXY=0`; otherwise callers can fake their address and avoid the sign-in limits. After every update run `pnpm db:setup` before starting the API; it applies new migrations and registers new modules. Set `NODE_ENV=production` so cookies are sent over HTTPS only.
 
 ## Phases
 
 1. **Foundation: done.** Schema, companies, platform admin, users and roles, modules, approval rules, currency.
-2. CRM and sales
+2. **CRM and sales: done.** Customers, items, barcodes, Excel/CSV import, price lists, enquiries, quotations, sales orders, invoices, approvals, English and Arabic PDFs, tasks, follow-ups, trash.
 3. Inventory and purchases
 4. Accounts
 5. Van sales and fleet

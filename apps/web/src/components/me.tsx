@@ -14,12 +14,16 @@ export interface Me {
   sidebar: { key: string; name: string; items: NavItem[] }[];
   pages: NavItem[];
   permissions: string[];
+  can_see_cost?: boolean;
   links: Record<string, Link[]>;
 }
 interface Value extends Me {
   reload: () => Promise<void>;
   can: (permission: string) => boolean;
   t: (s: string) => string;
+  money: (v: string | number | null | undefined, code?: boolean) => string;
+  /** Today's date where the company is, not where this device is. */
+  today: string;
   date: (d: string | Date | null | undefined, time?: boolean) => string;
 }
 const Context = createContext<Value | null>(null);
@@ -56,9 +60,14 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     if (!me) return null;
     const allowed = new Set(me.permissions);
     const zone = me.company?.timezone;
+    /** Keeps amounts and dates in order inside Arabic text. */
+    const whole = (s: string) => (me.user.language === 'ar' ? `\u2066${s}\u2069` : s);
+    const { decimals = 2, code = '' } = me.company?.currency ?? {};
     return {
       ...me, reload, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
-      date: (d, time) => d ? new Intl.DateTimeFormat(me.user.language === 'ar' ? 'ar-QA-u-nu-latn' : 'en-GB', { dateStyle: 'medium', ...(time && { timeStyle: 'short' }), timeZone: zone }).format(new Date(d)) : '–',
+      today: new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date()),
+      money: (v, withCode) => v == null ? '–' : whole(`${Number(v).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${withCode ? ` ${code}` : ''}`),
+      date: (d, time) => d ? whole(new Intl.DateTimeFormat(me.user.language === 'ar' ? 'ar-QA-u-nu-latn' : 'en-GB', { dateStyle: 'medium', ...(time && { timeStyle: 'short' }), timeZone: zone }).format(new Date(d))) : '–',
     };
   }, [me, reload]);
 

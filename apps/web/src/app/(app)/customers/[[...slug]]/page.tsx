@@ -1,0 +1,21 @@
+'use client';
+import { Upload } from 'lucide-react';
+import Link from 'next/link';
+import { CustomerDetail, CustomerForm } from '@/components/customers';
+import { ImportPage } from '@/components/import';
+import { useMe } from '@/components/me';
+import { Records } from '@/components/records';
+import { api } from '@/lib/api';
+import type { Customer } from '@/lib/types';
+
+export default function Customers() {
+  const { money, can } = useMe();
+  return <Records<Customer> module="customers" path="/customers" title="Customers" one="customer"
+    columns={[{ head: 'Name', cell: (r) => r.name }, { head: 'Code', cell: (r) => r.code }, { head: 'Phone', cell: (r) => r.phone && <span dir="ltr">{r.phone}</span> }, { head: 'Salesman', cell: (r) => r.salesman }, { head: 'Owes', end: true, cell: (r) => money(r.balance) }, { head: 'Credit limit', end: true, cell: (r) => money(r.credit_limit) }]}
+    line={(r) => ({ title: r.name, end: Number(r.balance) ? money(r.balance) : '', sub: r.phone ?? r.code, subEnd: !r.is_active && 'Inactive' })}
+    filter={{ name: 'active', options: [['true', 'Active'], ['false', 'Inactive']] }}
+    detail={(id, changed) => <CustomerDetail id={id} changed={changed} />} form={(id) => <CustomerForm key={id} id={id} />} extra={{ import: <ImportPage entity="customers" /> }}
+    menu={can('customers:create') && <Link href="/customers/import"><Upload size={15} className="me-2 inline" />Import customers</Link>} name={(r) => r.name}
+    bulk={[{ label: 'Delete', need: 'customers:delete', danger: true, fits: () => true, run: (r) => api('DELETE', `/customers/${r.id}`) }]}
+    empty="Add one, or import your list from Excel." />;
+}

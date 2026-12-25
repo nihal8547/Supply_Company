@@ -8,12 +8,40 @@
   --color-ink: #1c2430;
   --color-muted: #5d6878;
   --color-line: #e3e7ec;
-  --color-side: #f6f7f9;
+  --color-side: #f7f8fa;
+  --color-control: #d3d8e0;
 }
 @layer base {
-  html { @apply text-ink bg-white text-sm antialiased; }
+  html { @apply text-ink bg-white antialiased; font-size: 13px; line-height: 1.5; }
   button:not(:disabled), [role='button'], summary { cursor: pointer; }
   :focus-visible { outline: 2px solid var(--color-brand); outline-offset: 1px; }
+  summary { list-style: none; }
   summary::-webkit-details-marker { display: none; }
 }
+@layer components {
+  .field { @apply space-y-1.5; }
+  .field-label { @apply block; }
+  /* Record forms: label on the left, input on the right. */
+  @media (width >= 40rem) {
+    .form-rows .field:not(.stack *) { @apply grid items-start gap-x-4 space-y-0; grid-template-columns: 10.5rem minmax(0, 1fr); }
+    .form-rows .field:not(.stack *) > .field-label { @apply pt-1.5; }
+  }
+  .form-foot { @apply sticky bottom-0 z-10 -mx-5 -mb-5 flex items-center gap-2.5 border-t border-line bg-white px-5 py-3; box-shadow: 0 -2px 8px rgb(0 0 0 / 0.05); }
+  .form-body > :not(.form-foot) { max-width: 62rem; }
+  .paper { @apply relative mx-auto max-w-3xl overflow-hidden border border-line bg-white px-8 py-10 shadow-sm sm:px-12; }
+  .ribbon { @apply absolute start-0 top-0 h-28 w-28 overflow-hidden; }
+  .ribbon span { @apply absolute -start-10 top-6 w-40 -rotate-45 py-1 text-center text-[11px] font-medium text-white rtl:rotate-45; }
+}
+/* Action strip of an open record: flat buttons divided by thin lines. */
+.strip { display: flex; flex-wrap: wrap; border-block: 1px solid var(--color-line); background: var(--color-side); }
+.strip > :is(a, button), .strip > details > summary { height: 2.375rem; border: 0; border-inline-end: 1px solid var(--color-line); border-radius: 0; background: none; padding-inline: 0.95rem; font-weight: 400; }
+.strip > :is(a, button):hover, .strip > details > summary:hover { background: color-mix(in srgb, var(--color-line) 55%, transparent); }
+.strip > details > div { inset-inline: 0 auto; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* Labels: only the label sheet is printed, one label to a sticker. */
+@media print {
+  body:has(.print-area) * { visibility: hidden; }
+  .print-area, .print-area * { visibility: visible !important; }
+  .print-area { position: fixed; inset: 0; max-height: none !important; overflow: visible !important; }
+  .print-area .label { border: 0; break-inside: avoid; }
+}

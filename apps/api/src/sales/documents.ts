@@ -69,20 +69,24 @@ export class SalesDocuments {
 
   list(me: Ctx, type: SalesDoc, q: z.infer<typeof listDocs>) {
     const d = SALES[type];
-    const overdue = q.status === 'overdue';
-    const where = {
+    const overdue = q.status === 'overdue' && type === 'invoice';
+    const where = (tx: Tx, now: Date) => ({
       AND: visible(me), customer_id: q.customer_id, status: overdue ? 'posted' : q.status,
-      doc_date: { gte: q.from ? day(q.from) : undefined, lte: q.to ? day(q.to) : undefined }, ...(overdue && { due_date: { lt: day() } }),
+      doc_date: { gte: q.from ? day(q.from) : undefined, lte: q.to ? day(q.to) : undefined }, ...(overdue && { due_date: { lt: now }, amount_paid: { lt: tx.invoices.fields.total } }),
       ...(q.q && { OR: [{ number: contains(q.q) }, { customers: { name: contains(q.q) } }] }),
-    };
+    });
     return this.db.tenant(me.companyId, async (tx) => {
-      const rows = await model(tx, d.table).findMany({ where, orderBy: [{ doc_date: 'desc' }, { created_at: 'desc' }], skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } } } });
-      return hideCost(me, { total: await model(tx, d.table).count({ where }), rows: rows.map(({ customers, ...r }) => ({ ...r, customer: (customers as { name: string }).name })) });
+      const filter = where(tx, (await this.settings(tx)).today);
+      const rows = await model(tx, d.table).findMany({ where: filter, orderBy: [{ doc_date: 'desc' }, { created_at: 'desc' }], skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } } } });
+      return hideCost(me, { total: await model(tx, d.table).count({ where: filter }), rows: rows.map(({ customers, ...r }) => ({ ...r, customer: (customers as { name: string }).name })) });
     });
   }
 
   one(me: Ctx, type: SalesDoc, id: string) {
-    return this.db.tenant(me.companyId, async (tx) => hideCost(me, await this.full(tx, me, type, id)));
+    return this.db.tenant(me.companyId, async (tx) => hideCost(me, {
+      ...(await this.full(tx, me, type, id)),
+      company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId }, select: { name: true, address: true, phone: true, email: true, cr_number: true, tax_number: true, logo_url: true } }),
+    }));
   }
 
   async full(tx: Tx, me: Ctx, type: SalesDoc, id: string) {
@@ -101,10 +105,12 @@ export class SalesDocuments {
     }
     const approval = await tx.approvals.findFirst({ where: { document_type: type, document_id: id }, orderBy: { created_at: 'desc' }, include: { users_approvals_company_id_decided_byTousers: { select: { name: true } }, approval_rules: { select: { name: true } } } });
     const history = await tx.audit_logs.findMany({ where: { entity_type: type, entity_id: id }, orderBy: { created_at: 'desc' }, take: 50, select: { id: true, created_at: true, user_name: true, summary: true } });
+    let canDecide = approval?.status === 'pending' && me.permissions.has('approvals:approve');
+    if (approval && canDecide) try { this.mayApprove(me, type, approval); } catch { canDecide = false; }
     return {
       ...doc, customer: { id: customer.id, name: customer.name, name_ar: customer.name_ar, phone: customer.phone, email: customer.email, tax_number: customer.tax_number, address: customer.addresses[0]?.line1 ?? null, document_language: customer.document_language },
       lines: lines.map(({ units, items, ...l }: any) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null })), related, history,
-      approval: approval && { status: approval.status, reason: approval.reason, note: approval.decision_note, decided_by: approval.users_approvals_company_id_decided_byTousers?.name ?? null, rule: approval.approval_rules?.name ?? null },
+      approval: approval && { id: approval.id, can_decide: canDecide, status: approval.status, reason: approval.reason, note: approval.decision_note, decided_by: approval.users_approvals_company_id_decided_byTousers?.name ?? null, rule: approval.approval_rules?.name ?? null },
     };
   }
 

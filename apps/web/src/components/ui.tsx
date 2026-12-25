@@ -1,35 +1,40 @@
 'use client';
-import { Check, Copy, X } from 'lucide-react';
+import { Check, ChevronDown, Copy, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { api, ApiError } from '@/lib/api';
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 
+const plain = 'border border-control bg-side hover:bg-line/60';
+/** Links that look like buttons. */
+export const linkButton = `inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-md px-3 font-medium ${plain}`;
+export const primaryLink = 'inline-flex h-8.5 shrink-0 items-center gap-1.5 rounded-md bg-brand px-3 font-medium text-white hover:bg-brand-dark';
+
 export function Button({ variant = 'plain', className, busy, ...p }: ComponentProps<'button'> & { variant?: 'primary' | 'plain' | 'danger' | 'quiet'; busy?: boolean }) {
   return (
     <button type="button" {...p} disabled={p.disabled || busy} aria-busy={busy} className={cx(
-      'inline-flex h-9 shrink-0 items-center justify-center gap-1.5 rounded-md px-3.5 font-medium transition-colors disabled:opacity-50',
+      'inline-flex h-8.5 shrink-0 items-center justify-center gap-1.5 rounded-md px-3 font-medium transition-colors disabled:opacity-50',
       variant === 'primary' && 'bg-brand text-white hover:bg-brand-dark',
-      variant === 'plain' && 'border border-line bg-white hover:bg-side',
+      variant === 'plain' && plain,
       variant === 'danger' && 'border border-red-200 bg-white text-red-700 hover:bg-red-50',
       variant === 'quiet' && 'px-2 text-muted hover:bg-black/5 hover:text-ink', className)} />
   );
 }
 /** Full width unless the caller sets a width. */
 const width = (c?: string) => (/(^|\s)w-/.test(c ?? '') ? '' : 'w-full');
-const control = 'rounded-md border border-line bg-white px-3 text-ink placeholder:text-muted/70 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/20 disabled:bg-side aria-invalid:border-red-500';
-export const Input = ({ className, ...p }: ComponentProps<'input'>) => <input {...p} className={cx(control, width(className), 'h-9', className)} />;
+const control = 'rounded-md border border-control bg-white px-2.5 text-ink placeholder:text-muted/70 focus:border-brand focus:outline-none focus:ring-3 focus:ring-brand/15 disabled:bg-side aria-invalid:border-red-500';
+export const Input = ({ className, ...p }: ComponentProps<'input'>) => <input {...p} className={cx(control, width(className), 'h-8.5', className)} />;
 export const Textarea = ({ className, ...p }: ComponentProps<'textarea'>) => <textarea rows={3} {...p} className={cx(control, width(className), 'py-2', className)} />;
-export const Select = ({ className, ...p }: ComponentProps<'select'>) => <select {...p} className={cx(control, width(className), 'h-9', className)} />;
+export const Select = ({ className, ...p }: ComponentProps<'select'>) => <select {...p} className={cx(control, width(className), 'h-8.5', className)} />;
 
 export function Field({ label, required, hint, error, children }: { label: string; required?: boolean; hint?: string; error?: string; children: (p: { id: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string }) => ReactNode }) {
   const id = useId();
   const note = error ?? hint;
   return (
-    <div className="space-y-1.5">
-      <label htmlFor={id} className={cx('block font-medium', required && 'text-red-700')}>{label}{required && ' *'}</label>
-      {children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': note ? `${id}-note` : undefined })}
-      {note && <p id={`${id}-note`} className={cx('text-xs', error ? 'text-red-700' : 'text-muted')}>{note}</p>}
+    <div className="field">
+      <label htmlFor={id} className={cx('field-label', required && 'text-red-700')}>{label}{required && '*'}</label>
+      <div className="min-w-0">{children({ id, 'aria-invalid': error ? true : undefined, 'aria-describedby': note ? `${id}-note` : undefined })}
+        {note && <p id={`${id}-note`} className={cx('mt-1 text-xs', error ? 'text-red-700' : 'text-muted')}>{note}</p>}</div>
     </div>
   );
 }
@@ -50,7 +55,7 @@ export const ErrorNote = ({ error }: { error: Error | string | null | undefined 
 export const Empty = ({ title, children }: { title: string; children?: ReactNode }) => <div className="px-6 py-16 text-center"><p className="text-base font-medium">{title}</p>{children && <div className="mx-auto mt-2 max-w-md text-muted">{children}</div>}</div>;
 
 export function PageHeader({ title, children }: { title: string; children?: ReactNode }) {
-  return <header className="sticky top-0 z-10 flex min-h-16 flex-wrap items-center gap-3 border-b border-line bg-white px-5 py-3"><h1 className="me-auto text-xl font-semibold">{title}</h1>{children}</header>;
+  return <header className="sticky top-0 z-10 flex min-h-15 flex-wrap items-center gap-2.5 border-b border-line bg-white px-5 py-2.5"><h1 className="me-auto text-lg font-semibold">{title}</h1>{children}</header>;
 }
 export function Section({ title, description, action, children }: { title: string; description?: string; action?: ReactNode; children: ReactNode }) {
   return <section className="border-b border-line px-5 py-6"><div className="mb-4 flex flex-wrap items-start gap-3"><div className="me-auto"><h2 className="text-base font-semibold">{title}</h2>{description && <p className="mt-1 max-w-2xl text-muted">{description}</p>}</div>{action}</div>{children}</section>;
@@ -58,10 +63,12 @@ export function Section({ title, description, action, children }: { title: strin
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: [T, string][] }) {
   return <div role="tablist" className="flex gap-6 border-b border-line px-5">{tabs.map(([k, label]) => <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={cx('-mb-px border-b-2 py-3 font-medium', value === k ? 'border-brand text-ink' : 'border-transparent text-muted hover:text-ink')}>{label}</button>)}</div>;
 }
+/** Small capital headings on a tinted row, the same on every table. */
+export const thead = 'border-y border-line bg-side text-[11px] tracking-wide text-muted uppercase [&_th]:whitespace-nowrap';
 export function Table({ head, children }: { head: string[]; children: ReactNode }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-max text-start"><thead className="border-b border-line bg-side text-xs text-muted"><tr>{head.map((h, i) => <th key={i} scope="col" className="px-5 py-2.5 text-start font-medium">{h}</th>)}</tr></thead><tbody className="divide-y divide-line">{children}</tbody></table></div>;
+  return <div className="overflow-x-auto"><table className="w-full min-w-max text-start"><thead className={thead}><tr>{head.map((h, i) => <th key={i} scope="col" className="px-5 py-2 text-start font-semibold">{h}</th>)}</tr></thead><tbody className="divide-y divide-line">{children}</tbody></table></div>;
 }
-export const Td = ({ className, ...p }: ComponentProps<'td'>) => <td {...p} className={cx('px-5 py-3 align-middle', className)} />;
+export const Td = ({ className, ...p }: ComponentProps<'td'>) => <td {...p} className={cx(!/(^|\s)px-/.test(className ?? '') && 'px-5', 'py-3 align-middle', className)} />;
 export function Pager({ page, size, total, onPage, t }: { page: number; size: number; total: number; onPage: (p: number) => void; t: (s: string) => string }) {
   if (total <= size) return null;
   return <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3"><span className="me-2 text-muted tabular-nums">{(page - 1) * size + 1}–{Math.min(page * size, total)} / {total}</span><Button disabled={page === 1} onClick={() => onPage(page - 1)}>{t('Previous')}</Button><Button disabled={page * size >= total} onClick={() => onPage(page + 1)}>{t('Next')}</Button></div>;
@@ -72,7 +79,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => { const d = ref.current; if (d && !d.open) d.showModal(); }, []);
   return (
-    <dialog ref={ref} onClose={onClose} aria-label={title} className={cx('m-auto max-h-[92dvh] w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-white p-0 shadow-xl backdrop:bg-black/40', wide ? 'max-w-4xl' : 'max-w-lg')}>
+    <dialog ref={ref} onClose={onClose} aria-label={title} className={cx('m-auto max-h-[92dvh] w-[calc(100%-2rem)] overflow-hidden rounded-lg bg-white p-0 shadow-xl backdrop:bg-black/50', wide ? 'max-w-4xl' : 'max-w-lg', 'stack')}>
       <div className="flex max-h-[92dvh] flex-col"><div className="flex items-center border-b border-line py-3 ps-5 pe-3"><h2 className="me-auto text-base font-semibold">{title}</h2><Button variant="quiet" aria-label="Close" onClick={onClose}><X size={18} /></Button></div><div className="overflow-y-auto p-5">{children}</div></div>
     </dialog>
   );
@@ -113,3 +120,33 @@ export function useDebounced<T>(value: T, ms = 250) {
   return v;
 }
 export const Loading = ({ error }: { error?: Error | null }) => error ? <div className="p-5"><ErrorNote error={error} /></div> : <div className="grid place-items-center py-24"><Spinner /></div>;
+
+const STATUS: Record<string, string> = { approved: 'text-emerald-700', accepted: 'text-emerald-700', posted: 'text-sky-700', sent: 'text-sky-700', new: 'text-sky-700', won: 'text-emerald-700', done: 'text-emerald-700', paid: 'text-emerald-700', delivered: 'text-emerald-700', invoiced: 'text-emerald-700', converted: 'text-emerald-700', pending_approval: 'text-amber-700', in_progress: 'text-amber-700', quoted: 'text-violet-700', partially_delivered: 'text-amber-700', overdue: 'text-orange-700', rejected: 'text-red-700', lost: 'text-red-700', expired: 'text-red-700' };
+export const words = (s: string) => s.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase());
+/** Coloured capitals without a box, as in the lists. */
+export const Status = ({ value, children }: { value: string; children?: ReactNode }) => <span className={cx('text-xs font-medium whitespace-nowrap uppercase', STATUS[value] ?? 'text-muted')}>{children ?? words(value)}</span>;
+/** Secondary actions behind one button. */
+export function Menu({ label, bare, children }: { label: ReactNode; bare?: boolean; children: ReactNode }) {
+  return (
+    <details className="menu relative" onClick={(e) => { if ((e.target as HTMLElement).closest('a,button')) e.currentTarget.open = false; }} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
+      <summary className={cx('inline-flex h-8.5 items-center gap-1.5 rounded-md font-medium', bare ? '-ms-2 px-2 hover:bg-side' : `px-3 ${plain}`)}>{label}<ChevronDown size={15} className={bare ? 'text-brand' : 'text-muted'} /></summary>
+      <div className={cx(bare ? 'start-0' : 'end-0', 'absolute z-20 mt-1 max-h-96 w-56 overflow-y-auto rounded-md border border-line bg-white p-1.5 shadow-lg [&>*]:block [&>*]:w-full [&>*]:rounded [&>*]:px-2.5 [&>*]:py-2 [&>*]:text-start [&>*:hover]:bg-brand [&>*:hover]:text-white')}>{children}</div>
+    </details>
+  );
+}
+/** A label and value pair on detail pages. Empty values are left out. */
+export const Fact = ({ label, children }: { label: string; children?: ReactNode }) => (children === null || children === undefined || children === '' || children === false ? null : <div><dt className="text-xs text-muted">{label}</dt><dd className="mt-0.5 break-words">{children}</dd></div>);
+
+/** Heading of an open record: title, close button, and one strip with everything that can be done with it. */
+export function RecordHeader({ title, sub, onClose, children }: { title: ReactNode; sub?: ReactNode; onClose: () => void; children?: ReactNode }) {
+  return (
+    <header className="sticky top-0 z-10 bg-white">
+      <div className="flex min-h-15 items-center gap-3 px-5 py-2.5"><div className="me-auto min-w-0">{sub && <p className="text-xs text-muted">{sub}</p>}<h1 className="truncate text-lg font-semibold">{title}</h1></div><Button variant="quiet" aria-label="Close" className="max-lg:hidden" onClick={onClose}><X size={19} /></Button></div>
+      {children && <div className="strip">{children}</div>}
+    </header>
+  );
+}
+/** The one thing to do now, above the document. */
+export const NextStep = ({ children, action }: { children: ReactNode; action: ReactNode }) => <div className="mx-5 mt-5 flex flex-wrap items-center gap-x-4 gap-y-3 rounded-lg border border-line bg-white px-4 py-3 shadow-xs"><p className="me-auto"><b className="me-2 text-xs tracking-wide text-brand uppercase">What’s next?</b>{children}</p>{action}</div>;
+/** Save bar that stays at the bottom of long forms. */
+export const FormFoot = ({ children }: { children: ReactNode }) => <div className="form-foot">{children}</div>;
