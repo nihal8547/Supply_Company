@@ -66,6 +66,12 @@
   body:has(.paper):not(:has(.print-area)) :not(:has(.paper), .paper, .paper *), .paper .ribbon { display: none !important; }
   body:has(.paper) :has(.paper) { display: block; height: auto !important; min-height: 0 !important; margin: 0 !important; padding: 0 !important; overflow: visible !important; }
   .paper { max-width: none; border: 0; padding: 0; box-shadow: none; print-color-adjust: exact; }
+  /* Wide tables of a report fit the paper: narrow cells, headings on two lines. */
+  .report .overflow-x-auto { overflow: visible; }
+  .report table { min-width: 0 !important; font-size: 10.5px; }
+  .report :is(th, td) { padding: 0.3rem 0.35rem; white-space: normal; }
+  .report th, .report th * { white-space: normal !important; letter-spacing: 0; font-size: 9px; }
+  .report tr { break-inside: avoid; }
   body:has(.print-area) * { visibility: hidden; }
   .print-area, .print-area * { visibility: visible !important; }
   .print-area { position: fixed; inset: 0; max-height: none !important; overflow: visible !important; }
