@@ -572,6 +572,13 @@ describe('figures shown while someone types', () => {
     const off = await ok(a.owner('POST', '/journals/check', { lines: [{ debit: '10', credit: '0' }, { debit: '0', credit: '9.99' }] }));
     expect([Number(off.difference), off.balanced]).toEqual([0.01, false]);
   });
+  it('counts a payment for the seller of the invoice when nobody was chosen', async () => {
+    const c = await customer(); const i = await item(); await stockUp(i.id, '5', '4');
+    const seller = await addUser(a.owner, 'Sales Manager', 'payseller@books.test');
+    const x = await sell(c, [line(i, '2')], { salesman_id: seller.id });
+    expect((await get(`/payments-received/${(await receive(c, '20', { allocations: [{ id: x.id, amount: '20' }] })).id}`)).salesman_id).toBe(seller.id);
+    expect((await get('/sales-performance/targets?month=' + day(0).slice(0, 7))).rows.length).toBeGreaterThan(1);
+  });
   it('reads money in and money out columns of a bank statement', async () => {
     const bank = await ok(a.owner('POST', '/banking', { name: 'Two columns', kind: 'bank' }));
     await ok(a.owner('POST', `/banking/${bank.id}/statement`, { rows: [{ date: day(0), description: 'IN', money_in: '100.25' }, { date: day(0), description: 'OUT', money_out: '40' }] }));

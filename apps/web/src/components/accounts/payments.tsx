@@ -118,6 +118,12 @@ function Editor({ side, id, start }: { side: Side; id: string | null; start: Sta
   const [shares, setShares] = useState(start.shares);
   const [v, setV] = useState({ payment_date: dateOnly(d?.payment_date) || today, method: d?.method ?? 'cash', amount: start.amount, bank_account_id: d?.bank_account_id ?? '', reference: d?.reference ?? '', notes: d?.notes ?? '', salesman_id: d?.salesman_id ?? '', number: d?.cheque?.cheque_number ?? '', bank_name: d?.cheque?.bank_name ?? '', due_on: dateOnly(d?.cheque?.due_on) });
   const set = (c: Partial<typeof v>) => setV((o) => ({ ...o, ...c }));
+  /** Coming from one invoice, a part payment goes to that invoice until someone changes the list. */
+  const [first] = Object.entries(start.shares.typed);
+  const amount = (a: string) => {
+    if (!id && first && !shares.oldest && Object.keys(shares.typed).length === 1 && [v.amount, first[1]].includes(shares.typed[first[0]]!)) setShares({ oldest: false, typed: { [first[0]]: Number(a) > Number(first[1]) ? first[1] : a } });
+    set({ amount: a });
+  };
   const { run, busy, error, fields } = useAction();
   const cheque = v.method === 'cheque';
   const save = (draft: boolean) => run(async () => {
@@ -132,13 +138,13 @@ function Editor({ side, id, start }: { side: Side; id: string | null; start: Sta
     <form className="space-y-7" onSubmit={(e) => { e.preventDefault(); void save(false); }}>
       <div className="-mx-5 -mt-5 border-b border-line bg-side px-5 py-5"><div className="max-w-2xl"><Field label={x.party} required error={fields.party_id}>{(p) => <Picker {...p} placeholder={`Choose a ${side}`} path={x.parties} value={party} onChange={(c) => { setParty(c); setShares({ oldest: true, typed: {} }); }} />}</Field></div></div>
       <div className="grid max-w-5xl gap-x-10 gap-y-4 lg:grid-cols-2">
-        <Field label="Amount" required error={fields.amount}>{(p) => <Input {...p} required inputMode="decimal" value={v.amount} onChange={(e) => set({ amount: e.target.value })} />}</Field>
+        <Field label="Amount" required error={fields.amount}>{(p) => <Input {...p} required inputMode="decimal" value={v.amount} onChange={(e) => amount(e.target.value)} />}</Field>
         <Field label="Date" error={fields.payment_date}>{(p) => <Input {...p} type="date" value={v.payment_date} onChange={(e) => set({ payment_date: e.target.value })} />}</Field>
         <Field label="How" required>{(p) => <Select {...p} value={v.method} onChange={(e) => set({ method: e.target.value, bank_account_id: '' })}>{METHODS.filter(([m]) => m !== 'cheque' || can('cheques:view') || cheque || !can('banking:view')).map(([m, l]) => <option key={m} value={m}>{l}</option>)}</Select>}</Field>
         <AccountField base={k.path} method={v.method} value={v.bank_account_id} onChange={(bank_account_id) => set({ bank_account_id })} label={side === 'customer' ? 'Received in' : 'Paid from'} optional={cheque ? 'Decide when it is paid in' : undefined} error={fields.bank_account_id} />
         {cheque && <><Field label="Cheque number" required error={fields['cheque.number']}>{(p) => <Input {...p} required maxLength={40} value={v.number} onChange={(e) => set({ number: e.target.value })} />}</Field><Field label="Bank of the cheque" required error={fields['cheque.bank_name']}>{(p) => <Input {...p} required maxLength={100} value={v.bank_name} onChange={(e) => set({ bank_name: e.target.value })} />}</Field><Field label="Date on the cheque" required error={fields['cheque.due_on']}>{(p) => <Input {...p} type="date" required value={v.due_on} onChange={(e) => set({ due_on: e.target.value })} />}</Field></>}
         <Field label="Reference" hint={v.method === 'bank' ? 'The number on the transfer.' : undefined}>{(p) => <Input {...p} maxLength={100} value={v.reference} onChange={(e) => set({ reference: e.target.value })} />}</Field>
-        {side === 'customer' && <SalespersonField value={v.salesman_id} name={d?.salesman} onChange={(salesman_id) => set({ salesman_id })} error={fields.salesman_id} />}
+        {side === 'customer' && <SalespersonField none="From the customer or the invoice" value={v.salesman_id} name={d?.salesman} onChange={(salesman_id) => set({ salesman_id })} error={fields.salesman_id} />}
       </div>
       {party && <SpreadTable key={party.id} side={side} base={k.path} party={party.id} amount={v.amount} value={shares} onChange={setShares} />}
       <div className="max-w-xl"><Field label="Notes">{(p) => <Textarea {...p} maxLength={2000} value={v.notes} onChange={(e) => set({ notes: e.target.value })} />}</Field></div>

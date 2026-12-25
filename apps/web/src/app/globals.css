@@ -47,12 +47,14 @@
     .form-rows .field:not(.stack *) { @apply grid items-start gap-x-4 space-y-0; grid-template-columns: 10.5rem minmax(0, 1fr); }
     .form-rows .field:not(.stack *) > .field-label { @apply pt-1.5; }
   }
-  .form-foot { @apply sticky bottom-0 z-10 -mx-5 -mb-5 flex items-center gap-2.5 border-t border-line bg-white px-5 py-3; box-shadow: 0 -2px 8px rgb(0 0 0 / 0.05); }
+  .form-foot { @apply sticky bottom-0 z-10 -mx-5 -mb-5 flex flex-wrap items-center gap-2.5 border-t border-line bg-white px-5 py-3; box-shadow: 0 -2px 8px rgb(0 0 0 / 0.05); }
   .form-body > :not(.form-foot) { max-width: 62rem; }
   .paper { @apply relative mx-auto max-w-3xl overflow-hidden border border-line bg-white px-8 py-10 shadow-sm sm:px-12; }
   .ribbon { @apply absolute start-0 top-0 h-28 w-28 overflow-hidden; }
   .ribbon span { @apply absolute -start-10 top-6 w-40 -rotate-45 py-1 text-center text-[11px] font-medium text-white rtl:rotate-45; }
 }
+/* A report fills the page like a list, and prints like a document. */
+.paper.report { max-width: none; border: 0; padding: 0 0 2.5rem; box-shadow: none; }
 /* Action strip of an open record: flat buttons divided by thin lines. */
 .strip { display: flex; flex-wrap: wrap; border-block: 1px solid var(--color-line); background: var(--color-side); }
 .strip > :is(a, button), .strip > details > summary { height: 2.375rem; border: 0; border-inline-end: 1px solid var(--color-line); border-radius: 0; background: none; padding-inline: 0.95rem; font-weight: 400; }

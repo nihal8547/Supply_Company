@@ -184,7 +184,7 @@ export class DashboardController {
       if (can('invoices')) {
         const posted = { AND: seen as Prisma.invoicesWhereInput[], status: 'posted' };
         const sum = async (where: Prisma.invoicesWhereInput) => { const r = await tx.invoices.aggregate({ where, _sum: { total: true, amount_paid: true }, _count: true }); return { count: r._count, total: r._sum.total ?? '0', open: (r._sum.total ?? new Prisma.Decimal(0)).minus(r._sum.amount_paid ?? 0) }; };
-        result.receivable = await sum(posted);
+        result.receivable = await sum({ ...posted, amount_paid: { lt: tx.invoices.fields.total } });
         result.overdue = await sum({ ...posted, due_date: { lt: today }, amount_paid: { lt: tx.invoices.fields.total } });
         const [all, late] = [result.receivable, result.overdue] as { open: Prisma.Decimal }[];
         result.current = { open: all!.open.minus(late!.open), late_percent: all!.open.gt(0) ? late!.open.div(all!.open).mul(100).toDecimalPlaces(1) : 0 };
@@ -196,7 +196,7 @@ export class DashboardController {
       if (can('sales_orders')) result.sales_orders = await tx.sales_orders.count({ where: { AND: seen as Prisma.sales_ordersWhereInput[], status: { in: ['approved', 'partially_delivered', 'delivered'] } } });
       const own = visible(me, null);
       if (can('purchase_orders')) result.purchase_orders = await tx.purchase_orders.count({ where: { AND: own, status: { in: ['approved', 'sent', 'partially_received'] } } });
-      if (can('bills')) { const r = await tx.bills.aggregate({ where: { AND: own, status: 'posted' }, _sum: { total: true, amount_paid: true } }); result.payable = (r._sum.total ?? new Prisma.Decimal(0)).minus(r._sum.amount_paid ?? 0); }
+      if (can('bills')) { const r = await tx.bills.aggregate({ where: { AND: own, status: 'posted', amount_paid: { lt: tx.bills.fields.total } }, _sum: { total: true, amount_paid: true } }); result.payable = (r._sum.total ?? new Prisma.Decimal(0)).minus(r._sum.amount_paid ?? 0); }
       if (can('payments_received')) result.to_confirm = await tx.payments_received.count({ where: { status: 'draft', deleted_at: null, ...(me.ownRecordsOnly && { OR: [{ created_by: me.userId }, { customers: { salesman_id: me.userId } }] }) } });
       if (can('cheques')) result.cheques_due = await tx.cheques.count({ where: { status: { in: ['pending', 'deposited'] }, due_on: { lte: addDays(today, 7) }, deleted_at: null, OR: [{ payments_received: { some: { status: 'posted' } } }, { payments_made: { some: { status: 'posted' } } }] } });
       if (can('banking')) { const [m] = await tx.$queryRaw<{ v: Prisma.Decimal }[]>`SELECT coalesce(sum(l.debit - l.credit), 0) AS v FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN bank_accounts b ON b.account_id = l.account_id AND b.deleted_at IS NULL WHERE j.status = 'posted'`; result.money = m!.v; }

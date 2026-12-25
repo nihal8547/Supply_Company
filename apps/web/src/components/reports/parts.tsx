@@ -10,7 +10,7 @@ export function MonthSelect({ value, onChange, ahead = 0 }: { value: string; onC
   const { today } = useMe();
   const [y, m] = today.split('-').map(Number) as [number, number];
   const months = Array.from({ length: 24 + ahead }, (_, i) => new Date(Date.UTC(y, m - 1 + ahead - i, 1)).toISOString().slice(0, 7));
-  return <Select aria-label="Month" className="w-40" value={value} onChange={(e) => onChange(e.target.value)}>{months.map((x) => <option key={x} value={x}>{monthName(x, true)}</option>)}</Select>;
+  return <Select aria-label="Month" className="w-44 max-sm:w-40" value={value} onChange={(e) => onChange(e.target.value)}>{months.map((x) => <option key={x} value={x}>{monthName(x, true)}</option>)}</Select>;
 }
 /** Up or down against an earlier period, with an arrow so that it never depends on the colour. */
 export function Change({ value }: { value: string | null }) {

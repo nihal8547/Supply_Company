@@ -15,7 +15,7 @@ const query = (o: Record<string, string>) => { const q = new URLSearchParams(Obj
 /** The report as it is printed: company, name and period in the middle, figures under it. */
 function Sheet({ title, period, children }: { title: string; period: string; children: ReactNode }) {
   const { company } = useMe();
-  return <article className="paper pb-10"><header className="px-5 py-6 text-center"><p className="text-muted">{company?.name}</p><h2 className="mt-1 text-lg font-semibold">{title}</h2><p className="mt-1 text-muted">{period}</p></header>{children}</article>;
+  return <article className="paper report pb-10"><header className="px-5 py-6 text-center"><p className="text-muted">{company?.name}</p><h2 className="mt-1 text-lg font-semibold">{title}</h2><p className="mt-1 text-muted">{period}</p></header>{children}</article>;
 }
 /** Common periods in one step. The dates are the company's own. */
 function Period({ list, year = true }: { list: List; year?: boolean }) {
@@ -26,7 +26,7 @@ function Period({ list, year = true }: { list: List; year?: boolean }) {
   const choices: [string, string, string][] = [['This month', at(m - 1, 1), at(m, 0)], ['Last month', at(m - 2, 1), at(m - 1, 0)], ['This quarter', at(quarter, 1), at(quarter + 3, 0)], ['Last quarter', at(quarter - 3, 1), at(quarter, 0)], ['This year', at(0, 1), at(12, 0)], ['Last year', at(-12, 1), at(0, 0)]];
   const [from, to] = [list.value('from'), list.value('to')];
   const now = choices.findIndex(([, a, b]) => a === from && b === to);
-  return <Select aria-label="Period" className="w-44" value={!from && !to ? '' : now < 0 ? 'own' : now} onChange={(e) => { if (e.target.value !== 'own') { const c = choices[Number(e.target.value)]; list.go(e.target.value === '' ? { from: '', to: '' } : { from: c![1], to: c![2] }); } }}><option value="">{year ? 'Financial year so far' : 'This month so far'}</option>{choices.map(([label], i) => <option key={label} value={i}>{label}</option>)}{now < 0 && (from || to) && <option value="own">Own dates</option>}</Select>;
+  return <Select aria-label="Period" className="w-52 max-sm:w-40" value={!from && !to ? '' : now < 0 ? 'own' : now} onChange={(e) => { if (e.target.value !== 'own') { const c = choices[Number(e.target.value)]; list.go(e.target.value === '' ? { from: '', to: '' } : { from: c![1], to: c![2] }); } }}><option value="">{year ? 'Financial year so far' : 'This month so far'}</option>{choices.map(([label], i) => <option key={label} value={i}>{label}</option>)}{now < 0 && (from || to) && <option value="own">Own dates</option>}</Select>;
 }
 function useBetween() { const { date } = useMe(); return (d: { from: string; to: string }) => `${date(d.from)} to ${date(d.to)}`; }
 
@@ -35,10 +35,10 @@ type Tab = 'profit-loss' | 'balance-sheet' | 'trial-balance' | 'cash-flow' | 'ge
 const TABS: [Tab, string][] = [['profit-loss', 'Profit and Loss'], ['balance-sheet', 'Balance Sheet'], ['trial-balance', 'Trial Balance'], ['cash-flow', 'Cash Flow'], ['general-ledger', 'General Ledger']];
 interface Row { id: string | null; code: string; name: string; amount: string }
 interface Profit { from: string; to: string; income: Row[]; cost_of_sales: Row[]; expenses: Row[]; total_income: string; total_cost: string; gross_profit: string; total_expenses: string; net_profit: string; before: Profit | null }
-interface Sheets { to: string; assets: Row[]; liabilities: Row[]; equity: Row[]; total_assets: string; total_liabilities: string; total_equity: string }
+interface Sheets { to: string; assets: Row[]; liabilities: Row[]; equity: Row[]; total_assets: string; total_liabilities: string; total_equity: string; total_claims: string }
 interface Trial { to: string; rows: (Row & { debit: string; credit: string })[]; debit: string; credit: string }
 interface Cash { from: string; to: string; opening: string; closing: string; change: string; money_in: Row[]; money_out: Row[] }
-interface Ledger { from: string; to: string; account: { id: string; code: string; name: string }; opening: string; closing: string; more: boolean; lines: { journal_id: string; date: string; number: string; memo: string; source_type: string; source_id: string; party: string | null; debit: string; credit: string; balance: string }[] }
+interface Ledger { from: string; to: string; account: { id: string; code: string; name: string }; opening: string; closing: string; total: number; lines: { journal_id: string; date: string; number: string; memo: string; source_type: string; source_id: string; party: string | null; debit: string; credit: string; balance: string }[] }
 
 export function FinancialReportsPage() {
   const { t } = useMe();
@@ -51,14 +51,15 @@ export function FinancialReportsPage() {
   const at = tab === 'balance-sheet' || tab === 'trial-balance';
   const args = at ? { to: range.to } : tab === 'profit-loss' ? { ...range, compare: v('compare') } : tab === 'general-ledger' ? { ...range, account_id: v('account_id') } : range;
   const path = `/financial-reports/${tab}${query(args)}`;
+  const ledger = tab === 'general-ledger';
   const ready = tab !== 'general-ledger' || !!v('account_id');
   const filters: Filter[] = at ? [{ name: 'to', label: 'As of', date: true }] : tab === 'profit-loss' ? [...DATES, { name: 'compare', label: 'Compare with', options: [['previous', 'The period before'], ['year', 'Same period last year']] }] : tab === 'general-ledger' ? [{ name: 'account_id', label: 'Account', from: { path: '/financial-reports/accounts' } }, ...DATES] : DATES;
-  const { data, error } = useLoad<unknown>(ready ? path : null);
+  const { data, error } = useLoad<unknown>(ready ? (ledger ? `${path}&page=${list.page}` : path) : null);
   return <>
     <PageHeader title={t('Financial')}>{at ? <Input aria-label="As of" type="date" className="w-40" value={range.to} onChange={(e) => list.go({ to: e.target.value })} /> : <Period list={list} />}<FilterButton list={list} filters={filters} sorts={[]} />{ready && <ReportTools module="financial_reports" path={path} />}</PageHeader>
     <div className="overflow-x-auto whitespace-nowrap print:hidden"><Tabs value={tab} onChange={(k) => router.push(`/financial-reports/${k}${query(range)}`)} tabs={TABS} /></div>
     <FilterChips list={list} filters={filters} className="px-5 py-3 print:hidden" />
-    {!ready ? <PickAccount list={list} /> : !data ? <Loading error={error} /> : <Body key={path} tab={tab} data={data} range={range} />}
+    {!ready ? <PickAccount list={list} /> : !data ? <Loading error={error} /> : <><Body key={path} tab={tab} data={data} page={list.page} />{ledger && <Pages list={list} total={(data as Ledger).total} />}</>}
   </>;
 }
 function PickAccount({ list }: { list: List }) {
@@ -66,7 +67,12 @@ function PickAccount({ list }: { list: List }) {
   if (!data) return <Loading error={error} />;
   return <div className="p-5"><p className="mb-3 text-muted">Choose the account whose entries you want to see.</p><Select aria-label="Account" className="max-w-sm" value="" onChange={(e) => { const a = data.find((x) => x.id === e.target.value); if (a) list.go({ account_id: `${a.id}~${a.name}` }); }}><option value="">Choose an account</option>{data.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</Select></div>;
 }
-function Body({ tab, data, range }: { tab: Tab; data: unknown; range: { from: string; to: string } }) {
+/** Pages of a hundred rows. The totals above them are always of everything. */
+function Pages({ list, total }: { list: List; total: number }) {
+  const { t } = useMe();
+  return <div className="print:hidden"><Pager t={t} page={list.page} size={100} total={total} onPage={(n) => list.go({ page: String(n) })} /></div>;
+}
+function Body({ tab, data, page }: { tab: Tab; data: unknown; page: number }) {
   const { money, date, can } = useMe();
   const between = useBetween();
   const ledger = (r: Row, span: { from?: string; to: string }) => (r.id ? <Link className={link} href={`/financial-reports/general-ledger${query({ account_id: `${r.id}~${r.name}`, ...span })}`}>{r.name}</Link> : r.name);
@@ -87,7 +93,7 @@ function Body({ tab, data, range }: { tab: Tab; data: unknown; range: { from: st
   if (tab === 'balance-sheet') {
     const d = data as Sheets;
     const span = { to: day(d.to) };
-    return <Sheet title="Balance Sheet" period={`As of ${date(d.to)}`}><div className={narrow}><table className="w-full">{block('Assets', d.assets, 'Total assets', d.total_assets, span)}{block('Liabilities', d.liabilities, 'Total liabilities', d.total_liabilities, span)}{block('Equity', d.equity, 'Total equity', d.total_equity, span)}</table></div></Sheet>;
+    return <Sheet title="Balance Sheet" period={`As of ${date(d.to)}`}><div className={narrow}><table className="w-full">{block('Assets', d.assets, 'Total assets', d.total_assets, span)}{block('Liabilities', d.liabilities, 'Total liabilities', d.total_liabilities, span)}{block('Equity', d.equity, 'Total equity', d.total_equity, span)}<tbody><tr className="bg-side text-[15px] font-semibold"><td className="px-3 py-2.5">Total liabilities and equity</td>{figure(d.total_claims)}</tr></tbody></table></div></Sheet>;
   }
   if (tab === 'trial-balance') {
     const d = data as Trial;
@@ -101,8 +107,8 @@ function Body({ tab, data, range }: { tab: Tab; data: unknown; range: { from: st
   }
   const d = data as Ledger;
   return <Sheet title={`${d.account.code} · ${d.account.name}`} period={between(d)}>
-    <Table head={['Date', 'What', 'Number', 'Debit', 'Credit', 'Balance']}><tr className="bg-side font-medium"><Td>{date(d.from)}</Td><Td>Opening balance</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td className="tabular-nums">{money(d.opening)}</Td></tr>{d.lines.map((l, i) => { const to = pathOf(l.source_type, l.source_id) ?? (can('journals:view') ? `/journals/${l.journal_id}` : null); return <tr key={i}><Td>{date(l.date)}</Td><Td className="max-w-96">{to ? <Link className={link} href={to}>{l.memo}</Link> : l.memo}{l.party && <p className="text-xs text-muted">{l.party}</p>}</Td><Td>{l.number}</Td><Td className="tabular-nums">{Number(l.debit) ? money(l.debit) : ''}</Td><Td className="tabular-nums">{Number(l.credit) ? money(l.credit) : ''}</Td><Td className="font-medium tabular-nums">{money(l.balance)}</Td></tr>; })}<tr className="bg-side font-semibold"><Td>{date(d.to)}</Td><Td>Closing balance</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td className="tabular-nums">{money(d.closing)}</Td></tr></Table>
-    {d.more && <p className="px-5 py-3 text-muted">Only the first 5,000 entries are shown. Choose a shorter period for the rest.</p>}</Sheet>;
+    <Table head={['Date', 'What', 'Number', 'Debit', 'Credit', 'Balance']}>{page === 1 && <tr className="bg-side font-medium"><Td>{date(d.from)}</Td><Td>Opening balance</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td className="tabular-nums">{money(d.opening)}</Td></tr>}{d.lines.map((l, i) => { const to = pathOf(l.source_type, l.source_id) ?? (can('journals:view') ? `/journals/${l.journal_id}` : null); return <tr key={i}><Td>{date(l.date)}</Td><Td className="max-w-96">{to ? <Link className={link} href={to}>{l.memo}</Link> : l.memo}{l.party && <p className="text-xs text-muted">{l.party}</p>}</Td><Td>{l.number}</Td><Td className="tabular-nums">{Number(l.debit) ? money(l.debit) : ''}</Td><Td className="tabular-nums">{Number(l.credit) ? money(l.credit) : ''}</Td><Td className="font-medium tabular-nums">{money(l.balance)}</Td></tr>; })}{page * 100 >= d.total && <tr className="bg-side font-semibold"><Td>{date(d.to)}</Td><Td>Closing balance</Td><Td>{''}</Td><Td>{''}</Td><Td>{''}</Td><Td className="tabular-nums">{money(d.closing)}</Td></tr>}</Table>
+    </Sheet>;
 }
 
 // Receivables and payables
@@ -113,7 +119,7 @@ export function AgeingReportsPage() {
   const list = useList(['side']);
   const payables = list.value('side') === 'payables';
   const path = `/ageing-reports/${payables ? 'payables' : 'receivables'}${query({ q: list.q, sort: list.sort })}`;
-  const { data, error } = useLoad<{ as_of: string; rows: Age[]; totals: Omit<Age, 'id' | 'name' | 'phone'> }>(path);
+  const { data, error } = useLoad<{ as_of: string; total: number; rows: Age[]; totals: Omit<Age, 'id' | 'name' | 'phone'> }>(`${path}${path.includes('?') ? '&' : '?'}page=${list.page}`);
   const who = payables ? 'Supplier' : 'Customer';
   const cells = (r: Omit<Age, 'id' | 'name' | 'phone'>) => AGES.map(([k]) => <Td key={k} className={cx('tabular-nums', k === 'balance' && 'font-semibold', k === 'over' && Number(r.over) > 0 && 'text-red-700')}>{Number(r[k as 'over']) ? money(r[k as 'over']) : '–'}</Td>);
   return <>
@@ -121,6 +127,7 @@ export function AgeingReportsPage() {
     {pages.some((p) => p.key === 'bills') && <div className="print:hidden"><Tabs value={payables ? 'payables' : 'receivables'} onChange={(side) => list.go({ side: side === 'payables' ? side : '', sort: '' })} tabs={[['receivables', 'Customers owe you'], ['payables', 'You owe suppliers']]} /></div>}
     <FilterChips list={list} filters={[]} className="px-5 py-3 print:hidden" />
     {!data ? <Loading error={error} /> : <Sheet title={payables ? 'Payables by Age' : 'Receivables by Age'} period={`As of ${date(data.as_of)}, by days after the due date`}>{!data.rows.length ? <Empty title="Nothing is owed" /> : <Table sort={sorting(list)} head={[[who, 'name'], ...AGES.map(([k, l]): SortKey => [l, k])]}><tr className="bg-side font-semibold"><Td>Total</Td>{cells(data.totals)}</tr>{data.rows.map((r) => <tr key={r.id}><Td className="font-medium"><Link className={link} href={`/${payables ? 'suppliers' : 'customers'}/${r.id}`}>{r.name}</Link>{r.phone && <p className="text-xs font-normal text-muted"><bdi>{r.phone}</bdi></p>}</Td>{cells(r)}</tr>)}</Table>}</Sheet>}
+    {data && <Pages list={list} total={data.total} />}
   </>;
 }
 
@@ -133,7 +140,7 @@ export function SalesReportsPage() {
   const list = useList(['from', 'to', 'by']);
   const by = BY.find(([k]) => k === list.value('by')) ?? BY[0]!;
   const path = `/sales-reports${query({ by: by[0], from: list.value('from'), to: list.value('to'), q: list.q, sort: list.sort })}`;
-  const { data, error } = useLoad<{ from: string; to: string; cost: boolean; rows: SalesRow[]; totals: { sold: string; returned: string; net: string; profit?: string } }>(path);
+  const { data, error } = useLoad<{ from: string; to: string; cost: boolean; total: number; rows: SalesRow[]; totals: { sold: string; returned: string; net: string; profit?: string } }>(`${path}&page=${list.page}`);
   const quantity = by[0] === 'item';
   const heads: SortKey[] = [['name', by[1]], ['documents', 'Invoices'], ...(quantity ? [['quantity', 'Quantity'] as SortKey] : []), ['sold', 'Sold'], ['returned', 'Credited'], ['net', 'Net sales'], ...(data?.cost ? [['profit', 'Gross profit'], ['profit_percent', 'Profit %']] as SortKey[] : [])];
   const to = (r: SalesRow) => (r.id === 'none' ? null : by[0] === 'customer' ? `/customers/${r.id}` : by[0] === 'item' && can('items:view') ? `/items/${r.id}` : by[0] === 'salesman' && can('sales_performance:view') ? `/sales-performance/${r.id}` : null);
@@ -141,7 +148,8 @@ export function SalesReportsPage() {
     <PageHeader title={t('Sales Reports')}><Period list={list} year={false} /><FilterButton list={list} filters={DATES} sorts={heads} /><ReportTools module="sales_reports" path={path} /></PageHeader>
     <div className="overflow-x-auto whitespace-nowrap print:hidden"><Tabs value={by[0]} onChange={(k) => list.go({ by: k === 'customer' ? '' : k, sort: '', q: '' })} tabs={BY.map(([k, l]) => [k, `By ${l.toLowerCase()}`])} /></div>
     <FilterChips list={list} filters={DATES} className="px-5 py-3 print:hidden" />
-    {!data ? <Loading error={error} /> : <Sheet title={`Sales by ${by[1].toLowerCase()}`} period={`${between(data)}, without tax`}>{!data.rows.length ? <Empty title="No sales in this period" /> : <Table sort={sorting(list)} head={heads.map(([k, l]): SortKey => [l, k])}><tr className="bg-side font-semibold"><Td>Total</Td><Td>{''}</Td>{quantity && <Td>{''}</Td>}<Td className="tabular-nums">{money(data.totals.sold)}</Td><Td className="tabular-nums">{money(data.totals.returned)}</Td><Td className="tabular-nums">{money(data.totals.net)}</Td>{data.cost && <><Td className="tabular-nums">{money(data.totals.profit)}</Td><Td>{''}</Td></>}</tr>{data.rows.map((r) => { const href = to(r); return <tr key={r.id}><Td className="font-medium">{href ? <Link className={link} href={href}>{r.name}</Link> : by[0] === 'month' ? monthName(r.name, true) : r.name}</Td><Td className="tabular-nums">{r.documents}</Td>{quantity && <Td className="tabular-nums">{Number(r.quantity).toLocaleString('en')}</Td>}<Td className="tabular-nums">{money(r.sold)}</Td><Td className="tabular-nums">{Number(r.returned) ? money(r.returned) : '–'}</Td><Td className="font-medium tabular-nums">{money(r.net)}</Td>{data.cost && <><Td className="tabular-nums">{money(r.profit)}</Td><Td className="tabular-nums">{r.profit_percent == null ? '–' : `${r.profit_percent}%`}</Td></>}</tr>; })}</Table>}</Sheet>}
+    {!data ? <Loading error={error} /> : <Sheet title={`Sales by ${by[1].toLowerCase()}`} period={`${between(data)}, without tax`}>{!data.rows.length ? <Empty title="No sales in this period" /> : <Table sort={sorting(list)} head={heads.map(([k, l]): SortKey => [l, k])}><tr className="bg-side font-semibold"><Td>Total</Td><Td>{''}</Td>{quantity && <Td>{''}</Td>}<Td className="tabular-nums">{money(data.totals.sold)}</Td><Td className="tabular-nums">{money(data.totals.returned)}</Td><Td className="tabular-nums">{money(data.totals.net)}</Td>{data.cost && [<Td key="p" className="tabular-nums">{money(data.totals.profit)}</Td>, <Td key="q">{''}</Td>]}</tr>{data.rows.map((r) => { const href = to(r); return <tr key={r.id}><Td className="font-medium">{href ? <Link className={link} href={href}>{r.name}</Link> : by[0] === 'month' ? monthName(r.name, true) : r.name}</Td><Td className="tabular-nums">{r.documents}</Td>{quantity && <Td className="tabular-nums">{Number(r.quantity).toLocaleString('en')}</Td>}<Td className="tabular-nums">{money(r.sold)}</Td><Td className="tabular-nums">{Number(r.returned) ? money(r.returned) : '–'}</Td><Td className="font-medium tabular-nums">{money(r.net)}</Td>{data.cost && [<Td key="p" className="tabular-nums">{money(r.profit)}</Td>, <Td key="q" className="tabular-nums">{r.profit_percent == null ? '–' : `${r.profit_percent}%`}</Td>]}</tr>; })}</Table>}</Sheet>}
+    {data && <Pages list={list} total={data.total} />}
   </>;
 }
 
@@ -167,6 +175,6 @@ export function InventoryReportsPage() {
     {!data ? <Loading error={error} /> : <Sheet title={REPORTS.find(([k]) => k === report)![1]} period={report === 'movement' ? between(data) : report === 'slow' ? `In stock and not sold for ${days} days` : 'Now'}>
       {data.value !== null && <p className="px-5 pb-4 text-center">Stock value: <b className="tabular-nums">{money(data.value, true)}</b></p>}
       {!data.rows.length ? <Empty title="Nothing to show" /> : <Table sort={sorting(list)} head={[['Item', 'name'], ['SKU', 'sku'], ['Category', 'category'], ...cols.map(([k, l]): SortKey => [l, k])]}>{data.rows.map((r) => <tr key={r.id}><Td className="font-medium"><Link className={link} href={`/stock/${r.id}`}>{r.name}</Link></Td><Td>{r.sku}</Td><Td>{r.category}</Td>{cols.map(([k]) => <Td key={k} className="tabular-nums">{cell(r, k)}</Td>)}</tr>)}</Table>}</Sheet>}
-    {data && <div className="print:hidden"><Pager t={t} page={list.page} size={100} total={data.total} onPage={(n) => list.go({ page: String(n) })} /></div>}
+    {data && <Pages list={list} total={data.total} />}
   </>;
 }

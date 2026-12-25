@@ -111,12 +111,15 @@ export class BankingController {
       const to = q.to ?? '2999-12-31';
       const like = q.q ? `%${q.q.replace(/[\\%_]/g, '\\$&')}%` : '%';
       const rows = await tx.$queryRaw<{ id: string; total: number }[]>`
-        SELECT * , count(*) OVER ()::int AS total FROM (
-          SELECT l.id, l.journal_id, j.number, j.journal_date AS date, j.memo, j.source_type, j.source_id, l.debit, l.credit, sum(l.debit - l.credit) OVER (ORDER BY j.journal_date, j.created_at, l.id) AS balance,
-            coalesce((SELECT name FROM customers WHERE id = (SELECT max(o.customer_id::text)::uuid FROM journal_lines o WHERE o.journal_id = j.id)), (SELECT name FROM suppliers WHERE id = (SELECT max(o.supplier_id::text)::uuid FROM journal_lines o WHERE o.journal_id = j.id))) AS party,
-            EXISTS (SELECT 1 FROM bank_transactions b WHERE b.journal_line_id = l.id AND b.deleted_at IS NULL) AS matched, (j.reverses_id IS NOT NULL OR EXISTS (SELECT 1 FROM journals r WHERE r.reverses_id = j.id)) AS voided, j.created_at
-          FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE l.account_id = ${a.account_id}::uuid AND j.status = 'posted') t
-        WHERE date BETWEEN ${from}::date AND ${to}::date AND (memo ILIKE ${like} OR coalesce(party, '') ILIKE ${like}) ORDER BY date DESC, created_at DESC, id DESC LIMIT ${q.size} OFFSET ${(q.page - 1) * q.size}`;
+        WITH all_lines AS (
+          SELECT l.id, l.journal_id, j.number, j.journal_date AS date, j.memo, j.source_type, j.source_id, j.reverses_id, l.debit, l.credit, sum(l.debit - l.credit) OVER (ORDER BY j.journal_date, j.created_at, l.id) AS balance, j.created_at
+          FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE l.account_id = ${a.account_id}::uuid AND j.status = 'posted'),
+        found AS (SELECT t.*, count(*) OVER ()::int AS total FROM all_lines t WHERE date BETWEEN ${from}::date AND ${to}::date ${q.q ? Prisma.sql`AND (memo ILIKE ${like} OR EXISTS (SELECT 1 FROM journal_lines o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.journal_id = t.journal_id AND coalesce(c.name, s.name) ILIKE ${like}))` : Prisma.empty}
+          ORDER BY date DESC, created_at DESC, id DESC LIMIT ${q.size} OFFSET ${(q.page - 1) * q.size})
+        SELECT f.id, f.journal_id, f.number, f.date, f.memo, f.source_type, f.source_id, f.debit, f.credit, f.balance, f.total, f.created_at,
+          (SELECT max(coalesce(c.name, s.name)) FROM journal_lines o LEFT JOIN customers c ON c.id = o.customer_id LEFT JOIN suppliers s ON s.id = o.supplier_id WHERE o.journal_id = f.journal_id) AS party,
+          EXISTS (SELECT 1 FROM bank_transactions b WHERE b.journal_line_id = f.id AND b.deleted_at IS NULL) AS matched, (f.reverses_id IS NOT NULL OR EXISTS (SELECT 1 FROM journals r WHERE r.reverses_id = f.journal_id)) AS voided
+        FROM found f ORDER BY f.date DESC, f.created_at DESC, f.id DESC`;
       return { account: { ...a, balance: (await balances(tx, [a.account_id])).get(a.account_id) }, total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...r }) => r) };
     });
   }

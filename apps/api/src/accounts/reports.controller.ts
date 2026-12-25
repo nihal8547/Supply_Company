@@ -22,6 +22,9 @@ const raw = Prisma.raw;
 /** Search and order of a report. Its totals are of the rows that were found. */
 const view = { q: z.string().trim().max(100).optional(), sort: z.string().max(40).optional() };
 const found = <T extends object>(rows: T[], q: string | undefined, keys: (keyof T)[]) => { const words = q?.toLowerCase().split(/\s+/) ?? []; return q ? rows.filter((r) => { const text = keys.map((k) => String(r[k] ?? '')).join(' ').toLowerCase(); return words.every((w) => text.includes(w)); }) : rows; };
+/** A page for the screen, everything for Excel. */
+const paged = <T>(rows: T[], q: { page: number; format?: string }) => (q.format ? rows : rows.slice((q.page - 1) * PAGE, q.page * PAGE));
+const PAGE = 100;
 const self = (...names: string[]) => Object.fromEntries(names.map((n) => [n, n]));
 
 /** Runs a report, and sends it as a page or as an Excel file. */
@@ -38,14 +41,15 @@ export async function answer<T>(db: Db, me: Ctx, res: Response, module: string, 
 /** The first day of the company's financial year that a date falls in. */
 const yearStart = (d: Date, startMonth: number) => new Date(Date.UTC(d.getUTCFullYear() - (d.getUTCMonth() + 1 < startMonth ? 1 : 0), startMonth - 1, 1));
 interface Sum { id: string; code: string; name: string; type: string; key: string | null; amount: Dec }
-/** Debit less credit of every account that moved in a period. */
-const sums = (tx: Tx, from: Date | null, to: Date) => tx.$queryRaw<(Sum & { debit: Dec; credit: Dec })[]>`
-  SELECT a.id, a.code, a.name, a.type, a.system_key AS key, sum(l.debit) AS debit, sum(l.credit) AS credit, sum(l.debit - l.credit) AS amount
+/** Debit less credit of every account that moved in a period. `recent` is the part of it since a later day. */
+const sums = (tx: Tx, from: Date | null, to: Date, since: Date = to) => tx.$queryRaw<(Sum & { debit: Dec; credit: Dec; recent: Dec })[]>`
+  SELECT a.id, a.code, a.name, a.type, a.system_key AS key, sum(l.debit) AS debit, sum(l.credit) AS credit, sum(l.debit - l.credit) AS amount, coalesce(sum(l.debit - l.credit) FILTER (WHERE j.journal_date >= ${since}::date), 0) AS recent
   FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id
   WHERE j.status = 'posted' AND j.journal_date <= ${to}::date ${from ? Prisma.sql`AND j.journal_date >= ${from}::date` : Prisma.empty} GROUP BY a.id ORDER BY a.code`;
 const total = (rows: { amount: Dec }[]) => rows.reduce((n, r) => n.plus(r.amount), zero);
 const flat = (section: string, rows: { code: string; name: string; amount: Dec }[]) => rows.map((r) => ({ section, code: r.code, account: r.name, amount: r.amount }));
 
+const ledgerQuery = span.extend({ account_id: z.uuid('Choose an account'), page: z.coerce.number().int().min(1).max(10_000).default(1) });
 @Controller('financial-reports')
 export class FinancialReportsController {
   constructor(private readonly db: Db) {}
@@ -86,15 +90,15 @@ export class FinancialReportsController {
   balance(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(z.strictObject({ to: z.iso.date().optional(), ...format }))) q: { to?: string; format?: 'xlsx' }) {
     return this.send(me, res, 'Balance Sheet', q.format, async (tx) => {
       const { to, month } = await this.span(tx, q);
-      const all = await sums(tx, null, to);
-      const result = (rows: Sum[]) => total(rows.filter((r) => r.type === 'income' || r.type === 'expense')).neg();
-      const year = result(await sums(tx, yearStart(to, month), to));
+      const all = await sums(tx, null, to, yearStart(to, month));
+      const results = all.filter((r) => r.type === 'income' || r.type === 'expense');
+      const year = results.reduce((n, r) => n.minus(r.recent), zero);
       const part = (type: string, sign: number) => all.filter((r) => r.type === type && !r.amount.isZero()).map((r) => ({ id: r.id as string | null, code: r.code, name: r.name, amount: r.amount.mul(sign) }));
       const assets = part('asset', 1);
       const liabilities = part('liability', -1);
-      const equity = [...part('equity', -1), ...[['Profit of earlier years', result(all).minus(year)], ['Profit of this year', year]].filter(([, v]) => !(v as Dec).isZero()).map(([name, v]) => ({ id: null, code: '', name: name as string, amount: v as Dec }))];
-      return { to, assets, liabilities, equity, total_assets: total(assets), total_liabilities: total(liabilities), total_equity: total(equity) };
-    }, (r) => [...flat('Assets', r.assets), { section: 'Assets', code: '', account: 'Total assets', amount: r.total_assets }, ...flat('Liabilities', r.liabilities), { section: 'Liabilities', code: '', account: 'Total liabilities', amount: r.total_liabilities }, ...flat('Equity', r.equity), { section: 'Equity', code: '', account: 'Total equity', amount: r.total_equity }]);
+      const equity = [...part('equity', -1), ...[['Profit of earlier years', total(results).neg().minus(year)], ['Profit of this year', year]].filter(([, v]) => !(v as Dec).isZero()).map(([name, v]) => ({ id: null, code: '', name: name as string, amount: v as Dec }))];
+      return { to, assets, liabilities, equity, total_assets: total(assets), total_liabilities: total(liabilities), total_equity: total(equity), total_claims: total(liabilities).plus(total(equity)) };
+    }, (r) => [...flat('Assets', r.assets), { section: 'Assets', code: '', account: 'Total assets', amount: r.total_assets }, ...flat('Liabilities', r.liabilities), { section: 'Liabilities', code: '', account: 'Total liabilities', amount: r.total_liabilities }, ...flat('Equity', r.equity), { section: 'Equity', code: '', account: 'Total equity', amount: r.total_equity }, { section: 'Total', code: '', account: 'Total liabilities and equity', amount: r.total_claims }]);
   }
 
   @Allow('financial_reports', 'view') @Get('trial-balance')
@@ -124,27 +128,27 @@ export class FinancialReportsController {
   accounts(@Me() me: Ctx) { return this.db.tenant(me.companyId, (tx) => tx.accounts.findMany({ where: { deleted_at: null }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true } })); }
   /** Every entry of one account with its running balance. */
   @Allow('financial_reports', 'view') @Get('general-ledger')
-  ledger(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(span.extend({ account_id: z.uuid('Choose an account') }))) q: z.infer<typeof span> & { account_id: string }) {
+  ledger(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(ledgerQuery)) q: z.infer<typeof ledgerQuery>) {
     return this.send(me, res, 'General Ledger', q.format, async (tx) => {
       const { from, to } = await this.span(tx, q);
       const account = await tx.accounts.findFirst({ where: { id: q.account_id }, select: { id: true, code: true, name: true, type: true } });
       if (!account) throw new NotFoundException('Account not found');
-      const opening = (await sums(tx, null, addDays(from, -1))).find((r) => r.id === account.id)?.amount ?? zero;
-      const rows = await tx.$queryRaw<{ journal_id: string; date: Date; number: string; memo: string; source_type: string; source_id: string; party: string | null; debit: Dec; credit: Dec }[]>`
-        SELECT j.id AS journal_id, j.journal_date AS date, j.number, coalesce(l.description, j.memo) AS memo, j.source_type, j.source_id, coalesce(c.name, s.name) AS party, l.debit, l.credit
-        FROM journal_lines l JOIN journals j ON j.id = l.journal_id LEFT JOIN customers c ON c.id = l.customer_id LEFT JOIN suppliers s ON s.id = l.supplier_id
-        WHERE l.account_id = ${account.id}::uuid AND j.status = 'posted' AND j.journal_date BETWEEN ${from}::date AND ${to}::date ORDER BY j.journal_date, j.created_at, l.id LIMIT 5001`;
-      let balance = opening;
-      const lines = rows.slice(0, 5000).map((r) => ({ ...r, balance: (balance = balance.plus(r.debit).minus(r.credit)) }));
-      return { from, to, account, opening, closing: balance, more: rows.length > 5000, lines };
-    }, (r) => [{ date: iso(r.from), number: '', memo: 'Opening balance', party: null, debit: null, credit: null, balance: r.opening }, ...r.lines.map((l) => ({ date: iso(l.date), number: l.number, memo: l.memo, party: l.party, debit: l.debit, credit: l.credit, balance: l.balance }))]);
+      const of = Prisma.sql`FROM journal_lines l JOIN journals j ON j.id = l.journal_id LEFT JOIN customers c ON c.id = l.customer_id LEFT JOIN suppliers s ON s.id = l.supplier_id WHERE l.account_id = ${account.id}::uuid AND j.status = 'posted'`;
+      const [sum] = await tx.$queryRaw<{ opening: Dec; closing: Dec; total: number }[]>`SELECT coalesce(sum(l.debit - l.credit) FILTER (WHERE j.journal_date < ${from}::date), 0) AS opening, coalesce(sum(l.debit - l.credit), 0) AS closing, count(*) FILTER (WHERE j.journal_date >= ${from}::date)::int AS total ${of} AND j.journal_date <= ${to}::date`;
+      const { opening, closing, total: count } = sum!;
+      const lines = await tx.$queryRaw<{ journal_id: string; date: Date; number: string; memo: string; source_type: string; source_id: string; party: string | null; debit: Dec; credit: Dec; balance: Dec }[]>`
+        SELECT j.id AS journal_id, j.journal_date AS date, j.number, coalesce(l.description, j.memo) AS memo, j.source_type, j.source_id, coalesce(c.name, s.name) AS party, l.debit, l.credit,
+          ${opening}::numeric + sum(l.debit - l.credit) OVER (ORDER BY j.journal_date, j.created_at, l.id) AS balance
+        ${of} AND j.journal_date BETWEEN ${from}::date AND ${to}::date ORDER BY j.journal_date, j.created_at, l.id LIMIT ${q.format ? 50_000 : PAGE} OFFSET ${q.format ? 0 : (q.page - 1) * PAGE}`;
+      return { from, to, account, opening, closing, total: count, more: !!q.format && count > lines.length, lines };
+    }, (r) => [{ date: iso(r.from), number: '', memo: 'Opening balance', party: null, debit: null, credit: null, balance: r.opening }, ...r.lines.map((l) => ({ date: iso(l.date), number: l.number, memo: l.memo, party: l.party, debit: l.debit, credit: l.credit, balance: l.balance })), { date: iso(r.to), number: '', memo: r.more ? 'Closing balance (only the first 50,000 entries are listed)' : 'Closing balance', party: null, debit: null, credit: null, balance: r.closing }]);
   }
 }
 
 /** Records of a person who may only see their own, and of their branches. */
 const mine = (me: Ctx, t: string) => Prisma.sql`${me.ownRecordsOnly ? Prisma.sql`AND (${raw(t)}.salesman_id = ${me.userId}::uuid OR ${raw(t)}.created_by = ${me.userId}::uuid)` : Prisma.empty} ${me.branchIds.length ? Prisma.sql`AND (${raw(t)}.branch_id IS NULL OR ${raw(t)}.branch_id = ANY (${me.branchIds}::uuid[]))` : Prisma.empty}`;
 
-const ageingQuery = z.strictObject({ ...view, ...format });
+const ageingQuery = z.strictObject({ page: z.coerce.number().int().min(1).max(1000).default(1), ...view, ...format });
 type AgeingQuery = z.infer<typeof ageingQuery>;
 @Controller('ageing-reports')
 export class AgeingReportsController {
@@ -163,7 +167,7 @@ export class AgeingReportsController {
     const all = rows.map((r) => { const credit = left.get(r.id) ?? zero; return { ...r, credit, balance: r.open.minus(credit) }; }).sort((a, b) => b.balance.cmp(a.balance));
     const list = arrange(found(all, q.q, ['name', 'phone']), q.sort, self('name', 'current', 'd30', 'd60', 'd90', 'over', 'credit', 'balance') as Record<string, keyof (typeof all)[number]>);
     const sum = (k: 'current' | 'd30' | 'd60' | 'd90' | 'over' | 'credit' | 'balance') => list.reduce((n, r) => n.plus(r[k]), zero);
-    return { as_of: now, rows: list, totals: { current: sum('current'), d30: sum('d30'), d60: sum('d60'), d90: sum('d90'), over: sum('over'), credit: sum('credit'), balance: sum('balance') } };
+    return { as_of: now, total: list.length, rows: paged(list, q), totals: { current: sum('current'), d30: sum('d30'), d60: sum('d60'), d90: sum('d90'), over: sum('over'), credit: sum('credit'), balance: sum('balance') } };
   }
   private send(me: Ctx, res: Response, side: Side, q: AgeingQuery) {
     return answer(this.db, me, res, 'ageing_reports', side === 'customer' ? 'Receivables' : 'Payables', q.format, (tx) => this.ageing(tx, me, side, q), (r) => r.rows.map((x) => ({ [side]: x.name, phone: x.phone, not_due: x.current, days_1_30: x.d30, days_31_60: x.d60, days_61_90: x.d90, over_90: x.over, unused_credit: x.credit, balance: x.balance })));
@@ -180,7 +184,7 @@ const GROUP: Record<string, [string, string]> = {
   customer: ['c.id::text', 'max(c.name)'], item: ["coalesce(l.item_id::text, 'none')", "coalesce(max(i.name), 'Other')"], salesman: ["coalesce(d.salesman_id::text, 'none')", "coalesce(max(u.name), 'No salesperson')"],
   category: ["coalesce(i.category_id::text, 'none')", "coalesce(max(g.name), 'Other')"], month: ["to_char(d.doc_date, 'YYYY-MM')", "to_char(d.doc_date, 'YYYY-MM')"],
 };
-const salesQuery = span.extend({ by: z.enum(['customer', 'item', 'salesman', 'category', 'month']).default('customer'), ...view });
+const salesQuery = span.extend({ by: z.enum(['customer', 'item', 'salesman', 'category', 'month']).default('customer'), page: z.coerce.number().int().min(1).max(1000).default(1), ...view });
 @Controller('sales-reports')
 export class SalesReportsController {
   constructor(private readonly db: Db) {}
@@ -199,11 +203,11 @@ export class SalesReportsController {
       const got = await tx.$queryRaw<{ id: string; name: string; documents: number; quantity: Dec; sold: Dec; returned: Dec; net: Dec; cost: Dec }[]>`
         SELECT id, max(name) AS name, sum(documents)::int AS documents, sum(quantity) AS quantity, sum(sold) AS sold, sum(returned) AS returned, sum(sold) - sum(returned) AS net, sum(cost) AS cost
         FROM (${part('invoices', 'invoice_items', 'invoice_id', 1, 'sum(l.unit_cost * l.quantity)')} UNION ALL ${part('credit_notes', 'credit_note_items', 'credit_note_id', -1, '-coalesce(sum(l.unit_cost * l.quantity) FILTER (WHERE d.restock), 0)')}) t
-        GROUP BY id ORDER BY ${q.by === 'month' ? Prisma.sql`id` : Prisma.sql`net DESC, name`} LIMIT 5000`;
+        GROUP BY id ORDER BY ${q.by === 'month' ? Prisma.sql`id` : Prisma.sql`net DESC, name`} LIMIT 20000`;
       const rows = found(got, q.q, ['name']);
       const list = arrange(rows.map(({ cost, ...r }) => ({ ...r, ...(me.canSeeCost && { profit: r.net.minus(cost).toDecimalPlaces(4), profit_percent: r.net.isZero() ? null : r.net.minus(cost).div(r.net).mul(100).toDecimalPlaces(1) }) })), q.sort, self('name', 'documents', 'quantity', 'sold', 'returned', 'net', ...(me.canSeeCost ? ['profit', 'profit_percent'] : [])) as Record<string, 'name'>);
       const sum = (k: 'sold' | 'returned' | 'net') => rows.reduce((n, r) => n.plus(r[k]), zero);
-      return { from, to, by: q.by, cost: me.canSeeCost, rows: list, totals: { sold: sum('sold'), returned: sum('returned'), net: sum('net'), ...(me.canSeeCost && { profit: sum('net').minus(rows.reduce((n, r) => n.plus(r.cost), zero)) }) } };
+      return { from, to, by: q.by, cost: me.canSeeCost, total: list.length, rows: paged(list, q), totals: { sold: sum('sold'), returned: sum('returned'), net: sum('net'), ...(me.canSeeCost && { profit: sum('net').minus(rows.reduce((n, r) => n.plus(r.cost), zero)) }) } };
     }, (r) => r.rows.map(({ id: _, name, ...x }) => ({ [q.by]: name, ...x })));
   }
 }
@@ -234,7 +238,7 @@ export class InventoryReportsController {
       rows = arrange(found(rows, q.q, ['sku', 'name', 'category']), q.sort, self('sku', 'name', 'category', 'on_hand', 'selling_value', 'opening', 'came_in', 'went_out', 'closing', 'last_sold', 'days', ...(me.canSeeCost ? ['average_cost', 'stock_value'] : [])));
       if (!me.canSeeCost) rows = rows.map(({ average_cost: _a, stock_value: _v, ...r }) => r);
       const value = me.canSeeCost && q.report !== 'movement' ? rows.reduce((n, r) => n.plus(r.stock_value), zero) : null;
-      return { report: q.report, from, to, cost: me.canSeeCost, total: rows.length, rows: q.format ? rows : rows.slice((q.page - 1) * 100, q.page * 100), value };
+      return { report: q.report, from, to, cost: me.canSeeCost, total: rows.length, rows: paged(rows, q), value };
     }, (r) => r.rows.map(({ id: _, ...x }) => x));
   }
 }

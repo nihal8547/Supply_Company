@@ -110,7 +110,7 @@ function OneAccount({ id }: { id: string }) {
 function MatchDialog({ line, onClose, onDone }: { line: Line; onClose: () => void; onDone: () => Promise<void> }) {
   const { t, money, date, can } = useMe();
   const { data, error } = useLoad<{ id: string; date: string; memo: string; number: string; amount: string }[]>(`/banking/statement/${line.id}/candidates`);
-  const accounts = useLoad<{ id: string; code: string; name: string; type: string }[]>(can('journals:view') ? '/journals/options' : null).data ?? [];
+  const accounts = useLoad<{ id: string; code: string; name: string; by_hand: boolean }[]>(can('journals:view') ? '/journals/options' : null).data?.filter((a) => a.by_hand) ?? [];
   const [v, setV] = useState({ account_id: '', memo: line.description.slice(0, 300) });
   const { run, busy, error: failed } = useAction();
   const done = async () => { await onDone(); onClose(); };

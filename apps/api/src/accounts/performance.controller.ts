@@ -73,11 +73,11 @@ const shown = (me: Ctx, f: Figures, target: Dec, previous: Dec) => {
 export class SalesPerformanceController {
   constructor(private readonly db: Db) {}
 
-  /** Who can sell: everyone with the right to make quotations, orders or invoices. */
+  /** Who can sell: the owner, and everyone with the right to make quotations, orders or invoices. */
   private people(tx: Tx, me: Ctx) {
     return tx.$queryRaw<{ id: string; name: string }[]>`
       SELECT u.id, u.name FROM users u WHERE u.deleted_at IS NULL AND u.status = 'active' AND u.company_id = ${me.companyId}::uuid ${me.ownRecordsOnly ? Prisma.sql`AND u.id = ${me.userId}::uuid` : Prisma.empty}
-        AND EXISTS (SELECT 1 FROM user_roles r JOIN role_permissions p ON p.role_id = r.role_id WHERE r.user_id = u.id AND p.action = 'create' AND p.module_key IN ('quotations','sales_orders','invoices','van_sales')) ORDER BY u.name`;
+        AND (u.is_owner OR EXISTS (SELECT 1 FROM user_roles r JOIN role_permissions p ON p.role_id = r.role_id WHERE r.user_id = u.id AND p.action = 'create' AND p.module_key IN ('quotations','sales_orders','invoices','van_sales'))) ORDER BY u.name`;
   }
 
   @Allow('sales_performance', 'view') @Get()

@@ -17,7 +17,7 @@ export function PeriodClosingPage() {
   const may = can('period_closing:approve');
   return <>
     <PageHeader title={t('Period Closing')} />
-    <p className="px-5 pb-4 text-muted">Lock a month when its figures are final. Nothing with a date in it, or before it, can change after that.</p>
+    <p className="px-5 py-4 text-muted">Lock a month when its figures are final. Nothing with a date in it, or before it, can change after that.</p>
     {!data ? <Loading error={error} /> : <Table head={['Month', 'Status', 'Locked', '']}>{data.map((m) => <tr key={m.month}><Td className="font-medium">{monthName(m.month, true)}</Td><Td>{m.status === 'locked' ? <Badge tone="green">Locked</Badge> : <Badge>{m.status === 'running' ? 'Not over yet' : 'Open'}</Badge>}</Td><Td>{m.locked_at && `${date(m.locked_at, true)}${m.locked_by ? ` by ${m.locked_by}` : ''}`}</Td><Td className="text-end">{may && m.status === 'open' && <Button onClick={() => setLock(m.month)}>Lock</Button>}{may && m.can_unlock && <Button variant="quiet" onClick={() => setOpen(m.month)}>Unlock</Button>}</Td></tr>)}</Table>}
     {lock && <LockDialog month={lock} onClose={() => setLock(null)} onDone={reload} />}
     {open && <Reason title={`Unlock ${monthName(open, true)}?`} text="Documents of this month can change again. The change is kept in the audit log." action="Unlock" onClose={() => setOpen(null)} onSave={async (reason) => { await api('POST', '/period-closing/unlock', { month: open, reason }); await reload(); }} />}

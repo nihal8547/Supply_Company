@@ -517,6 +517,7 @@ model bills {
   @@index([company_id, goods_receipt_id])
   @@index([company_id, purchase_order_id])
   @@index([company_id, supplier_id])
+  @@index([company_id, due_date, total, amount_paid], map: "bills_open", where: raw("((status = 'posted'::text) AND (amount_paid < total))"))
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
@@ -1030,6 +1031,7 @@ model credit_notes {
   @@index([company_id, invoice_id])
   @@index([company_id, warehouse_id])
   @@index([company_id, salesman_id, doc_date], map: "credit_notes_salesman")
+  @@index([company_id, doc_date], map: "credit_notes_by_date")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1696,6 +1698,8 @@ model invoices {
   @@index([company_id, salesman_id])
   @@index([company_id, trip_id])
   @@index([company_id, warehouse_id])
+  @@index([company_id, doc_date], map: "invoices_by_date")
+  @@index([company_id, due_date, total, amount_paid], map: "invoices_open", where: raw("((status = 'posted'::text) AND (amount_paid < total))"))
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
@@ -1903,11 +1907,11 @@ model journal_lines {
   suppliers         suppliers?          @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "journal_lines_supplier_id_fkey")
 
   @@unique([company_id, id])
-  @@index([company_id, account_id])
   @@index([company_id, customer_id])
   @@index([company_id, journal_id])
   @@index([company_id, supplier_id])
   @@index([company_id, account_id, journal_id], map: "journal_lines_account_recent")
+  @@index([company_id, account_id, journal_id, debit, credit], map: "journal_lines_account_sums")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2221,6 +2225,7 @@ model payments_made {
   @@index([company_id, bank_account_id])
   @@index([company_id, cheque_id])
   @@index([company_id, supplier_id])
+  @@index([company_id, payment_date], map: "payments_made_by_date")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2269,6 +2274,7 @@ model payments_received {
   @@index([company_id, customer_id])
   @@index([company_id, trip_id])
   @@index([company_id, salesman_id, payment_date], map: "payments_received_salesman")
+  @@index([company_id, payment_date], map: "payments_received_by_date")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.

@@ -81,7 +81,7 @@ function Movements() {
 function Warehouses() {
   const { t, can } = useMe();
   const list = useList();
-  const { data, error, reload } = useLoad<Warehouse[]>(`/warehouses?sort=${list.sort}`);
+  const { data, error, reload } = useLoad<Warehouse[]>(`/warehouses${list.sort && `?sort=${list.sort}`}`);
   const branches = useLoad<{ branches: { id: string; name: string }[] }>(can('company:view') ? '/company' : null).data?.branches ?? [];
   const [edit, setEdit] = useState<Partial<Warehouse> | null>(null);
   const [remove, setRemove] = useState<Warehouse | null>(null);

@@ -117,10 +117,14 @@ export class Payments {
     else if (cheque) cheque_id = (await model(tx, 'cheques').create({ data: { ...cheque, company_id: me.companyId, created_by: me.userId } })).id;
     const data = { [x.party]: party.id, payment_date, method: b.method, amount: b.amount, currency: s.currency, bank_account_id: account?.id ?? null, cheque_id, reference: b.reference, notes: b.notes, status: 'draft', ...(side === 'customer' && { salesman_id: me.ownRecordsOnly ? me.userId : (b.salesman_id ?? before?.salesman_id ?? party.salesman_id ?? null) }) };
     if (side === 'customer' && !me.ownRecordsOnly && b.salesman_id && b.salesman_id !== before?.salesman_id) await salesperson(tx, b.salesman_id);
-    const p: Row = before
+    let p: Row = before
       ? await model(tx, x.payments).update({ where: { id }, data })
       : await model(tx, x.payments).create({ data: { ...data, company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, x.paymentType), ...(side === 'customer' && { collected_by: me.userId, client_ref: b.client_ref ?? null }) } });
     await allocate(tx, me, side, this.source(side, p), b.allocations);
+    if (side === 'customer' && !p.salesman_id) { // nobody was chosen and the customer has nobody: it counts for whoever sold the first invoice it pays
+      const paid = await tx.payment_allocations.findFirst({ where: { payment_id: p.id, invoices: { salesman_id: { not: null } } }, orderBy: { invoices: { doc_date: 'asc' } }, select: { invoices: { select: { salesman_id: true } } } });
+      if (paid?.invoices) p = await tx.payments_received.update({ where: { id: p.id }, data: { salesman_id: paid.invoices.salesman_id } });
+    }
     await audit(tx, me, before ? 'update' : 'create', x.paymentType, p.id, `${before ? 'Changed' : 'Entered'} payment ${p.number}`, { before, after: p });
     if (!b.draft) await this.postIn(tx, me, side, p);
     return { id: p.id, number: p.number };

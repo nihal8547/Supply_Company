@@ -12,7 +12,7 @@ import { Db, Prisma, type Tx } from '../db.js';
 import { openDay, post, reverse } from '../ledger/ledger.js';
 import { amount } from '../purchases/costing.js';
 import { picture } from '../sales/deliveries.js';
-import { balances, plainAccount } from './banking.js';
+import { CONTROL, balances, plainAccount } from './banking.js';
 import { positive } from './payments.js';
 import { notReconciled } from './settle.js';
 
@@ -131,7 +131,7 @@ export class JournalsController {
     });
   }
   @Allow('journals', 'view') @Get('options')
-  options(@Me() me: Ctx) { return this.db.tenant(me.companyId, (tx) => tx.accounts.findMany({ where: { deleted_at: null, is_active: true }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, type: true } })); }
+  options(@Me() me: Ctx) { return this.db.tenant(me.companyId, async (tx) => (await tx.accounts.findMany({ where: { deleted_at: null, is_active: true }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, type: true, system_key: true } })).map(({ system_key, ...a }) => ({ ...a, by_hand: !CONTROL.includes(system_key ?? '') }))); }
   /** The totals while someone types. */
   @Allow('journals', 'view') @SavesNothing() @Post('check') @HttpCode(200)
   check(@Body(new Zod(z.strictObject({ lines: z.array(z.strictObject({ debit: amount.default('0'), credit: amount.default('0') })).max(200) }))) b: { lines: { debit: string; credit: string }[] }) {

@@ -15,7 +15,7 @@ import { dateOnly, isNumber, LineTable, plain } from '../stock/parts';
 import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, Field, FormFoot, Input, linkButton, Loading, Menu, NextStep, PageHeader, RecordHeader, Select, Status, Table, Td, Textarea, useAction, useDebounced, useLoad, words } from '../ui';
 
 const DATES: Filter[] = [{ name: 'from', label: 'From date', date: true }, { name: 'to', label: 'To date', date: true }];
-interface Acc { id: string; code: string; name: string; type?: string }
+interface Acc { id: string; code: string; name: string; type?: string; by_hand?: boolean }
 
 // Expenses
 interface Expense { id: string; number: string; expense_date: string; account_id: string; account: string; bank_account_id: string | null; paid_from: string | null; supplier_id: string | null; supplier: string | null; amount: string; tax_amount: string; description: string; status: string; void_reason?: string | null; has_receipt?: boolean; history: Event[] }
@@ -111,7 +111,7 @@ const blank = (): JLine => ({ key: ++keys, account_id: '', description: '', debi
 function JournalForm({ id }: { id: string | null }) {
   const old = useLoad<Journal>(id ? `/journals/${id}` : null);
   const accounts = useLoad<Acc[]>('/journals/options');
-  return accounts.data && (!id || old.data) ? <JournalEditor d={old.data ?? null} accounts={accounts.data} /> : <Loading error={old.error ?? accounts.error} />;
+  return accounts.data && (!id || old.data) ? <JournalEditor d={old.data ?? null} accounts={accounts.data.filter((a) => a.by_hand)} /> : <Loading error={old.error ?? accounts.error} />;
 }
 function JournalEditor({ d, accounts }: { d: Journal | null; accounts: Acc[] }) {
   const { t, money, today } = useMe();

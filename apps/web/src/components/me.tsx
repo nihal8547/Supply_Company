@@ -66,7 +66,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     return {
       ...me, reload, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
       today: new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date()),
-      money: (v, withCode) => v == null ? '–' : whole(`${Number(v).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${withCode ? ` ${code}` : ''}`),
+      money: (v, withCode) => v == null ? '–' : whole(`${(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${withCode ? ` ${code}` : ''}`),
       date: (d, time) => d ? whole(new Intl.DateTimeFormat(me.user.language === 'ar' ? 'ar-QA-u-nu-latn' : 'en-GB', { dateStyle: 'medium', ...(time && { timeStyle: 'short' }), timeZone: zone }).format(new Date(d))) : '–',
     };
   }, [me, reload]);
