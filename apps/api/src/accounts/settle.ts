@@ -63,7 +63,7 @@ export async function spread(tx: Tx, me: Ctx, side: Side, party: string, amount:
   const have = left;
   const list = shares === 'oldest' ? docs.flatMap((d) => { const n = D.min(left, d.balance); left = left.minus(n); return n.gt(0) ? [{ id: d.id, amount: n }] : []; }) : shares.map((s) => ({ id: s.id, amount: new D(s.amount) }));
   if (shares !== 'oldest') left = have.minus(list.reduce((n, l) => n.plus(l.amount), new D(0)));
-  const over = list.flatMap((l) => { const d = docs.find((y) => y.id === l.id); return d && l.amount.gt(d.balance) ? [l.id] : []; });
+  const over = list.flatMap((l) => { const d = docs.find((y) => y.id === l.id); return !d || l.amount.gt(d.balance) ? [l.id] : []; });
   return { rows: list, amount: have, used: have.minus(left), left, over };
 }
 

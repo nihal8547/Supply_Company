@@ -3,7 +3,7 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { Allow, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { Zod } from '../common/http.js';
+import { arrange, Zod } from '../common/http.js';
 import { settings } from '../common/links.js';
 import { addDays, day, today } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
@@ -19,6 +19,10 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
 const format = { format: z.enum(['xlsx']).optional() };
 const span = z.strictObject({ from: z.iso.date().optional(), to: z.iso.date().optional(), ...format });
 const raw = Prisma.raw;
+/** Search and order of a report. Its totals are of the rows that were found. */
+const view = { q: z.string().trim().max(100).optional(), sort: z.string().max(40).optional() };
+const found = <T extends object>(rows: T[], q: string | undefined, keys: (keyof T)[]) => { const words = q?.toLowerCase().split(/\s+/) ?? []; return q ? rows.filter((r) => { const text = keys.map((k) => String(r[k] ?? '')).join(' ').toLowerCase(); return words.every((w) => text.includes(w)); }) : rows; };
+const self = (...names: string[]) => Object.fromEntries(names.map((n) => [n, n]));
 
 /** Runs a report, and sends it as a page or as an Excel file. */
 export async function answer<T>(db: Db, me: Ctx, res: Response, module: string, name: string, xlsx: string | undefined, run: (tx: Tx) => Promise<T>, rows: (r: T) => Rows) {
@@ -140,11 +144,13 @@ export class FinancialReportsController {
 /** Records of a person who may only see their own, and of their branches. */
 const mine = (me: Ctx, t: string) => Prisma.sql`${me.ownRecordsOnly ? Prisma.sql`AND (${raw(t)}.salesman_id = ${me.userId}::uuid OR ${raw(t)}.created_by = ${me.userId}::uuid)` : Prisma.empty} ${me.branchIds.length ? Prisma.sql`AND (${raw(t)}.branch_id IS NULL OR ${raw(t)}.branch_id = ANY (${me.branchIds}::uuid[]))` : Prisma.empty}`;
 
+const ageingQuery = z.strictObject({ ...view, ...format });
+type AgeingQuery = z.infer<typeof ageingQuery>;
 @Controller('ageing-reports')
 export class AgeingReportsController {
   constructor(private readonly db: Db) {}
   /** What is owed by age, with advances and credits that were not used yet taken off. */
-  private async ageing(tx: Tx, me: Ctx, side: Side) {
+  private async ageing(tx: Tx, me: Ctx, side: Side, q: AgeingQuery) {
     const x = SIDES[side];
     const now = today((await settings(tx)).timezone);
     const own = side === 'customer' ? mine(me, 'd') : mine({ ...me, ownRecordsOnly: false }, 'd');
@@ -154,18 +160,19 @@ export class AgeingReportsController {
     const left = new Map((await credits(tx, side)).map((c) => [c.party, c.amount]));
     const missing = [...left.keys()].filter((id) => !rows.some((r) => r.id === id));
     if (missing.length && !(side === 'customer' && me.ownRecordsOnly)) for (const p of await (tx as any)[x.parties].findMany({ where: { id: { in: missing } }, select: { id: true, name: true, phone: true } })) rows.push({ ...p, current: zero, d30: zero, d60: zero, d90: zero, over: zero, open: zero });
-    const list = rows.map((r) => { const credit = left.get(r.id) ?? zero; return { ...r, credit, balance: r.open.minus(credit) }; }).sort((a, b) => b.balance.cmp(a.balance));
+    const all = rows.map((r) => { const credit = left.get(r.id) ?? zero; return { ...r, credit, balance: r.open.minus(credit) }; }).sort((a, b) => b.balance.cmp(a.balance));
+    const list = arrange(found(all, q.q, ['name', 'phone']), q.sort, self('name', 'current', 'd30', 'd60', 'd90', 'over', 'credit', 'balance') as Record<string, keyof (typeof all)[number]>);
     const sum = (k: 'current' | 'd30' | 'd60' | 'd90' | 'over' | 'credit' | 'balance') => list.reduce((n, r) => n.plus(r[k]), zero);
     return { as_of: now, rows: list, totals: { current: sum('current'), d30: sum('d30'), d60: sum('d60'), d90: sum('d90'), over: sum('over'), credit: sum('credit'), balance: sum('balance') } };
   }
-  private send(me: Ctx, res: Response, side: Side, xlsx?: string) {
-    return answer(this.db, me, res, 'ageing_reports', side === 'customer' ? 'Receivables' : 'Payables', xlsx, (tx) => this.ageing(tx, me, side), (r) => r.rows.map((x) => ({ [side]: x.name, phone: x.phone, not_due: x.current, days_1_30: x.d30, days_31_60: x.d60, days_61_90: x.d90, over_90: x.over, unused_credit: x.credit, balance: x.balance })));
+  private send(me: Ctx, res: Response, side: Side, q: AgeingQuery) {
+    return answer(this.db, me, res, 'ageing_reports', side === 'customer' ? 'Receivables' : 'Payables', q.format, (tx) => this.ageing(tx, me, side, q), (r) => r.rows.map((x) => ({ [side]: x.name, phone: x.phone, not_due: x.current, days_1_30: x.d30, days_31_60: x.d60, days_61_90: x.d90, over_90: x.over, unused_credit: x.credit, balance: x.balance })));
   }
-  @Allow('ageing_reports', 'view') @Get('receivables') receivables(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(z.strictObject(format))) q: { format?: string }) { return this.send(me, res, 'customer', q.format); }
+  @Allow('ageing_reports', 'view') @Get('receivables') receivables(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(ageingQuery)) q: AgeingQuery) { return this.send(me, res, 'customer', q); }
   @Allow('ageing_reports', 'view') @Get('payables')
-  payables(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(z.strictObject(format))) q: { format?: string }) {
+  payables(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(ageingQuery)) q: AgeingQuery) {
     if (!me.modules.has('bills')) throw new NotFoundException();
-    return this.send(me, res, 'supplier', q.format);
+    return this.send(me, res, 'supplier', q);
   }
 }
 
@@ -173,7 +180,7 @@ const GROUP: Record<string, [string, string]> = {
   customer: ['c.id::text', 'max(c.name)'], item: ["coalesce(l.item_id::text, 'none')", "coalesce(max(i.name), 'Other')"], salesman: ["coalesce(d.salesman_id::text, 'none')", "coalesce(max(u.name), 'No salesperson')"],
   category: ["coalesce(i.category_id::text, 'none')", "coalesce(max(g.name), 'Other')"], month: ["to_char(d.doc_date, 'YYYY-MM')", "to_char(d.doc_date, 'YYYY-MM')"],
 };
-const salesQuery = span.extend({ by: z.enum(['customer', 'item', 'salesman', 'category', 'month']).default('customer') });
+const salesQuery = span.extend({ by: z.enum(['customer', 'item', 'salesman', 'category', 'month']).default('customer'), ...view });
 @Controller('sales-reports')
 export class SalesReportsController {
   constructor(private readonly db: Db) {}
@@ -189,18 +196,19 @@ export class SalesReportsController {
         SELECT ${raw(key)} AS id, ${raw(name)} AS name, ${raw(sign > 0 ? 'count(DISTINCT d.id)' : '0')} AS documents, ${raw(String(sign))} * sum(l.quantity * l.unit_factor) AS quantity, ${raw(sign > 0 ? 'sum(l.line_total)' : '0')} AS sold, ${raw(sign < 0 ? 'sum(l.line_total)' : '0')} AS returned, ${raw(cost)} AS cost
         FROM ${raw(docs)} d JOIN ${raw(lines)} l ON l.${raw(parent)} = d.id JOIN customers c ON c.id = d.customer_id LEFT JOIN items i ON i.id = l.item_id LEFT JOIN categories g ON g.id = i.category_id LEFT JOIN users u ON u.id = d.salesman_id
         WHERE d.status = 'posted' AND d.deleted_at IS NULL AND d.doc_date BETWEEN ${from}::date AND ${to}::date ${mine(me, 'd')} GROUP BY ${raw(key)}`;
-      const rows = await tx.$queryRaw<{ id: string; name: string; documents: number; quantity: Dec; sold: Dec; returned: Dec; net: Dec; cost: Dec }[]>`
+      const got = await tx.$queryRaw<{ id: string; name: string; documents: number; quantity: Dec; sold: Dec; returned: Dec; net: Dec; cost: Dec }[]>`
         SELECT id, max(name) AS name, sum(documents)::int AS documents, sum(quantity) AS quantity, sum(sold) AS sold, sum(returned) AS returned, sum(sold) - sum(returned) AS net, sum(cost) AS cost
         FROM (${part('invoices', 'invoice_items', 'invoice_id', 1, 'sum(l.unit_cost * l.quantity)')} UNION ALL ${part('credit_notes', 'credit_note_items', 'credit_note_id', -1, '-coalesce(sum(l.unit_cost * l.quantity) FILTER (WHERE d.restock), 0)')}) t
-        GROUP BY id ORDER BY ${q.by === 'month' ? Prisma.sql`id` : Prisma.sql`net DESC, name`} LIMIT 2000`;
-      const list = rows.map(({ cost, ...r }) => ({ ...r, ...(me.canSeeCost && { profit: r.net.minus(cost).toDecimalPlaces(4), profit_percent: r.net.isZero() ? null : r.net.minus(cost).div(r.net).mul(100).toDecimalPlaces(1) }) }));
+        GROUP BY id ORDER BY ${q.by === 'month' ? Prisma.sql`id` : Prisma.sql`net DESC, name`} LIMIT 5000`;
+      const rows = found(got, q.q, ['name']);
+      const list = arrange(rows.map(({ cost, ...r }) => ({ ...r, ...(me.canSeeCost && { profit: r.net.minus(cost).toDecimalPlaces(4), profit_percent: r.net.isZero() ? null : r.net.minus(cost).div(r.net).mul(100).toDecimalPlaces(1) }) })), q.sort, self('name', 'documents', 'quantity', 'sold', 'returned', 'net', ...(me.canSeeCost ? ['profit', 'profit_percent'] : [])) as Record<string, 'name'>);
       const sum = (k: 'sold' | 'returned' | 'net') => rows.reduce((n, r) => n.plus(r[k]), zero);
       return { from, to, by: q.by, cost: me.canSeeCost, rows: list, totals: { sold: sum('sold'), returned: sum('returned'), net: sum('net'), ...(me.canSeeCost && { profit: sum('net').minus(rows.reduce((n, r) => n.plus(r.cost), zero)) }) } };
     }, (r) => r.rows.map(({ id: _, name, ...x }) => ({ [q.by]: name, ...x })));
   }
 }
 
-const stockQuery = span.extend({ report: z.enum(['valuation', 'movement', 'slow']).default('valuation'), days: z.coerce.number().int().min(1).max(1000).default(60) });
+const stockQuery = span.extend({ report: z.enum(['valuation', 'movement', 'slow']).default('valuation'), days: z.coerce.number().int().min(1).max(1000).default(60), page: z.coerce.number().int().min(1).max(1000).default(1), ...view });
 @Controller('inventory-reports')
 export class InventoryReportsController {
   constructor(private readonly db: Db) {}
@@ -223,9 +231,10 @@ export class InventoryReportsController {
       else rows = await tx.$queryRaw`${base}, s.q AS on_hand, s.q * i.average_cost AS stock_value, m.last_sold, CASE WHEN m.last_sold IS NULL THEN NULL ELSE ${now}::date - m.last_sold END AS days ${joins} JOIN (SELECT item_id, sum(quantity) AS q FROM stock_balances WHERE true ${place} GROUP BY 1) s ON s.item_id = i.id
         LEFT JOIN (SELECT item_id, max((moved_at AT TIME ZONE ${timezone})::date) AS last_sold FROM stock_movements WHERE quantity < 0 AND source_type IN ('invoice','delivery_note') ${place} GROUP BY 1) m ON m.item_id = i.id
         WHERE s.q > 0 AND (m.last_sold IS NULL OR m.last_sold < ${addDays(now, -q.days)}::date) ORDER BY m.last_sold NULLS FIRST, i.name LIMIT 20000`;
+      rows = arrange(found(rows, q.q, ['sku', 'name', 'category']), q.sort, self('sku', 'name', 'category', 'on_hand', 'selling_value', 'opening', 'came_in', 'went_out', 'closing', 'last_sold', 'days', ...(me.canSeeCost ? ['average_cost', 'stock_value'] : [])));
       if (!me.canSeeCost) rows = rows.map(({ average_cost: _a, stock_value: _v, ...r }) => r);
       const value = me.canSeeCost && q.report !== 'movement' ? rows.reduce((n, r) => n.plus(r.stock_value), zero) : null;
-      return { report: q.report, from, to, cost: me.canSeeCost, rows, value };
+      return { report: q.report, from, to, cost: me.canSeeCost, total: rows.length, rows: q.format ? rows : rows.slice((q.page - 1) * 100, q.page * 100), value };
     }, (r) => r.rows.map(({ id: _, ...x }) => x));
   }
 }

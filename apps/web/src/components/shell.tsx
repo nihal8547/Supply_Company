@@ -12,7 +12,7 @@ const PLATFORM_ICONS: Record<string, LucideIcon> = { Companies: Building2, Plans
 const PLATFORM = { key: 'platform', name: 'Platform', items: ['Companies', 'Plans', 'Usage', 'Branding'].map((name) => ({ key: name, name, path: `/platform/${name.toLowerCase()}`, phase: 1 })) };
 
 /** Lists that the search box in the top bar can search. */
-const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'journals'];
+const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'journals', 'chart_of_accounts', 'ageing_reports', 'sales_reports', 'inventory_reports'];
 /** Pages whose new record opens as a dialog instead of a page of its own. */
 const IN_DIALOG = new Set(['follow_ups', 'tasks']);
 const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'payments_received', 'credit_notes']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'payments_made', 'supplier_credits']], ['Accounts', ['expenses', 'journals']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];

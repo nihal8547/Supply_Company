@@ -17,7 +17,7 @@ export default function Company() {
   const { t } = useMe();
   const { data, error, reload } = useLoad<Data>('/company');
   if (!data) return <><PageHeader title={t('Company')} /><Loading error={error} /></>;
-  return <><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><Branches data={data} reload={reload} /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></>;
+  return <><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><Branches data={data} reload={reload} /><Taxes /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></>;
 }
 
 function DetailsForm({ data }: { data: Data }) {
@@ -97,6 +97,25 @@ function Branches({ data, reload }: { data: Data; reload: () => Promise<void> })
         {f('name', t('Name'), true)}{f('code', 'Code', true)}{f('phone', t('Phone'))}{f('address', 'Address')}<Checkbox label="Default branch" checked={!!edit.is_default} onChange={(e) => setEdit({ ...edit, is_default: e.target.checked })} />
         <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={() => setEdit(null)}>{t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button></div></form></Dialog>}
       {remove && <Confirm t={t} danger title={`Delete ${remove.name}?`} action={t('Delete')} onClose={() => setRemove(null)} onConfirm={async () => { await api('DELETE', `/company/branches/${remove.id}`); await reload(); }}>Old documents keep this branch’s name.</Confirm>}
+    </Section>
+  );
+}
+
+interface Tax { id: string; name: string; percent: string; is_default: boolean; is_active: boolean }
+function Taxes() {
+  const { t, can } = useMe();
+  const { data, error: failed, reload } = useLoad<Tax[]>('/company/tax-rates');
+  const [edit, setEdit] = useState<Partial<Tax> | null>(null);
+  const { run, busy, error, fields } = useAction();
+  const write = can('company:edit');
+  return (
+    <Section title="Taxes" description="Chosen on each line of a quotation or invoice. Documents that were made keep the percentage they had." action={write && <Button onClick={() => setEdit({ is_active: true })}>New tax</Button>}>
+      {!data ? <Loading error={failed} /> : <div className="-mx-5"><Table head={[t('Name'), 'Percent', '']}>{data.map((x) => <tr key={x.id}><Td>{x.name} {x.is_default && <Badge tone="green">Default</Badge>}{!x.is_active && <Badge>Inactive</Badge>}</Td><Td className="tabular-nums">{Number(x.percent)}%</Td><Td className="text-end">{write && <Button variant="quiet" onClick={() => setEdit({ ...x, percent: String(Number(x.percent)) })}>{t('Edit')}</Button>}</Td></tr>)}</Table></div>}
+      {edit && <Dialog title={edit.id ? `Edit ${edit.name}` : 'New tax'} onClose={() => setEdit(null)}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api(edit.id ? 'PATCH' : 'POST', edit.id ? `/company/tax-rates/${edit.id}` : '/company/tax-rates', { name: edit.name ?? '', percent: edit.percent ?? '', is_default: !!edit.is_default, is_active: edit.is_active !== false }); await reload(); setEdit(null); }); }}>
+        <Field label={t('Name')} required error={fields.name}>{(p) => <Input {...p} autoFocus required maxLength={60} value={edit.name ?? ''} onChange={(e) => setEdit({ ...edit, name: e.target.value })} />}</Field>
+        <Field label="Percent" required error={fields.percent}>{(p) => <Input {...p} required inputMode="decimal" value={edit.percent ?? ''} onChange={(e) => setEdit({ ...edit, percent: e.target.value })} />}</Field>
+        <Checkbox label="Default for new items and lines" checked={!!edit.is_default} onChange={(e) => setEdit({ ...edit, is_default: e.target.checked })} />{edit.id && <Checkbox label="Active" checked={edit.is_active !== false} onChange={(e) => setEdit({ ...edit, is_active: e.target.checked })} />}
+        <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={() => setEdit(null)}>{t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button></div></form></Dialog>}
     </Section>
   );
 }

@@ -543,3 +543,56 @@ describe('sales performance', () => {
     expect(Number((await get(`/customers/${c.id}`)).credit.net)).toBe(0);
   });
 });
+
+describe('figures shown while someone types', () => {
+  it('previews a payment, a credit and a journal exactly as they are saved', async () => {
+    const c = await customer(); const i = await item();
+    await stockUp(i.id, '100', '4');
+    const x = await sell(c, [line(i, '7', { tax_rate_id: tax5, discount_percent: '3.5' })]);
+    const y = await sell(c, [line(i, '5')]);
+    const ask = { party_id: c.id, amount: '90', allocations: 'oldest' };
+    const shown = await ok(a.owner('POST', '/payments-received/spread', ask));
+    const saved = await ok(a.owner('POST', '/payments-received', { ...ask, method: 'cash' }));
+    const one = await get(`/payments-received/${saved.id}`);
+    expect(Number(shown.left)).toBe(Number(one.unused));
+    const part = (rows: any[]) => rows.map((r) => [r.id, Number(r.paid ?? r.amount)]).filter(([, v]) => v).sort();
+    expect(part(shown.rows)).toEqual(part(one.allocations.map((r: any) => ({ id: r.document_id ?? r.id, amount: r.amount }))));
+    expect(part(shown.rows).reduce((s, [, v]) => s + (v as number), 0)).toBeCloseTo(90 - Number(shown.left), 6);
+    // Another customer's invoice, and more than is open, are marked in the preview as well.
+    expect((await ok(a.owner('POST', '/payments-received/spread', { party_id: shop.id, amount: '5', allocations: [{ id: y.id, amount: '5' }] }))).over).toEqual([y.id]);
+    expect((await ok(a.owner('POST', '/payments-received/spread', { party_id: c.id, amount: '500', allocations: [{ id: y.id, amount: '50.01' }] }))).over).toEqual([y.id]);
+
+    const from = await get(`/credit-notes/from/${x.id}`);
+    const body = { party_id: c.id, document_id: x.id, reason: 'Returned', lines: from.lines.map((l: any) => ({ source_line_id: l.source_line_id, item_id: l.item_id, unit_id: l.unit_id, quantity: '3', unit_price: l.unit_price })) };
+    const calc = await ok(a.owner('POST', '/credit-notes/calculate', body));
+    const note = await get(`/credit-notes/${(await ok(a.owner('POST', '/credit-notes', body))).id}`);
+    for (const k of ['subtotal', 'discount_total', 'tax_total', 'total']) expect(Number(calc[k]), k).toBe(Number(note[k]));
+
+    expect(await ok(a.owner('POST', '/journals/check', { lines: [{ debit: '0.1', credit: '0' }, { debit: '0.2', credit: '0' }, { debit: '0', credit: '0.3' }] }))).toMatchObject({ balanced: true });
+    const off = await ok(a.owner('POST', '/journals/check', { lines: [{ debit: '10', credit: '0' }, { debit: '0', credit: '9.99' }] }));
+    expect([Number(off.difference), off.balanced]).toEqual([0.01, false]);
+  });
+  it('reads money in and money out columns of a bank statement', async () => {
+    const bank = await ok(a.owner('POST', '/banking', { name: 'Two columns', kind: 'bank' }));
+    await ok(a.owner('POST', `/banking/${bank.id}/statement`, { rows: [{ date: day(0), description: 'IN', money_in: '100.25' }, { date: day(0), description: 'OUT', money_out: '40' }] }));
+    const s = await get(`/banking/${bank.id}/statement?sort=amount`);
+    expect(s.rows.map((r: any) => Number(r.amount))).toEqual([-40, 100.25]);
+    expect(Number(s.account.statement_total)).toBe(60.25);
+    await fail(a.owner('POST', `/banking/${bank.id}/statement`, { rows: [{ date: day(0), description: 'NOTHING' }] }), 400);
+  });
+  it('searches and sorts reports, with totals of what was found', async () => {
+    const c = await customer({ name: 'Zebra Findable' }); const i = await item({ name: 'Findable thing' });
+    await stockUp(i.id, '9', '4');
+    await sell(c, [line(i, '2')]);
+    const age = await get('/ageing-reports/receivables?q=zebra%20find');
+    expect([age.rows.length, Number(age.totals.balance)]).toEqual([1, 20]);
+    const up = (await get('/ageing-reports/receivables?sort=balance')).rows.map((r: any) => Number(r.balance));
+    expect(up).toEqual([...up].sort((p, q) => p - q));
+    const sales = await get('/sales-reports?by=item&q=findable');
+    expect([Number(sales.totals.net), Number(sales.totals.profit)]).toEqual([20, 12]);
+    const stock = await get('/inventory-reports?q=findable&sort=-stock_value');
+    expect([stock.total, Number(stock.rows[0].on_hand), Number(stock.value)]).toEqual([1, 7, 28]);
+    const names = (await get('/chart-of-accounts?type=income&sort=-code')).map((r: any) => r.code);
+    expect(names).toEqual([...names].sort().reverse());
+  });
+});
