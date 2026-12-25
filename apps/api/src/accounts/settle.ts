@@ -46,13 +46,25 @@ export async function release(tx: Tx, side: Side, s: Pick<Source, 'kind' | 'id' 
   await model(tx, x.alloc).deleteMany({ where: { [col(side, s.kind)]: s.id } });
 }
 
-/** The open documents of a customer or supplier, oldest first, that this person may see. */
-export async function open(tx: Tx, me: Ctx, side: Side, party: string) {
+/** The open documents of a customer or supplier, oldest first, that this person may see. With `of`, as if that payment or credit was not used yet. */
+export async function open(tx: Tx, me: Ctx, side: Side, party: string, of?: Pick<Source, 'kind' | 'id' | 'posted'>) {
   const x = SIDES[side];
+  const own = new Map<string, Dec>(of?.posted ? (await model(tx, x.alloc).findMany({ where: { [col(side, of.kind)]: of.id } })).map((a: any) => [a[x.doc], a.amount]) : []);
   const rows: { id: string; number: string; doc_date: Date; due_date: Date; total: Dec; amount_paid: Dec; supplier_invoice_number?: string }[] = await model(tx, x.docs).findMany({
-    where: { AND: visible({ ...me, ownRecordsOnly: false }, null), [x.party]: party, status: 'posted', amount_paid: { lt: (tx as any)[x.docs].fields.total } }, orderBy: [{ due_date: 'asc' }, { number: 'asc' }], take: 500,
+    where: { AND: visible({ ...me, ownRecordsOnly: false }, null), [x.party]: party, status: 'posted', OR: [{ amount_paid: { lt: (tx as any)[x.docs].fields.total } }, { id: { in: [...own.keys()] } }] }, orderBy: [{ due_date: 'asc' }, { number: 'asc' }], take: 500,
   });
-  return rows.map((r) => ({ id: r.id, number: r.number, doc_date: r.doc_date, due_date: r.due_date, total: r.total, balance: r.total.minus(r.amount_paid), reference: r.supplier_invoice_number ?? null }));
+  return rows.map((r) => ({ id: r.id, number: r.number, doc_date: r.doc_date, due_date: r.due_date, total: r.total, balance: r.total.minus(r.amount_paid).plus(own.get(r.id) ?? 0), reference: r.supplier_invoice_number ?? null }));
+}
+
+/** How an amount would be spread, for the form. Saves nothing. */
+export async function spread(tx: Tx, me: Ctx, side: Side, party: string, amount: string | Dec, shares: Share[] | 'oldest', of?: Source) {
+  const docs = await open(tx, me, side, party, of);
+  let left = of ? (await unused(tx, side, of)).plus((await model(tx, SIDES[side].alloc).aggregate({ where: { [col(side, of.kind)]: of.id }, _sum: { amount: true } }))._sum.amount ?? 0) : new D(amount);
+  const have = left;
+  const list = shares === 'oldest' ? docs.flatMap((d) => { const n = D.min(left, d.balance); left = left.minus(n); return n.gt(0) ? [{ id: d.id, amount: n }] : []; }) : shares.map((s) => ({ id: s.id, amount: new D(s.amount) }));
+  if (shares !== 'oldest') left = have.minus(list.reduce((n, l) => n.plus(l.amount), new D(0)));
+  const over = list.flatMap((l) => { const d = docs.find((y) => y.id === l.id); return d && l.amount.gt(d.balance) ? [l.id] : []; });
+  return { rows: list, amount: have, used: have.minus(left), left, over };
 }
 
 /**

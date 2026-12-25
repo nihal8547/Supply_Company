@@ -6,6 +6,7 @@ import { useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { useMe } from '../me';
 import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
+import { Settlements } from '../accounts/settle';
 import { DocStatus, Reason } from '../sales/detail';
 import { dateOnly } from '../stock/parts';
 import { Button, Confirm, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, NextStep, primaryLink, RecordHeader, Status, Textarea, useAction, useLoad, words } from '../ui';
@@ -37,6 +38,8 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
     !bill && may('edit') && d.status === 'approved' && <button key="s" onClick={() => run(() => mark('sent'))}>Mark as sent</button>,
     receive && toBill && <Link key="b" href={`/bills/new?order=${id}`}>Enter the bill</Link>,
     !bill && may('edit') && ['draft', 'approved', 'sent', 'pending_approval'].includes(d.status) && <button key="c" onClick={() => setAsk('cancel')}>Cancel this order</button>,
+    bill && d.status === 'posted' && can('supplier_credits:create') && <Link key="cn" href={`/supplier-credits/new?bill=${id}`}>Create supplier credit</Link>,
+    bill && Number(d.balance) > 0 && d.awaiting_goods && can('payments_made:create') && <Link key="pay" href={`/payments-made/new?bill=${id}`}>Record payment</Link>,
     bill && may('delete') && d.status === 'posted' && <button key="v" className="text-red-700" onClick={() => setAsk('void')}>Void this bill</button>,
     d.status === 'draft' && may('delete') && <button key="x" className="text-red-700" onClick={() => setAsk('delete')}>{t('Delete')}</button>,
   ].filter(Boolean);
@@ -46,7 +49,8 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
     : d.status === 'pending_approval' && d.approval ? [`Waiting for approval${d.approval.reason ? `: ${d.approval.reason}` : ''}.`, d.approval.can_decide && <span key="p" className="flex gap-2"><Button variant="primary" busy={busy} onClick={() => run(async () => { await api('POST', `/approvals/${d.approval!.id}`, { approve: true }); await refresh(); })}>Approve</Button><Button busy={busy} onClick={() => setAsk('reject')}>Send back</Button></span>]
     : receive ? ['Record the goods when they arrive.', <Link key="p" href={`/goods-receipts/new?order=${id}`} className={primaryLink}>Receive goods</Link>]
     : toBill ? ['Enter the supplier’s invoice.', <Link key="p" href={`/bills/new?order=${id}`} className={primaryLink}>Enter the bill</Link>]
-    : bill && d.awaiting_goods && can('goods_receipts:create') ? ['The goods of this bill have not been received yet.', <Link key="p" href={`/goods-receipts/new?bill=${id}`} className={primaryLink}>Receive goods</Link>] : [null, null];
+    : bill && d.awaiting_goods && can('goods_receipts:create') ? ['The goods of this bill have not been received yet.', <Link key="p" href={`/goods-receipts/new?bill=${id}`} className={primaryLink}>Receive goods</Link>]
+    : bill && Number(d.balance) > 0 && can('payments_made:create') ? [`${money(d.balance, true)} is still to be paid.`, <Link key="p" href={`/payments-made/new?bill=${id}`} className={primaryLink}>Record payment</Link>] : [null, null];
   const discounts = d.lines.some((l) => Number(l.discount_percent) > 0);
   return (
     <>
@@ -68,7 +72,7 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
           rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku || l.account}</p></td>
             <td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{Number(l.received_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.received_quantity)} received</p>}{Number(l.billed_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.billed_quantity)} billed</p>}</td>
             <td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)} />
-        <History events={d.history} />
+        <Settlements rows={d.settlements} /><History events={d.history} />
       </div>
       {ask === 'delete' && <Confirm t={t} danger title={`Delete ${d.number}?`} action={t('Delete')} onClose={() => setAsk(null)} onConfirm={async () => { await api('DELETE', url); changed(); router.push(k.path); }}>You can bring it back from Trash for 30 days.</Confirm>}
       {ask === 'accept' && <Confirm t={t} title={`Post ${d.number} with these differences?`} action="Accept and post" onClose={() => setAsk(null)} onConfirm={() => post(true)}><ul className="list-disc space-y-1 ps-4">{d.problems!.map((x) => <li key={x.line_no + x.message}>{x.message}</li>)}</ul></Confirm>}

@@ -2,9 +2,9 @@ import { BadRequestException, Body, ConflictException, Controller, Delete, Forbi
 import type { Response } from 'express';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { Allow, Me, type Ctx } from '../auth/context.js';
+import { Allow, Me, SavesNothing, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
+import { arrange, columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { history, settings } from '../common/links.js';
 import { nextNumber } from '../common/numbers.js';
 import { contains, day, today } from '../common/scope.js';
@@ -132,6 +132,12 @@ export class JournalsController {
   }
   @Allow('journals', 'view') @Get('options')
   options(@Me() me: Ctx) { return this.db.tenant(me.companyId, (tx) => tx.accounts.findMany({ where: { deleted_at: null, is_active: true }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, type: true } })); }
+  /** The totals while someone types. */
+  @Allow('journals', 'view') @SavesNothing() @Post('check') @HttpCode(200)
+  check(@Body(new Zod(z.strictObject({ lines: z.array(z.strictObject({ debit: amount.default('0'), credit: amount.default('0') })).max(200) }))) b: { lines: { debit: string; credit: string }[] }) {
+    const sum = (k: 'debit' | 'credit') => b.lines.reduce((n, l) => n.plus(l[k]), new D(0));
+    return { debit: sum('debit'), credit: sum('credit'), difference: sum('debit').minus(sum('credit')).abs(), balanced: sum('debit').eq(sum('credit')) && !sum('debit').isZero() };
+  }
   @Allow('journals', 'view') @Get(':id')
   one(@Me() me: Ctx, @Param('id', Id) id: string) {
     return this.db.tenant(me.companyId, async (tx) => {
@@ -221,11 +227,11 @@ export class AccountsController {
   constructor(private readonly db: Db) {}
   /** All accounts with their balance on the side that grows them. */
   @Allow('chart_of_accounts', 'view') @Get()
-  list(@Me() me: Ctx) {
+  list(@Me() me: Ctx, @Query(new Zod(page.extend({ type: z.enum(TYPES).optional() }))) q: { type?: string; q?: string; sort?: string }) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const rows = await tx.accounts.findMany({ where: { deleted_at: null }, orderBy: { code: 'asc' }, include: { bank_accounts: { where: { deleted_at: null }, select: { id: true } } } });
+      const rows = await tx.accounts.findMany({ where: { deleted_at: null, type: q.type, ...(q.q && { OR: [{ name: contains(q.q) }, { code: contains(q.q) }] }) }, orderBy: { code: 'asc' }, include: { bank_accounts: { where: { deleted_at: null }, select: { id: true } } } });
       const b = await balances(tx, rows.map((r) => r.id));
-      return rows.map(({ bank_accounts, ...r }) => ({ ...r, bank_account_id: bank_accounts[0]?.id ?? null, balance: ['asset', 'expense'].includes(r.type) ? b.get(r.id) : b.get(r.id)!.neg() }));
+      return arrange(rows.map(({ bank_accounts, ...r }) => ({ ...r, bank_account_id: bank_accounts[0]?.id ?? null, balance: ['asset', 'expense'].includes(r.type) ? b.get(r.id)! : b.get(r.id)!.neg() })), q.sort, { code: 'code', name: 'name', type: 'type', balance: 'balance' });
     });
   }
   @Allow('chart_of_accounts', 'create') @Post() create(@Me() me: Ctx, @Body(new Zod(accountInput)) b: z.infer<typeof accountInput>) { return this.save(me, null, b); }
@@ -265,7 +271,7 @@ export class AccountsController {
   }
 }
 
-const range = z.strictObject({ from: z.iso.date().optional(), to: z.iso.date().optional() });
+const range = z.strictObject({ from: z.iso.date().optional(), to: z.iso.date().optional(), sort: z.string().max(30).optional() });
 const handoverInput = z.strictObject({ to_user_id: z.uuid('Choose who takes the money'), amount: positive, notes: optionalText(300) });
 /** What each person collected, and cash they hand to the office. Handing over moves no money in the books: it is cash all the time. */
 @Controller('daily-collections')
@@ -286,7 +292,7 @@ export class CollectionsController {
       const mine = me.ownRecordsOnly ? { OR: [{ from_user_id: me.userId }, { to_user_id: me.userId }] } : {};
       const handovers = await tx.cash_handovers.findMany({ where: { deleted_at: null, ...mine, OR: [{ accepted_at: null }, { handed_at: { gte: from, lt: new Date(+to + 2 * 86_400_000) } }], ...(me.ownRecordsOnly && { AND: [mine] }) }, orderBy: { handed_at: 'desc' }, take: 200, include: { users_cash_handovers_company_id_from_user_idTousers: { select: { name: true } }, users_cash_handovers_company_id_to_user_idTousers: { select: { name: true } } } });
       return {
-        from, to, people, handovers: handovers.map(({ users_cash_handovers_company_id_from_user_idTousers: f, users_cash_handovers_company_id_to_user_idTousers: t, ...h }) => ({ ...h, from_name: f.name, to_name: t.name, can_accept: h.to_user_id === me.userId && !h.accepted_at, can_cancel: h.from_user_id === me.userId && !h.accepted_at })),
+        from, to, people: arrange(people, q.sort, { name: 'name', cash: 'cash', cheque: 'cheque', bank: 'bank', card: 'card', total: 'total', payments: 'payments', to_hand_over: 'to_hand_over' }), handovers: handovers.map(({ users_cash_handovers_company_id_from_user_idTousers: f, users_cash_handovers_company_id_to_user_idTousers: t, ...h }) => ({ ...h, from_name: f.name, to_name: t.name, can_accept: h.to_user_id === me.userId && !h.accepted_at, can_cancel: h.from_user_id === me.userId && !h.accepted_at })),
         users: await tx.users.findMany({ where: { company_id: me.companyId, id: { not: me.userId }, status: 'active', deleted_at: null }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
       };
     });

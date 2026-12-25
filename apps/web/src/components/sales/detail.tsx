@@ -9,6 +9,7 @@ import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
 import { OrderFromSales } from '../purchases/from-sales';
 import { useWarehouses } from '../stock/parts';
 import { Button, Checkbox, Confirm, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, NextStep, primaryLink, RecordHeader, Status, Textarea, useAction, useLoad, words } from '../ui';
+import { Settlements, WaitingPayments } from '../accounts/settle';
 import { SalespersonField } from './salesperson';
 import { KINDS, type Doc, type Kind } from './kinds';
 
@@ -47,6 +48,7 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
     kind === 'sales_order' && deliverable && can('invoices:create') && open.includes(d.status) && <button key="oi" onClick={() => make(`/invoices/from-order/${id}`, '/invoices')}>Make invoice</button>,
     may('edit') && d.status === 'pending_approval' && <button key="d" onClick={() => run(() => mark('draft'))}>Take back to draft</button>,
     kind !== 'invoice' && may('edit') && ['draft', 'approved', 'sent', 'pending_approval'].includes(d.status) && <button key="c" onClick={() => setAsk('cancel')}>{`Cancel this ${k.one}`}</button>,
+    kind === 'invoice' && d.status === 'posted' && can('credit_notes:create') && <Link key="cn" href={`/credit-notes/new?invoice=${id}`}>Create credit note</Link>,
     kind === 'invoice' && may('delete') && d.status === 'posted' && <button key="v" className="text-red-700" onClick={() => setAsk('void')}>Void this invoice</button>,
     d.status === 'draft' && may('delete') && <button key="x" className="text-red-700" onClick={() => setAsk('delete')}>{t('Delete')}</button>,
   ].filter(Boolean);
@@ -54,6 +56,7 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
     : d.status === 'pending_approval' && d.approval ? [`Waiting for approval${d.approval.reason ? `: ${d.approval.reason}` : ''}.`, d.approval.can_decide && <span key="p" className="flex gap-2"><Button variant="primary" busy={busy} onClick={() => act(`/approvals/${d.approval!.id}`, { approve: true })}>Approve</Button><Button busy={busy} onClick={() => setAsk('reject')}>Send back</Button></span>]
     : kind === 'quotation' && convertible && can('sales_orders:create') ? ['Turn this quotation into a sales order when the customer agrees.', <Button key="p" variant="primary" busy={busy} onClick={() => make(`/sales-orders/from-quotation/${id}`, '/sales-orders')}>Convert to sales order</Button>]
     : kind === 'quotation' && convertible && can('invoices:create') ? ['Turn this quotation into an invoice when the customer agrees.', <Button key="p" variant="primary" busy={busy} onClick={() => make(`/invoices/from-quotation/${id}`, '/invoices')}>Convert to invoice</Button>]
+    : kind === 'invoice' && Number(d.balance) > 0 && can('payments_received:create') ? [`${money(d.balance, true)} is still to be paid.`, <Link key="p" href={`/payments-received/new?invoice=${id}`} className={primaryLink}>Record payment</Link>]
     : deliverable ? ['Deliver the goods. The invoice is made once the customer signs.', <Link key="p" href={`/delivery-notes/new?order=${id}`} className={primaryLink}>Create delivery note</Link>]
     : kind === 'sales_order' && convertible && can('invoices:create') ? ['Make an invoice for what is not billed yet.', <Button key="p" variant="primary" busy={busy} onClick={() => make(`/invoices/from-order/${id}`, '/invoices')}>Make invoice</Button>] : [null, null];
   return (
@@ -65,6 +68,7 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
       </RecordHeader>
       <div className="min-h-dvh bg-side/60 pb-10">
         {(failed || message) && <div className="px-5 pt-4">{failed ? <ErrorNote error={failed} /> : <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">{message}</p>}</div>}
+        <WaitingPayments rows={d.to_confirm} onDone={refresh} />
         {step && <NextStep action={primary}>{step}</NextStep>}
         {d.status === 'draft' && d.approval?.status === 'rejected' && <Stopped>Sent back by {d.approval.decided_by}: {d.approval.note}</Stopped>}
         {['cancelled', 'void'].includes(d.status) && d.void_reason && <Stopped>{words(d.status)}: {d.void_reason}</Stopped>}
@@ -75,7 +79,7 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
           rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku}</p>{Number(l.missing) > 0 && ['approved', 'partially_delivered'].includes(d.status) && <p className="text-xs text-amber-800">{Number(l.missing)} short in stock</p>}</td>
             <td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{kind === 'sales_order' && Number(l.delivered_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.delivered_quantity)} delivered</p>}{kind === 'sales_order' && Number(l.invoiced_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.invoiced_quantity)} invoiced</p>}</td>
             <td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)} />
-        <History events={d.history} />
+        <Settlements rows={d.settlements} /><History events={d.history} />
       </div>
       {ask === 'delete' && <Confirm t={t} danger title={`Delete ${d.number}?`} action={t('Delete')} onClose={() => setAsk(null)} onConfirm={async () => { await api('DELETE', url); changed(); router.push(k.path); }}>{kind === 'invoice' ? 'This draft is removed. Its quantities go back to the sales order.' : 'You can bring it back from Trash for 30 days.'}</Confirm>}
       {ask === 'void' && <Reason title={`Void ${d.number}?`} text="The invoice stays in your records with a reversing entry in the accounts. The customer no longer owes it." action="Void invoice" onClose={() => setAsk(null)} onSave={async (reason) => { await api('POST', `${url}/void`, { reason }); await refresh(); }} />}

@@ -48,6 +48,7 @@ export class Credits {
     if (!c) throw new NotFoundException(`${SIDES[side].creditName} not found`);
     return c;
   }
+  find = (me: Ctx, side: Side, id?: string) => (id ? async (tx: Tx) => this.source(side, await this.load(tx, me, side, id)) : undefined);
   private source = (side: Side, c: Row): Source => ({ kind: 'credit', id: c.id, number: c.number, party: c[SIDES[side].party], amount: c.total, posted: c.status === 'posted' });
 
   list(me: Ctx, side: Side, q: z.infer<typeof creditList>) {
@@ -88,13 +89,13 @@ export class Credits {
     return new Map(rows.map((r) => [r[l.source] as string, { quantity: r._sum.quantity as Dec, line_total: r._sum.line_total as Dec, tax_amount: r._sum.tax_amount as Dec }]));
   }
   /** What can still be returned of an invoice or bill. Saves nothing. */
-  template(me: Ctx, side: Side, id: string) {
+  template(me: Ctx, side: Side, id: string, except?: string) {
     const x = SIDES[side];
     const l = LINES[side];
     return this.db.tenant(me.companyId, async (tx) => {
       const doc = await this.document(tx, me, side, id);
       const rows: any[] = await model(tx, l.docItems).findMany({ where: { [l.docParent]: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { sku: true, track_expiry: true, track_stock: true } } } });
-      const done = await this.credited(tx, side, rows.map((r) => r.id));
+      const done = await this.credited(tx, side, rows.map((r) => r.id), except);
       const party = await model(tx, x.parties).findUniqueOrThrow({ where: { id: doc[x.party] }, select: { id: true, name: true } });
       const lines = rows.flatMap((r) => { const left = r.quantity.minus(done.get(r.id)?.quantity ?? 0); return left.gt(0) ? [{ source_line_id: r.id, item_id: r.item_id, unit_id: r.unit_id, unit: r.units?.symbol ?? '', sku: r.items?.sku ?? '', description: r.description, quantity: left, unit_price: r.unit_price, discount_percent: r.discount_percent, track_expiry: !!r.items?.track_expiry }] : []; });
       if (!lines.length) throw new ConflictException(`Everything on ${doc.number} was already credited`);
@@ -134,37 +135,52 @@ export class Credits {
     });
   }
 
+  /** The value of a credit note while someone fills it in. Saves nothing. */
+  calculate(me: Ctx, side: Side, b: CreditInput, id?: string) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const before = id ? await this.load(tx, me, side, id) : null;
+      const { lines, data } = await this.prepare(tx, me, side, b, before);
+      return { lines: lines.map((r) => ({ unit_price: r.unit_price, line_total: r.line_total, tax_amount: r.tax_amount })), subtotal: data.subtotal, discount_total: data.discount_total, tax_total: data.tax_total, total: data.total };
+    });
+  }
+  private async prepare(tx: Tx, me: Ctx, side: Side, b: CreditInput, before: Row | null) {
+    const x = SIDES[side];
+    const l = LINES[side];
+    const id = before?.id;
+    const party = await model(tx, x.parties).findFirst({ where: { id: b.party_id, deleted_at: null, ...(side === 'customer' && me.ownRecordsOnly && { salesman_id: me.userId }) } });
+    if (!party) throw new BadRequestException(`Choose a ${side}`);
+    const s = await settings(tx);
+    const doc_date = b.doc_date ? day(b.doc_date) : await openDay(tx, today(s.timezone));
+    if (b.document_id) await tx.$queryRaw`SELECT 1 FROM ${Prisma.raw(x.docs)} WHERE id = ${b.document_id}::uuid FOR UPDATE`;
+    const doc = b.document_id ? await this.document(tx, me, side, b.document_id) : null;
+    if (doc && doc[x.party] !== party.id) throw new BadRequestException(`${doc.number} belongs to another ${side}`);
+    if (doc && doc_date < doc.doc_date) throw new BadRequestException(`The date is before ${doc.number}`);
+    let lines: any[];
+    if (doc) lines = await this.fromDocument(tx, side, doc, b.lines, s.decimals, id ?? undefined);
+    else if (b.lines.some((i) => i.source_line_id)) throw new BadRequestException('Choose the document that these lines come from');
+    else if (side === 'customer') {
+      if (b.lines.some((i) => !i.item_id || !i.unit_id)) throw new BadRequestException('Choose an item on every line');
+      lines = (await priceLines(tx, party.id, doc_date, b.lines.map((i) => ({ item_id: i.item_id!, unit_id: i.unit_id!, description: i.description, quantity: i.quantity, unit_price: i.unit_price, tax_rate_id: i.tax_rate_id })), s.decimals, true)).lines.map(({ sales_order_item_id: _so, ...r }, i) => ({ ...r, batch_id: b.lines[i]!.batch_id ?? null }));
+    } else lines = (await costLines(tx, party.id, b.lines.map((i) => ({ item_id: i.item_id, unit_id: i.unit_id, account_id: i.account_id, description: i.description, quantity: i.quantity, unit_price: i.unit_price, tax_rate_id: i.tax_rate_id })), s.decimals)).lines.map(({ purchase_order_item_id: _p, goods_receipt_item_id: _g, ...r }: CostedLine, i) => ({ ...r, batch_id: b.lines[i]!.batch_id ?? null }));
+    const batches = lines.flatMap((r) => r.batch_id ?? []);
+    if (batches.length) { const own = new Map((await tx.batches.findMany({ where: { id: { in: batches } } })).map((r) => [r.id, r.item_id])); if (lines.some((r) => r.batch_id && own.get(r.batch_id) !== r.item_id)) throw new BadRequestException('A batch belongs to another item'); }
+    const add = (k: string) => lines.reduce((n, r) => n.plus(r[k]), new D(0)) as Dec;
+    const gross = lines.reduce((n, r) => n.plus(r.quantity.mul(r.unit_price).toDecimalPlaces(s.decimals, D.ROUND_HALF_UP)), new D(0)) as Dec;
+    const net = add('line_total');
+    const branch_id = doc?.branch_id ?? before?.branch_id ?? party.branch_id ?? me.branchIds[0] ?? null;
+    const data = {
+      [x.party]: party.id, [x.doc]: doc?.id ?? null, doc_date, reason: b.reason, notes: b.notes, branch_id, currency: s.currency, [l.goods]: b.goods, warehouse_id: b.goods && me.modules.has('stock') ? await warehouseFor(tx, me, b.warehouse_id ?? doc?.warehouse_id, branch_id) : null,
+      subtotal: D.max(gross, net), discount_total: D.max(gross.minus(net), 0), tax_total: add('tax_amount'), total: net.plus(add('tax_amount')), ...(side === 'customer' && { salesman_id: doc?.salesman_id ?? party.salesman_id }),
+    };
+    return { data, lines, doc };
+  }
   save(me: Ctx, side: Side, id: string | null, b: CreditInput) {
     const x = SIDES[side];
     const l = LINES[side];
     return this.db.tenant(me.companyId, async (tx) => {
       const before = id ? await this.load(tx, me, side, id, true) : null;
       if (before && before.status !== 'draft') throw new ConflictException('Only a draft can be changed. Void it instead.');
-      const party = await model(tx, x.parties).findFirst({ where: { id: b.party_id, deleted_at: null, ...(side === 'customer' && me.ownRecordsOnly && { salesman_id: me.userId }) } });
-      if (!party) throw new BadRequestException(`Choose a ${side}`);
-      const s = await settings(tx);
-      const doc_date = b.doc_date ? day(b.doc_date) : await openDay(tx, today(s.timezone));
-      if (b.document_id) await tx.$queryRaw`SELECT 1 FROM ${Prisma.raw(x.docs)} WHERE id = ${b.document_id}::uuid FOR UPDATE`;
-      const doc = b.document_id ? await this.document(tx, me, side, b.document_id) : null;
-      if (doc && doc[x.party] !== party.id) throw new BadRequestException(`${doc.number} belongs to another ${side}`);
-      if (doc && doc_date < doc.doc_date) throw new BadRequestException(`The date is before ${doc.number}`);
-      let lines: any[];
-      if (doc) lines = await this.fromDocument(tx, side, doc, b.lines, s.decimals, id ?? undefined);
-      else if (b.lines.some((i) => i.source_line_id)) throw new BadRequestException('Choose the document that these lines come from');
-      else if (side === 'customer') {
-        if (b.lines.some((i) => !i.item_id || !i.unit_id)) throw new BadRequestException('Choose an item on every line');
-        lines = (await priceLines(tx, party.id, doc_date, b.lines.map((i) => ({ item_id: i.item_id!, unit_id: i.unit_id!, description: i.description, quantity: i.quantity, unit_price: i.unit_price, tax_rate_id: i.tax_rate_id })), s.decimals, true)).lines.map(({ sales_order_item_id: _so, ...r }, i) => ({ ...r, batch_id: b.lines[i]!.batch_id ?? null }));
-      } else lines = (await costLines(tx, party.id, b.lines.map((i) => ({ item_id: i.item_id, unit_id: i.unit_id, account_id: i.account_id, description: i.description, quantity: i.quantity, unit_price: i.unit_price, tax_rate_id: i.tax_rate_id })), s.decimals)).lines.map(({ purchase_order_item_id: _p, goods_receipt_item_id: _g, ...r }: CostedLine, i) => ({ ...r, batch_id: b.lines[i]!.batch_id ?? null }));
-      const batches = lines.flatMap((r) => r.batch_id ?? []);
-      if (batches.length) { const own = new Map((await tx.batches.findMany({ where: { id: { in: batches } } })).map((r) => [r.id, r.item_id])); if (lines.some((r) => r.batch_id && own.get(r.batch_id) !== r.item_id)) throw new BadRequestException('A batch belongs to another item'); }
-      const add = (k: string) => lines.reduce((n, r) => n.plus(r[k]), new D(0)) as Dec;
-      const gross = lines.reduce((n, r) => n.plus(r.quantity.mul(r.unit_price).toDecimalPlaces(s.decimals, D.ROUND_HALF_UP)), new D(0)) as Dec;
-      const net = add('line_total');
-      const branch_id = doc?.branch_id ?? before?.branch_id ?? party.branch_id ?? me.branchIds[0] ?? null;
-      const data = {
-        [x.party]: party.id, [x.doc]: doc?.id ?? null, doc_date, reason: b.reason, notes: b.notes, branch_id, currency: s.currency, [l.goods]: b.goods, warehouse_id: b.goods && me.modules.has('stock') ? await warehouseFor(tx, me, b.warehouse_id ?? doc?.warehouse_id, branch_id) : null,
-        subtotal: D.max(gross, net), discount_total: D.max(gross.minus(net), 0), tax_total: add('tax_amount'), total: net.plus(add('tax_amount')), ...(side === 'customer' && { salesman_id: doc?.salesman_id ?? party.salesman_id }),
-      };
+      const { data, lines, doc } = await this.prepare(tx, me, side, b, before);
       const c: Row = before
         ? await model(tx, x.credits).update({ where: { id }, data })
         : await model(tx, x.credits).create({ data: { ...data, company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, x.creditType) } });

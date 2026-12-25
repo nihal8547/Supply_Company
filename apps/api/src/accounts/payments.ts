@@ -9,7 +9,7 @@ import { contains, day, salesperson, today } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { openDay, post, reverse } from '../ledger/ledger.js';
 import { amount } from '../purchases/costing.js';
-import { allocate, lockParty, model, moneyAccount, notReconciled, open, release, SIDES, unused, type Side, type Source } from './settle.js';
+import { allocate, lockParty, model, moneyAccount, notReconciled, open, release, SIDES, spread, unused, type Side, type Source } from './settle.js';
 
 const D = Prisma.Decimal;
 export const positive = amount.refine((v) => Number(v) > 0, 'More than 0');
@@ -26,6 +26,10 @@ export const paymentInput = z.strictObject({
   /** Made by the app that sends it, so a repeated send is not a second payment. */
   client_ref: z.string().max(60).nullish(),
 });
+export const spreadInput = z.strictObject({ party_id: z.uuid(), amount, allocations: z.union([z.literal('oldest'), z.array(share).max(500)]), of: z.uuid().optional() });
+export type SpreadInput = z.infer<typeof spreadInput>;
+export const openQuery = z.strictObject({ party: z.uuid(), of: z.uuid().optional() });
+export type Find = (tx: Tx) => Promise<Source>;
 export type PaymentInput = z.infer<typeof paymentInput>;
 export const paymentList = page.extend({ status: z.enum(['draft', 'posted', 'void', 'unused']).optional(), method: z.enum(['cash', 'cheque', 'bank', 'card']).optional(), party_id: z.uuid().optional(), salesman_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 export const refundInput = z.strictObject({ amount: positive, method: z.enum(['cash', 'bank', 'card']), bank_account_id: z.uuid().nullish(), refund_date: z.iso.date().optional(), reference: optionalText(100) });
@@ -81,8 +85,10 @@ export class Payments {
       history: await history(tx, x.paymentType, id),
     };
   }
-  /** Who has open documents, and how money can be paid. For the payment form. */
-  open(me: Ctx, side: Side, party: string) { return this.db.tenant(me.companyId, (tx) => open(tx, me, side, party)); }
+  /** What can be paid, for the payment form. `of` is the payment or credit whose use is being changed. */
+  open(me: Ctx, side: Side, party: string, of?: Find) { return this.db.tenant(me.companyId, async (tx) => open(tx, me, side, party, await of?.(tx))); }
+  spread(me: Ctx, side: Side, b: SpreadInput, of?: Find) { return this.db.tenant(me.companyId, async (tx) => spread(tx, me, side, b.party_id, b.amount, b.allocations, await of?.(tx))); }
+  find = (me: Ctx, side: Side, id?: string): Find | undefined => (id ? async (tx) => this.source(side, await this.load(tx, me, side, id)) : undefined);
   options(me: Ctx) {
     return this.db.tenant(me.companyId, async (tx) => ({ accounts: await tx.bank_accounts.findMany({ where: { deleted_at: null, is_active: true }, orderBy: { created_at: 'asc' }, select: { id: true, name: true, kind: true } }) }));
   }

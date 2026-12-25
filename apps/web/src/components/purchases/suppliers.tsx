@@ -32,7 +32,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
   const [tab, setTab] = useState<'overview' | 'items' | 'orders' | 'bills'>('overview');
   const [remove, setRemove] = useState(false);
   if (!s) return <Loading error={error} />;
-  const make = [['purchase_orders', 'Purchase order'], ['bills', 'Bill']].filter(([m]) => can(`${m}:create`));
+  const make = [['purchase_orders', 'Purchase order'], ['bills', 'Bill'], ['payments_made', 'Payment'], ['supplier_credits', 'Supplier credit']].filter(([m]) => can(`${m}:create`));
   return <>
     <RecordHeader title={s.name} onClose={() => router.push('/suppliers')}>
       {s.is_active && !!make.length && <Menu label={<><Plus size={16} />{t('New')}</>}>{make.map(([m, name]) => <Link key={m} href={`/${m!.replace('_', '-')}/new?supplier=${id}`}>{name}</Link>)}</Menu>}

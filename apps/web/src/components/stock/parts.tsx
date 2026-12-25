@@ -21,11 +21,11 @@ export function WarehouseField({ value, onChange, label = 'Warehouse', always, e
 }
 interface BatchRow { id: string; batch_number: string; expires_on: string | null; on_hand: string; unit: string }
 /** Batches of an item that are in stock. Left on automatic, the one that expires first goes out first. */
-export function BatchSelect({ item, warehouse, value, onChange, label }: { item: string; warehouse?: string; value: string; onChange: (id: string) => void; label: string }) {
+export function BatchSelect({ item, warehouse, value, onChange, label, none = 'First to expire' }: { item: string; /** What happens when nothing is chosen. */ none?: string; warehouse?: string; value: string; onChange: (id: string) => void; label: string }) {
   const { can, date } = useMe();
   const { data } = useLoad<{ rows: BatchRow[] }>(can('batches:view') ? `/batches?item_id=${item}&size=100${warehouse ? `&warehouse_id=${warehouse}` : ''}` : null);
   if (!data?.rows.length && !value) return null;
-  return <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}><option value="">First to expire</option>{data?.rows.map((b) => <option key={b.id} value={b.id}>{b.batch_number}{b.expires_on ? ` · ${date(b.expires_on)}` : ''} · {Number(b.on_hand)}</option>)}</Select>;
+  return <Select aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}><option value="">{none}</option>{data?.rows.map((b) => <option key={b.id} value={b.id}>{b.batch_number}{b.expires_on ? ` · ${date(b.expires_on)}` : ''} · {Number(b.on_hand)}</option>)}</Select>;
 }
 export interface Scanned { item: Item; unit_id: string; batch_number?: string | null; expires_on?: string | null; manufactured_on?: string | null; quantity?: string | null }
 /** Scan field that finds the item, and with GS1 codes also its batch and expiry date. */

@@ -12,11 +12,11 @@ const PLATFORM_ICONS: Record<string, LucideIcon> = { Companies: Building2, Plans
 const PLATFORM = { key: 'platform', name: 'Platform', items: ['Companies', 'Plans', 'Usage', 'Branding'].map((name) => ({ key: name, name, path: `/platform/${name.toLowerCase()}`, phase: 1 })) };
 
 /** Lists that the search box in the top bar can search. */
-const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists'];
+const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'journals'];
 /** Pages whose new record opens as a dialog instead of a page of its own. */
 const IN_DIALOG = new Set(['follow_ups', 'tasks']);
-const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];
-const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list', delivery_notes: 'Delivery note', suppliers: 'Supplier', purchase_orders: 'Purchase order', goods_receipts: 'Goods receipt', bills: 'Bill', transfers: 'Transfer', stock_counts: 'Stock count' };
+const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'payments_received', 'credit_notes']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'payments_made', 'supplier_credits']], ['Accounts', ['expenses', 'journals']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];
+const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list', delivery_notes: 'Delivery note', suppliers: 'Supplier', purchase_orders: 'Purchase order', goods_receipts: 'Goods receipt', bills: 'Bill', transfers: 'Transfer', stock_counts: 'Stock count', payments_received: 'Payment received', credit_notes: 'Credit note', payments_made: 'Payment made', supplier_credits: 'Supplier credit', expenses: 'Expense', journals: 'Journal' };
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const me = useMe();

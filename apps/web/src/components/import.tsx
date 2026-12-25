@@ -34,7 +34,7 @@ export function parseCsv(input: string): string[][] {
   push();
   return rows.filter((r) => r.some((x) => x.trim()));
 }
-async function readFile(file: File): Promise<Cell[][]> {
+export async function readFile(file: File): Promise<Cell[][]> {
   if (file.size > 5_000_000) throw new Error('This file is larger than 5 MB. Split it into smaller files.');
   if (/\.csv$/i.test(file.name)) return parseCsv(await file.text());
   if (!/\.xlsx$/i.test(file.name)) throw new Error('Choose an Excel file (.xlsx) or a CSV file. Older .xls files must be saved as .xlsx first.');

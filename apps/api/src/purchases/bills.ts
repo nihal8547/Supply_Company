@@ -37,7 +37,7 @@ export class Bills {
       const now = today((await settings(tx)).timezone);
       const unpaid = q.status === 'unpaid' || q.status === 'overdue';
       const where: Prisma.billsWhereInput = {
-        AND: visible(me, null), supplier_id: q.supplier_id, doc_date: dates(q), status: unpaid ? 'posted' : q.status, ...(unpaid && { amount_paid: { lt: tx.bills.fields.total } }), ...(q.status === 'overdue' && { due_date: { lt: now } }),
+        AND: visible(me, null), supplier_id: q.supplier_id, doc_date: dates(q), status: unpaid || q.status === 'paid' ? 'posted' : q.status, ...(q.status === 'paid' && { amount_paid: { gte: tx.bills.fields.total } }), ...(unpaid && { amount_paid: { lt: tx.bills.fields.total } }), ...(q.status === 'overdue' && { due_date: { lt: now } }),
         ...(q.q && { OR: [{ number: contains(q.q) }, { supplier_invoice_number: contains(q.q) }, { suppliers: { name: contains(q.q) } }] }),
       };
       const rows = await tx.bills.findMany({ where, orderBy: sorted<Prisma.billsOrderByWithRelationInput>(q.sort, { ...columns('number', 'doc_date', 'status', 'total', 'due_date', 'supplier_invoice_number'), supplier: (d) => ({ suppliers: { name: d } }) }, [{ doc_date: 'desc' }, { created_at: 'desc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { suppliers: { select: { name: true } } } });

@@ -22,7 +22,7 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
   const [tab, setTab] = useState<'overview' | 'statement'>('overview');
   const [remove, setRemove] = useState(false);
   if (!c) return <Loading error={error} />;
-  const make = [['quotations', 'Quotation'], ['sales_orders', 'Sales order'], ['delivery_notes', 'Delivery note'], ['invoices', 'Invoice'], ['enquiries', 'Enquiry']].filter(([m]) => can(`${m}:create`));
+  const make = [['quotations', 'Quotation'], ['sales_orders', 'Sales order'], ['delivery_notes', 'Delivery note'], ['invoices', 'Invoice'], ['payments_received', 'Payment'], ['credit_notes', 'Credit note'], ['enquiries', 'Enquiry']].filter(([m]) => can(`${m}:create`));
   return (
     <>
       <RecordHeader title={c.name} onClose={() => router.push('/customers')}>

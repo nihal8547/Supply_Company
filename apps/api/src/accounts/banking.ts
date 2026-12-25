@@ -30,7 +30,12 @@ const accountInput = z.strictObject({ name: text(100), kind: z.enum(['bank', 'ca
 const transferInput = z.strictObject({ from_id: z.uuid('Choose an account'), to_id: z.uuid('Choose an account'), amount: positive, date: z.iso.date().optional(), reference: optionalText(200) });
 const linesQuery = page.extend({ from: z.iso.date().optional(), to: z.iso.date().optional() });
 const signed = z.string().trim().regex(/^-?\d{1,12}(\.\d{1,4})?$/, 'Enter an amount').refine((v) => Number(v) !== 0, 'Not 0');
-const statementInput = z.strictObject({ rows: z.array(z.strictObject({ date: z.iso.date(), description: text(500), reference: optionalText(100), amount: signed })).min(1, 'The file has no rows').max(2000, 'Import at most 2,000 rows at a time') });
+const unsigned = z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Enter an amount');
+const statementInput = z.strictObject({ rows: z.array(z.strictObject({ date: z.iso.date(), description: text(500), reference: optionalText(100), /** Below 0 for money that left. Banks that use two columns give money_in and money_out instead. */ amount: signed.optional(), money_in: unsigned.optional(), money_out: unsigned.optional() }).transform(({ money_in, money_out, ...r }, c) => {
+    const amount = r.amount ?? new D(money_in ?? 0).minus(money_out ?? 0).toString();
+    if (new D(amount).isZero()) { c.addIssue({ code: 'custom', message: 'A row has no amount' }); return z.NEVER; }
+    return { ...r, amount };
+  })).min(1, 'The file has no rows').max(2000, 'Import at most 2,000 rows at a time') });
 const statementQuery = page.extend({ state: z.enum(['open', 'matched']).optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 const matchInput = z.strictObject({ journal_line_id: z.uuid() });
 const recordInput = z.strictObject({ account_id: z.uuid('Choose an account'), memo: optionalText(300) });
@@ -109,7 +114,7 @@ export class BankingController {
         SELECT * , count(*) OVER ()::int AS total FROM (
           SELECT l.id, l.journal_id, j.number, j.journal_date AS date, j.memo, j.source_type, j.source_id, l.debit, l.credit, sum(l.debit - l.credit) OVER (ORDER BY j.journal_date, j.created_at, l.id) AS balance,
             coalesce((SELECT name FROM customers WHERE id = (SELECT max(o.customer_id::text)::uuid FROM journal_lines o WHERE o.journal_id = j.id)), (SELECT name FROM suppliers WHERE id = (SELECT max(o.supplier_id::text)::uuid FROM journal_lines o WHERE o.journal_id = j.id))) AS party,
-            EXISTS (SELECT 1 FROM bank_transactions b WHERE b.journal_line_id = l.id AND b.deleted_at IS NULL) AS matched, j.created_at
+            EXISTS (SELECT 1 FROM bank_transactions b WHERE b.journal_line_id = l.id AND b.deleted_at IS NULL) AS matched, (j.reverses_id IS NOT NULL OR EXISTS (SELECT 1 FROM journals r WHERE r.reverses_id = j.id)) AS voided, j.created_at
           FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE l.account_id = ${a.account_id}::uuid AND j.status = 'posted') t
         WHERE date BETWEEN ${from}::date AND ${to}::date AND (memo ILIKE ${like} OR coalesce(party, '') ILIKE ${like}) ORDER BY date DESC, created_at DESC, id DESC LIMIT ${q.size} OFFSET ${(q.page - 1) * q.size}`;
       return { account: { ...a, balance: (await balances(tx, [a.account_id])).get(a.account_id) }, total: rows[0]?.total ?? 0, rows: rows.map(({ total: _, ...r }) => r) };

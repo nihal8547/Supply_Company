@@ -101,7 +101,7 @@ function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) 
       onPointerMove={(e) => { if (drawing.current) { g().lineTo(...at(e)); g().stroke(); } }} onPointerUp={stop} onPointerCancel={stop} /></div>;
 }
 /** Makes a phone photo small enough to send over a weak connection. */
-async function shrink(file: File): Promise<string> {
+export async function shrink(file: File): Promise<string> {
   const img = await createImageBitmap(file, { imageOrientation: 'from-image' });
   const scale = Math.min(1, 1200 / Math.max(img.width, img.height));
   const c = document.createElement('canvas');
