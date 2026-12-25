@@ -833,6 +833,10 @@ model company_settings {
   created_at                   DateTime   @default(now()) @db.Timestamptz(6)
   updated_at                   DateTime   @default(now()) @db.Timestamptz(6)
   deleted_at                   DateTime?  @db.Timestamptz(6)
+  quotation_terms              String?
+  invoice_terms                String?
+  document_footer              String?
+  quotation_valid_days         Int        @default(15)
   companies                    companies  @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   currencies                   currencies @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
 

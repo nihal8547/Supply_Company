@@ -1,0 +1,152 @@
+import bidiFactory from 'bidi-js';
+import { createRequire } from 'node:module';
+import PDFDocument from 'pdfkit';
+
+const require = createRequire(import.meta.url);
+const FONT = '@expo-google-fonts/ibm-plex-sans-arabic';
+const REGULAR = require.resolve(`${FONT}/400Regular/IBMPlexSansArabic_400Regular.ttf`);
+const BOLD = require.resolve(`${FONT}/600SemiBold/IBMPlexSansArabic_600SemiBold.ttf`);
+const bidi = bidiFactory();
+
+const WORDS = {
+  en: { quotation: 'Quotation', sales_order: 'Sales Order', invoice: 'Invoice', number: 'Number', date: 'Date', valid: 'Valid until', due: 'Due date', reference: 'Your reference', to: 'To', item: 'Item', qty: 'Qty', price: 'Price', discount: 'Disc. %', amount: 'Amount', subtotal: 'Subtotal', less: 'Discount', tax: 'Tax', total: 'Total', paid: 'Paid', balance: 'Balance due', notes: 'Notes', terms: 'Terms', cr: 'CR', taxNo: 'Tax no.', page: 'Page', draft: 'DRAFT', void: 'VOID' },
+  ar: { quotation: 'عرض سعر', sales_order: 'أمر بيع', invoice: 'فاتورة', number: 'الرقم', date: 'التاريخ', valid: 'صالح حتى', due: 'تاريخ الاستحقاق', reference: 'مرجعكم', to: 'إلى', item: 'الصنف', qty: 'الكمية', price: 'السعر', discount: 'خصم %', amount: 'المبلغ', subtotal: 'المجموع الفرعي', less: 'الخصم', tax: 'الضريبة', total: 'الإجمالي', paid: 'المدفوع', balance: 'المبلغ المستحق', notes: 'ملاحظات', terms: 'الشروط', cr: 'س.ت', taxNo: 'الرقم الضريبي', page: 'صفحة', draft: 'مسودة', void: 'ملغاة' },
+};
+export interface PdfInput {
+  type: 'quotation' | 'sales_order' | 'invoice'; lang: 'en' | 'ar'; color: string; decimals: number; currency: string; footer: string | null;
+  company: { name: string; name_ar: string | null; address: string | null; phone: string | null; email: string | null; cr_number: string | null; tax_number: string | null };
+  doc: any;
+}
+
+/** Draws a document as PDF. Mixed Arabic and English text is put in reading order line by line. */
+export function documentPdf(p: PdfInput): Promise<Buffer> {
+  const w = WORDS[p.lang];
+  const rtl = p.lang === 'ar';
+  const pdf = new PDFDocument({ size: 'A4', margin: 40, bufferPages: true, info: { Title: `${w[p.type]} ${p.doc.number}`, Author: p.company.name } });
+  const chunks: Buffer[] = [];
+  const done = new Promise<Buffer>((resolve, reject) => { pdf.on('data', (c: Buffer) => chunks.push(c)); pdf.on('end', () => resolve(Buffer.concat(chunks))); pdf.on('error', reject); });
+  pdf.registerFont('r', REGULAR).registerFont('b', BOLD);
+  const L = 40, R = 555, W = R - L, INK = '#1c2430', MUTED = '#5d6878';
+
+  /** One line, cut into runs of a single direction and drawn from left to right. */
+  const runs = (s: string) => {
+    const levels = bidi.getEmbeddingLevels(s); // direction of the first letter, so amounts and English text keep their order in Arabic documents
+    const order: number[] = Array.from({ length: s.length }, (_, i) => i);
+    for (const [a, b] of bidi.getReorderSegments(s, levels)) order.splice(a, b - a + 1, ...order.slice(a, b + 1).reverse());
+    const out: string[] = [];
+    for (let i = 0; i < order.length; ) {
+      const level = levels.levels[order[i]!]!;
+      let j = i;
+      while (j < order.length && levels.levels[order[j]!] === level) j++;
+      const part = order.slice(i, j).sort((x, y) => x - y);
+      const run = part.map((k) => s[k]).join('');
+      // The PDF library turns the letters of an Arabic word around, but not the order of the words.
+      if (level % 2) out.push(...run.split(/( )/).filter(Boolean).reverse());
+      else out.push(run);
+      i = j;
+    }
+    return out;
+  };
+  const wrap = (s: string, width: number) => {
+    const lines: string[] = [];
+    for (const para of s.split(/\r?\n/)) {
+      let line = '';
+      for (let word of para.split(' ')) {
+        const next = line ? `${line} ${word}` : word;
+        if (pdf.widthOfString(next) <= width) { line = next; continue; }
+        if (line) lines.push(line);
+        while (pdf.widthOfString(word) > width && word.length > 1) {
+          let n = word.length - 1;
+          while (n > 1 && pdf.widthOfString(word.slice(0, n)) > width) n--;
+          lines.push(word.slice(0, n));
+          word = word.slice(n);
+        }
+        line = word;
+      }
+      lines.push(line);
+    }
+    return lines;
+  };
+  /** `align` is start or end of the reading direction. Returns the height used. */
+  const text = (s: string, x: number, y: number, width: number, o: { size?: number; bold?: boolean; color?: string; align?: 'start' | 'end' } = {}) => {
+    const size = o.size ?? 9;
+    pdf.font(o.bold ? 'b' : 'r').fontSize(size).fillColor(o.color ?? INK);
+    const lines = wrap(s, width);
+    const right = (o.align === 'end') !== rtl;
+    lines.forEach((l, i) => {
+      if (!l) return;
+      const parts = runs(l);
+      let at = right ? x + width - parts.reduce((n, r) => n + pdf.widthOfString(r), 0) : x;
+      for (const r of parts) { pdf.text(r, at, y + i * size * 1.45, { lineBreak: false }); at += pdf.widthOfString(r); }
+    });
+    return lines.length * size * 1.45;
+  };
+  const side = (x: number, width: number) => (rtl ? L + R - x - width : x); // mirrors a column for Arabic
+  const money = (v: unknown) => Number(v).toLocaleString('en-US', { minimumFractionDigits: p.decimals, maximumFractionDigits: p.decimals });
+  const amount = (v: unknown) => `${money(v)} ${p.currency}`;
+  const date = (v: string | Date) => new Date(v).toLocaleDateString('en-GB', { timeZone: 'UTC' });
+
+  const c = p.company;
+  const name = (rtl && c.name_ar) || c.name;
+  let y = 40;
+  y += text(name, side(L, 300), y, 300, { size: 15, bold: true });
+  for (const s of [c.address, [c.phone, c.email].filter(Boolean).join('  '), [c.cr_number && `${w.cr}: ${c.cr_number}`, c.tax_number && `${w.taxNo}: ${c.tax_number}`].filter(Boolean).join('  ')]) if (s) y += text(s, side(L, 300), y + 2, 300, { color: MUTED });
+  text(w[p.type], side(355, 200), 38, 200, { size: 20, bold: true, color: p.color, align: 'end' });
+  if (['draft', 'pending_approval', 'void', 'cancelled'].includes(p.doc.status)) text(['void', 'cancelled'].includes(p.doc.status) ? w.void : w.draft, side(355, 200), 68, 200, { size: 11, bold: true, color: '#b91c1c', align: 'end' });
+  y = Math.max(y, 90) + 14;
+  pdf.moveTo(L, y).lineTo(R, y).lineWidth(0.7).strokeColor('#d5dae1').stroke();
+  y += 14;
+
+  const cust = p.doc.customer;
+  let left = y + text(w.to, side(L, 280), y, 280, { color: MUTED });
+  left += text((rtl && cust.name_ar) || cust.name, side(L, 280), left, 280, { size: 11, bold: true });
+  for (const s of [cust.address, cust.phone, cust.tax_number && `${w.taxNo}: ${cust.tax_number}`]) if (s) left += text(s, side(L, 280), left, 280, { color: MUTED });
+  let right = y;
+  const facts: [string, string | null][] = [[w.number, p.doc.number], [w.date, date(p.doc.doc_date)], [w.valid, p.type === 'quotation' && p.doc.valid_until ? date(p.doc.valid_until) : null], [w.due, p.type === 'invoice' ? date(p.doc.due_date) : null], [w.reference, p.doc.customer_reference ?? null]];
+  for (const [k, v] of facts) if (v) { text(k, side(355, 90), right, 90, { color: MUTED }); right += text(v, side(445, 110), right, 110, { align: 'end', bold: k === w.number }) + 2; }
+  y = Math.max(left, right) + 16;
+
+  const discounts = p.doc.lines.some((l: any) => Number(l.discount_percent) > 0);
+  const cols: [string, number, 'start' | 'end'][] = discounts ? [['#', 20, 'start'], [w.item, 230, 'start'], [w.qty, 70, 'end'], [w.price, 65, 'end'], [w.discount, 50, 'end'], [w.amount, 80, 'end']] : [['#', 20, 'start'], [w.item, 265, 'start'], [w.qty, 75, 'end'], [w.price, 70, 'end'], [w.amount, 85, 'end']];
+  const row = (cells: string[], bold = false, color = INK) => { let x = L; let h = 0; cols.forEach(([, cw, align], i) => { h = Math.max(h, text(cells[i]!, side(x + 4, cw - 8), y, cw - 8, { bold, color, align })); x += cw; }); return h; };
+  const head = () => { pdf.rect(L, y - 5, W, 23).fill(p.color); row(cols.map(([n]) => n), true, '#ffffff'); y += 25; };
+  const room = (h: number, onNew?: () => void) => { if (y + h > 775) { pdf.addPage(); y = 45; onNew?.(); } };
+  head();
+  p.doc.lines.forEach((l: any, i: number) => {
+    const title = rtl && l.name_ar ? l.name_ar : l.description;
+    pdf.font('r').fontSize(9);
+    room(wrap(title, cols[1]![1] - 8).length * 13 + 22, head);
+    const cells = [String(i + 1), title, `${Number(l.quantity)} ${l.unit}`, money(l.unit_price), ...(discounts ? [String(Number(l.discount_percent))] : []), money(l.line_total)];
+    let h = row(cells);
+    if (l.sku) h += text(l.sku, side(L + 24, cols[1]![1] - 8), y + h, cols[1]![1] - 8, { size: 7.5, color: MUTED });
+    y += h + 5;
+    pdf.moveTo(L, y).lineTo(R, y).lineWidth(0.5).strokeColor('#e3e7ec').stroke();
+    y += 6;
+  });
+
+  const d = p.doc;
+  const totals: [string, string, boolean][] = [[w.subtotal, amount(d.subtotal), false]];
+  if (Number(d.discount_total) > 0) totals.push([w.less, `-${amount(d.discount_total)}`, false]);
+  if (Number(d.tax_total) > 0) totals.push([w.tax, amount(d.tax_total), false]);
+  totals.push([w.total, amount(d.total), true]);
+  if (Number(d.amount_paid) > 0) totals.push([w.paid, amount(d.amount_paid), false], [w.balance, amount(Number(d.total) - Number(d.amount_paid)), true]);
+  room(totals.length * 20 + 10);
+  y += 6;
+  for (const [k, v, bold] of totals) { text(k, side(325, 100), y, 100, { bold, size: bold ? 11 : 9 }); y += text(v, side(425, 126), y, 126, { bold, size: bold ? 11 : 9, align: 'end' }) + 4; }
+  for (const [k, v] of [[w.notes, d.notes], [w.terms, d.terms]] as [string, string | null][]) {
+    if (!v) continue;
+    pdf.font('r').fontSize(9);
+    room(Math.min(wrap(v, W).length * 13 + 30, 300));
+    y += 12 + text(k, side(L, W), y + 10, W, { bold: true });
+    for (const para of v.split('\n')) { pdf.font('r').fontSize(9); room(wrap(para, W).length * 13); y += text(para || ' ', side(L, W), y, W, { color: MUTED }); }
+  }
+  const { count } = pdf.bufferedPageRange();
+  for (let i = 0; i < count; i++) {
+    pdf.switchToPage(i);
+    pdf.page.margins.bottom = 0;
+    if (p.footer) text(p.footer.replaceAll('\n', ' ').slice(0, 160), side(L, 430), 805, 430, { size: 7.5, color: MUTED });
+    text(`${w.page} ${i + 1} / ${count}`, side(475, 80), 805, 80, { size: 7.5, color: MUTED, align: 'end' });
+  }
+  pdf.end();
+  return done;
+}

@@ -43,6 +43,10 @@ export const PlatformAdmin = () => SetMetadata(ACCESS, { kind: 'platform' } sati
 export const Member = () => SetMetadata(ACCESS, { kind: 'member' } satisfies Access);
 export const Allow = (module: string, action: Action) => SetMetadata(ACCESS, { kind: 'perm', module, action } satisfies Access);
 
+/** A POST that saves nothing, such as working out prices while someone types. It counts as a read. */
+export const SAVES_NOTHING = 'saves-nothing';
+export const SavesNothing = () => SetMetadata(SAVES_NOTHING, true);
+
 const req = (c: ExecutionContext) => c.switchToHttp().getRequest<AuthedRequest>();
 export const Me = createParamDecorator((_: unknown, c: ExecutionContext) => {
   const ctx = req(c).ctx;

@@ -7,7 +7,7 @@ import { audit } from '../common/audit.js';
 import { Db, type Tx } from '../db.js';
 import { MODULE_BY_KEY, perm } from '../modules.registry.js';
 import { loadAccess } from './access.js';
-import { ACCESS, type Access, type AuthedRequest, type Ctx } from './context.js';
+import { ACCESS, SAVES_NOTHING, type Access, type AuthedRequest, type Ctx } from './context.js';
 import { SessionService } from './sessions.js';
 
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
@@ -35,7 +35,8 @@ export class AccessGuard implements CanActivate {
     req.identity = identity;
 
     // Reads and writes are counted apart, so a busy screen cannot use up the right to save.
-    const quota = await this.limiter.hit(`user:${identity.userId}:${unsafe ? 'w' : 'r'}`, unsafe ? 60 : 300, 60);
+    const write = unsafe && !this.reflector.get<boolean | undefined>(SAVES_NOTHING, c.getHandler());
+    const quota = await this.limiter.hit(`user:${identity.userId}:${write ? 'w' : 'r'}`, write ? 60 : 300, 60);
     res.setHeader('X-RateLimit-Remaining', quota.remaining);
 
     if (access.kind === 'signed-in') {

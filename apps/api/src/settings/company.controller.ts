@@ -15,6 +15,7 @@ const settings = z.strictObject({
   fiscal_year_start_month: z.int().min(1).max(12), document_language: z.enum(['en', 'ar']),
   location_retention_days: z.int().min(1).max(365), location_interval_seconds: z.int().min(10).max(600),
 }).partial();
+const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), quotation_terms: optionalText(5000), invoice_terms: optionalText(5000), document_footer: optionalText(160), quotation_valid_days: z.int().min(1).max(365) }).partial();
 const branch = z.strictObject({ name: text(100), code: text(20).toUpperCase(), address: optionalText(300), phone: optionalText(40), is_default: z.boolean().default(false) });
 const sequence = z.strictObject({ prefix: z.string().trim().max(12).regex(/^[A-Za-z0-9/_-]*$/, 'Letters, numbers, / - _ only'), next_number: z.int().min(1).max(2_000_000_000), padding: z.int().min(1).max(10) }).partial();
 const currency = z.strictObject({ currency: z.enum(GCC), rate: z.string().regex(/^\d{1,8}(\.\d{1,8})?$/, 'Enter a rate').optional(), effective_on: z.iso.date().optional() });
@@ -44,6 +45,20 @@ export class CompanyController {
       const after = await tx.companies.update({ where: { id: me.companyId }, data });
       await audit(tx, me, 'update', 'company', me.companyId, 'Changed company details', { before, after });
       return after;
+    });
+  }
+
+  @Allow('templates', 'view') @Get('templates')
+  templates(@Me() me: Ctx) {
+    return this.db.tenant(me.companyId, (tx) => tx.company_settings.findFirst({ select: { document_language: true, quotation_terms: true, invoice_terms: true, document_footer: true, quotation_valid_days: true } }));
+  }
+  @Allow('templates', 'edit') @Patch('templates')
+  editTemplates(@Me() me: Ctx, @Body(new Zod(templates)) data: z.infer<typeof templates>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const before = await tx.company_settings.findFirstOrThrow();
+      const after = await tx.company_settings.update({ where: { id: before.id }, data });
+      await audit(tx, me, 'update', 'templates', before.id, 'Changed document texts', { before, after });
+      return { ok: true };
     });
   }
 

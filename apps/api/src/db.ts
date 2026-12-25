@@ -18,11 +18,11 @@ export class Db implements OnModuleDestroy {
   });
 
   /** One company's data. */
-  tenant<T>(companyId: string, fn: (tx: Tx) => Promise<T>): Promise<T> {
+  tenant<T>(companyId: string, fn: (tx: Tx) => Promise<T>, timeout?: number): Promise<T> {
     return this.client.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT set_config('app.company_id', ${companyId}, true), set_config('app.platform', '', true)`;
       return fn(tx);
-    });
+    }, timeout ? { timeout } : undefined);
   }
 
   /** Login, sessions and platform administration: companies, users, plans and usage. Business tables stay closed. */

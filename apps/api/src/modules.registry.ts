@@ -111,6 +111,7 @@ export const MODULES: ModuleDef[] = [
   m('settings', 1, 'modules', 'Modules & Sidebar', CONFIG, { core: true }),
   m('settings', 2, 'templates', 'Templates', CONFIG, { core: true }),
   m('settings', 1, 'approval_rules', 'Approval Rules', MASTER, { core: true }),
+  m('settings', 2, 'trash', 'Trash', CONFIG, { core: true }),
   m('settings', 1, 'audit_log', 'Audit Log', PAGE, { core: true }),
 ];
 

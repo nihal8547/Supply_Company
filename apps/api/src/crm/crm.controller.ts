@@ -1,0 +1,199 @@
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { z } from 'zod';
+import { Allow, Me, type Ctx } from '../auth/context.js';
+import { audit } from '../common/audit.js';
+import { Id, optionalText, page, text, Zod } from '../common/http.js';
+import { nextNumber } from '../common/numbers.js';
+import { contains, day, visible } from '../common/scope.js';
+import { Db, Prisma } from '../db.js';
+import { quantity } from '../items/items.controller.js';
+
+const STATUSES = ['new', 'in_progress', 'quoted', 'won', 'lost'] as const;
+const enquiry = z.strictObject({
+  customer_id: z.uuid().nullish(), contact_name: optionalText(120), contact_phone: optionalText(40), source: z.enum(['manual', 'whatsapp', 'email', 'website', 'phone', 'walk_in']).default('manual'),
+  assigned_to: z.uuid().nullish(), subject: text(200), notes: optionalText(5000),
+  items: z.array(z.strictObject({ item_id: z.uuid().nullish(), unit_id: z.uuid().nullish(), description: text(500), quantity: quantity.refine((v) => Number(v) > 0, 'Must be more than 0') })).max(200).default([]),
+});
+type EnquiryInput = z.infer<typeof enquiry>;
+const enquiryList = page.extend({ status: z.enum(STATUSES).optional() });
+const setStatus = z.strictObject({ status: z.enum(STATUSES), lost_reason: optionalText(500) });
+
+@Controller('enquiries')
+export class EnquiriesController {
+  constructor(private readonly db: Db) {}
+  private where = (me: Ctx) => visible(me, 'assigned_to', false);
+
+  @Allow('enquiries', 'view') @Get()
+  list(@Me() me: Ctx, @Query(new Zod(enquiryList)) q: z.infer<typeof enquiryList>) {
+    const where: Prisma.enquiriesWhereInput = { AND: this.where(me), status: q.status, ...(q.q && { OR: [{ number: contains(q.q) }, { subject: contains(q.q) }, { contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }] }) };
+    return this.db.tenant(me.companyId, async (tx) => ({
+      total: await tx.enquiries.count({ where }),
+      rows: (await tx.enquiries.findMany({ where, orderBy: { created_at: 'desc' }, skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } }, users: { select: { name: true } } } })).map(({ customers, users, ...e }) => ({ ...e, customer: customers?.name ?? null, assignee: users?.name ?? null })),
+    }));
+  }
+  @Allow('enquiries', 'view') @Get('assignees')
+  assignees(@Me() me: Ctx) {
+    return this.db.tenant(me.companyId, (tx) => tx.users.findMany({ where: { deleted_at: null, status: 'active', ...(me.ownRecordsOnly && { id: me.userId }) }, orderBy: { name: 'asc' }, select: { id: true, name: true } }));
+  }
+  @Allow('enquiries', 'view') @Get(':id')
+  one(@Me() me: Ctx, @Param('id', Id) id: string) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const e = await tx.enquiries.findFirst({ where: { id, AND: this.where(me) }, include: { customers: { select: { id: true, name: true } }, users: { select: { name: true } }, enquiry_items: { orderBy: { line_no: 'asc' }, include: { items: { select: { name: true, sku: true } }, units: { select: { symbol: true } } } } } });
+      if (!e) throw new NotFoundException('Enquiry not found');
+      const { customers, users, enquiry_items, ...rest } = e;
+      const links = await tx.document_links.findMany({ where: { from_type: 'enquiry', from_id: id, to_type: 'quotation' } });
+      const quotations = me.permissions.has('quotations:view') ? await tx.quotations.findMany({ where: { id: { in: links.map((l) => l.to_id) }, AND: visible(me) as Prisma.quotationsWhereInput[] }, select: { id: true, number: true, status: true } }) : [];
+      return { ...rest, customer: customers, assignee: users?.name ?? null, items: enquiry_items.map(({ items, units, ...i }) => ({ ...i, item: items, unit: units?.symbol ?? null })), quotations };
+    });
+  }
+  @Allow('enquiries', 'create') @Post()
+  create(@Me() me: Ctx, @Body(new Zod(enquiry)) b: EnquiryInput) { return this.save(me, null, b); }
+  @Allow('enquiries', 'edit') @Patch(':id')
+  edit(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(enquiry)) b: EnquiryInput) { return this.save(me, id, b); }
+
+  private save(me: Ctx, id: string | null, { items, ...data }: EnquiryInput) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      if (id && !(await tx.enquiries.findFirst({ where: { id, AND: this.where(me) } }))) throw new NotFoundException('Enquiry not found');
+      if (data.customer_id && !(await tx.customers.findFirst({ where: { id: data.customer_id, AND: visible(me) } }))) throw new BadRequestException('Unknown customer');
+      if (!data.customer_id && !data.contact_name) throw new BadRequestException({ message: 'Choose a customer or write who asked', fields: [{ field: 'contact_name', message: 'Choose a customer or write who asked' }] });
+      if (me.ownRecordsOnly || (!id && !data.assigned_to)) data.assigned_to = me.userId;
+      const e = id ? await tx.enquiries.update({ where: { id }, data }) : await tx.enquiries.create({ data: { ...data, number: await nextNumber(tx, 'enquiry'), company_id: me.companyId, created_by: me.userId } });
+      await tx.enquiry_items.deleteMany({ where: { enquiry_id: e.id } });
+      await tx.enquiry_items.createMany({ data: items.map((i, n) => ({ ...i, line_no: n + 1, enquiry_id: e.id, company_id: me.companyId })) });
+      await audit(tx, me, id ? 'update' : 'create', 'enquiry', e.id, `${id ? 'Changed' : 'Added'} enquiry ${e.number}`);
+      return e;
+    });
+  }
+  @Allow('enquiries', 'edit') @Post(':id/status')
+  status(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(setStatus)) b: z.infer<typeof setStatus>) {
+    if (b.status === 'lost' && !b.lost_reason) throw new BadRequestException({ message: 'Say why it was lost', fields: [{ field: 'lost_reason', message: 'Say why it was lost' }] });
+    return this.db.tenant(me.companyId, async (tx) => {
+      const e = await tx.enquiries.findFirst({ where: { id, AND: this.where(me) } });
+      if (!e) throw new NotFoundException('Enquiry not found');
+      await tx.enquiries.update({ where: { id }, data: b });
+      await audit(tx, me, 'status', 'enquiry', id, `Enquiry ${e.number}: ${e.status} → ${b.status}${b.lost_reason ? ` (${b.lost_reason})` : ''}`);
+      return { ok: true };
+    });
+  }
+  @Allow('enquiries', 'delete') @Delete(':id')
+  remove(@Me() me: Ctx, @Param('id', Id) id: string) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const e = await tx.enquiries.findFirst({ where: { id, AND: this.where(me) } });
+      if (!e) throw new NotFoundException('Enquiry not found');
+      if (await tx.document_links.count({ where: { from_type: 'enquiry', from_id: id } })) throw new ConflictException('This enquiry has a quotation. Mark it lost instead.');
+      await tx.enquiries.update({ where: { id }, data: { deleted_at: new Date() } });
+      await audit(tx, me, 'delete', 'enquiry', id, `Deleted enquiry ${e.number}`);
+      return { ok: true };
+    });
+  }
+}
+
+const followUp = z.strictObject({ customer_id: z.uuid(), quotation_id: z.uuid().nullish(), due_at: z.iso.datetime({ offset: true }), notes: optionalText(1000) });
+const followList = page.extend({ state: z.enum(['open', 'done']).default('open') });
+@Controller('follow-ups')
+export class FollowUpsController {
+  constructor(private readonly db: Db) {}
+  private where = (me: Ctx): Prisma.follow_upsWhereInput => ({ deleted_at: null, ...(me.ownRecordsOnly && { OR: [{ created_by: me.userId }, { customers: { OR: [{ salesman_id: me.userId }, { created_by: me.userId }] } }] }) });
+  @Allow('follow_ups', 'view') @Get()
+  list(@Me() me: Ctx, @Query(new Zod(followList)) q: z.infer<typeof followList>) {
+    const where: Prisma.follow_upsWhereInput = { AND: [this.where(me)], status: q.state === 'open' ? { in: ['scheduled', 'sent'] } : { in: ['stopped', 'done'] }, ...(q.q && { customers: { name: contains(q.q) } }) };
+    return this.db.tenant(me.companyId, async (tx) => ({
+      total: await tx.follow_ups.count({ where }),
+      rows: (await tx.follow_ups.findMany({ where, orderBy: { due_at: q.state === 'open' ? 'asc' : 'desc' }, skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true, phone: true } }, quotations: { select: { number: true, status: true, total: true } } } })).map(({ customers, quotations, ...f }) => ({ ...f, customer: customers.name, phone: customers.phone, quotation: quotations })),
+    }));
+  }
+  @Allow('follow_ups', 'create') @Post()
+  create(@Me() me: Ctx, @Body(new Zod(followUp)) b: z.infer<typeof followUp>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      if (!(await tx.customers.findFirst({ where: { id: b.customer_id, AND: visible(me) } }))) throw new BadRequestException('Unknown customer');
+      if (b.quotation_id && !(await tx.quotations.findFirst({ where: { id: b.quotation_id, customer_id: b.customer_id, AND: visible(me) as Prisma.quotationsWhereInput[] } }))) throw new BadRequestException('Unknown quotation');
+      const attempt = b.quotation_id ? (await tx.follow_ups.count({ where: { quotation_id: b.quotation_id } })) + 1 : 1;
+      const f = await tx.follow_ups.create({ data: { ...b, due_at: new Date(b.due_at), attempt, company_id: me.companyId, created_by: me.userId } });
+      await audit(tx, me, 'create', 'follow_up', f.id, 'Planned a follow-up');
+      return f;
+    });
+  }
+  @Allow('follow_ups', 'edit') @Post(':id/done')
+  done(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(z.strictObject({ notes: optionalText(1000) }))) b: { notes: string | null }) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const f = await tx.follow_ups.findFirst({ where: { id, AND: [this.where(me)] } });
+      if (!f) throw new NotFoundException('Follow-up not found');
+      await tx.follow_ups.update({ where: { id }, data: { status: 'done', notes: b.notes ?? f.notes } });
+      await audit(tx, me, 'status', 'follow_up', id, 'Finished a follow-up');
+      return { ok: true };
+    });
+  }
+}
+
+const task = z.strictObject({ title: text(200), notes: optionalText(2000), due_at: z.iso.datetime({ offset: true }).nullish(), assigned_to: z.uuid().nullish(), status: z.enum(['open', 'done', 'cancelled']).default('open') });
+const taskList = page.extend({ status: z.enum(['open', 'done', 'cancelled']).default('open'), mine: z.enum(['true', 'false']).default('false') });
+@Controller('tasks')
+export class TasksController {
+  constructor(private readonly db: Db) {}
+  private where = (me: Ctx) => visible(me, 'assigned_to', false);
+  @Allow('tasks', 'view') @Get()
+  list(@Me() me: Ctx, @Query(new Zod(taskList)) q: z.infer<typeof taskList>) {
+    const where: Prisma.tasksWhereInput = { AND: this.where(me), status: q.status, assigned_to: q.mine === 'true' ? me.userId : undefined, ...(q.q && { title: contains(q.q) }) };
+    return this.db.tenant(me.companyId, async (tx) => ({
+      total: await tx.tasks.count({ where }),
+      rows: (await tx.tasks.findMany({ where, orderBy: [{ due_at: { sort: 'asc', nulls: 'last' } }, { created_at: 'desc' }], skip: (q.page - 1) * q.size, take: q.size, include: { users: { select: { name: true } } } })).map(({ users, ...t }) => ({ ...t, assignee: users?.name ?? null })),
+      assignees: await tx.users.findMany({ where: { deleted_at: null, status: 'active' }, orderBy: { name: 'asc' }, select: { id: true, name: true } }),
+    }));
+  }
+  @Allow('tasks', 'create') @Post()
+  create(@Me() me: Ctx, @Body(new Zod(task)) b: z.infer<typeof task>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const t = await tx.tasks.create({ data: { ...b, assigned_to: b.assigned_to ?? me.userId, company_id: me.companyId, created_by: me.userId } });
+      await audit(tx, me, 'create', 'task', t.id, `Added task ${t.title}`);
+      return t;
+    });
+  }
+  @Allow('tasks', 'edit') @Patch(':id')
+  edit(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(task.partial())) b: Partial<z.infer<typeof task>>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      if (!(await tx.tasks.findFirst({ where: { id, AND: this.where(me) } }))) throw new NotFoundException('Task not found');
+      const t = await tx.tasks.update({ where: { id }, data: b });
+      await audit(tx, me, 'update', 'task', id, `Changed task ${t.title}`);
+      return t;
+    });
+  }
+  @Allow('tasks', 'delete') @Delete(':id')
+  remove(@Me() me: Ctx, @Param('id', Id) id: string) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      if (!(await tx.tasks.findFirst({ where: { id, AND: this.where(me) } }))) throw new NotFoundException('Task not found');
+      const t = await tx.tasks.update({ where: { id }, data: { deleted_at: new Date() } });
+      await audit(tx, me, 'delete', 'task', id, `Deleted task ${t.title}`);
+      return { ok: true };
+    });
+  }
+}
+
+/** Numbers for the dashboard. Each appears only when its module is on and the role may see it. */
+@Controller('dashboard')
+export class DashboardController {
+  constructor(private readonly db: Db) {}
+  @Allow('dashboard', 'view') @Get()
+  get(@Me() me: Ctx) {
+    const can = (m: string) => me.permissions.has(`${m}:view`);
+    return this.db.tenant(me.companyId, async (tx) => {
+      const { timezone } = await tx.company_settings.findFirstOrThrow();
+      const today = day(new Intl.DateTimeFormat('en-CA', { timeZone: timezone }).format(new Date()));
+      const seen = visible(me);
+      const result: Record<string, unknown> = {};
+      if (can('invoices')) {
+        const posted = { AND: seen as Prisma.invoicesWhereInput[], status: 'posted' };
+        const sum = async (where: Prisma.invoicesWhereInput) => { const r = await tx.invoices.aggregate({ where, _sum: { total: true, amount_paid: true }, _count: true }); return { count: r._count, total: r._sum.total ?? '0', open: (r._sum.total ?? new Prisma.Decimal(0)).minus(r._sum.amount_paid ?? 0) }; };
+        result.receivable = await sum(posted);
+        result.overdue = await sum({ ...posted, due_date: { lt: today }, amount_paid: { lt: tx.invoices.fields.total } });
+        result.sales_today = await sum({ ...posted, doc_date: today });
+        result.sales_month = await sum({ ...posted, doc_date: { gte: new Date(`${today.toISOString().slice(0, 7)}-01`) } });
+      }
+      if (can('enquiries')) result.enquiries = await tx.enquiries.count({ where: { AND: visible(me, 'assigned_to', false), status: { in: ['new', 'in_progress'] } } });
+      if (can('quotations')) result.quotations = await tx.quotations.count({ where: { AND: seen as Prisma.quotationsWhereInput[], status: { in: ['approved', 'sent'] } } });
+      if (can('sales_orders')) result.sales_orders = await tx.sales_orders.count({ where: { AND: seen as Prisma.sales_ordersWhereInput[], status: { in: ['approved', 'partially_delivered', 'delivered'] } } });
+      if (can('tasks')) result.tasks = await tx.tasks.findMany({ where: { assigned_to: me.userId, status: 'open', deleted_at: null }, orderBy: { due_at: { sort: 'asc', nulls: 'last' } }, take: 6, select: { id: true, title: true, due_at: true } });
+      result.set_up = (await tx.items.count()) > 0 && (await tx.customers.count()) > 0;
+      return result;
+    });
+  }
+}

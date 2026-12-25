@@ -108,13 +108,13 @@ export class ApprovalsController {
 
 export async function activeRules(tx: Tx, document_type: Doc): Promise<Rule[]> {
   const rows = await tx.approval_rules.findMany({ where: { document_type, is_active: true, deleted_at: null }, orderBy: { position: 'asc' }, include: { approval_rule_conditions: true } });
-  return rows.map((r) => ({ id: r.id, name: r.name, outcome: r.outcome, approverId: r.approver_id, conditions: r.approval_rule_conditions }));
+  return rows.map((r) => ({ id: r.id, name: r.name, outcome: r.outcome, approverId: r.approver_id, conditions: r.approval_rule_conditions.map(({ field, operator, value }) => ({ field, operator, value })) }));
 }
 
 async function recentDocuments(tx: Tx, type: Doc) {
   const where = { doc_date: { gte: new Date(Date.now() - 30 * 86_400_000) }, deleted_at: null };
   const opts = { where, take: 2000, orderBy: { doc_date: 'desc' as const } };
-  const lines = { select: { discount_percent: true, unit_price: true, unit_factor: true, unit_cost: true } };
+  const lines = { select: { discount_percent: true, unit_price: true, unit_cost: true } };
   const party = { select: { name: true, group_id: true } };
   const roles = new Map<string, string[]>();
   for (const r of await tx.user_roles.findMany({ select: { user_id: true, role_id: true } })) roles.set(r.user_id, [...(roles.get(r.user_id) ?? []), r.role_id]);
@@ -122,7 +122,7 @@ async function recentDocuments(tx: Tx, type: Doc) {
   const rows =
     type === 'quotation' ? (await tx.quotations.findMany({ ...opts, include: { quotation_items: lines, customers: party } })).map((d) => ({ d, items: d.quotation_items, partyId: d.customer_id, name: d.customers.name, group: d.customers.group_id, margin: d.margin_percent }))
     : type === 'sales_order' ? (await tx.sales_orders.findMany({ ...opts, include: { sales_order_items: lines, customers: party } })).map((d) => ({ d, items: d.sales_order_items, partyId: d.customer_id, name: d.customers.name, group: d.customers.group_id, margin: d.margin_percent }))
-    : (await tx.purchase_orders.findMany({ ...opts, include: { purchase_order_items: { select: { discount_percent: true, unit_price: true, unit_factor: true } }, suppliers: { select: { name: true, group_name: true } } } }))
+    : (await tx.purchase_orders.findMany({ ...opts, include: { purchase_order_items: { select: { discount_percent: true, unit_price: true } }, suppliers: { select: { name: true, group_name: true } } } }))
         .map((d) => ({ d, items: d.purchase_order_items.map((i) => ({ ...i, unit_cost: null })), partyId: d.supplier_id, name: d.suppliers.name, group: d.suppliers.group_name, margin: null }));
 
   return rows.map(({ d, items, partyId, name, group, margin }) => {
@@ -132,7 +132,7 @@ async function recentDocuments(tx: Tx, type: Doc) {
       partyId, partyGroup: group, createdByKind: d.ai_generated ? 'agent' : 'user', createdBy: d.created_by, creatorRoles: roles.get(d.created_by ?? '') ?? [],
       // The credit position of a past day is not stored, so the preview cannot apply that stop.
       overCreditLimit: false, aiUnsure: false,
-      belowCost: items.some((i) => i.unit_cost !== null && i.unit_price.mul(1 - Number(i.discount_percent) / 100).lt(i.unit_cost.mul(i.unit_factor))),
+      belowCost: items.some((i) => i.unit_cost !== null && i.unit_price.mul(1 - Number(i.discount_percent) / 100).lt(i.unit_cost)),
     };
     return { number: d.number, date: d.doc_date, party: name, facts };
   });
