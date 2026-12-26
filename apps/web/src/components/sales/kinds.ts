@@ -1,3 +1,4 @@
+import type { OrderFile } from './files';
 import type { Settlement, ToConfirm } from '../accounts/kinds';
 import type { Event, Letterhead, Related } from '../paper';
 
@@ -13,6 +14,6 @@ export interface Doc extends Omit<Row, 'customer'> {
   company: Letterhead; warehouse_id?: string | null; warehouse?: string | null;
   customer: { id: string; name: string; phone: string | null; address: string | null; tax_number: string | null }; customer_id: string; branch_id: string | null; salesman_id: string | null; salesman: string | null; notes: string | null; terms: string | null; customer_reference?: string | null; delivery_date?: string | null; enquiry_id?: string | null;
   subtotal: string; discount_total: string; tax_total: string; margin_percent?: string | null; is_disputed?: boolean; void_reason?: string | null; lines: Line[]; quotation_id?: string | null; sales_order_id?: string | null;
-  to_confirm?: ToConfirm[]; settlements?: Settlement[]; related: Related[]; history: Event[];
+  to_confirm?: ToConfirm[]; settlements?: Settlement[]; files?: OrderFile[]; related: Related[]; history: Event[];
   approval: { id: string; can_decide: boolean; status: string; reason: string | null; note: string | null; decided_by: string | null; rule: string | null } | null;
 }

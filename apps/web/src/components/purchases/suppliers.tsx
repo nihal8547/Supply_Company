@@ -9,6 +9,7 @@ import { useMe } from '../me';
 import { Picker } from '../picker';
 import { FormPage, Records } from '../records';
 import { DocStatus } from '../sales/detail';
+import { StatementTab } from '../statement';
 import { Badge, Button, Checkbox, Confirm, Empty, ErrorNote, Fact, Field, FormFoot, Input, linkButton, Loading, Menu, RecordHeader, Section, Status, Table, Tabs, Td, Textarea, useAction, useLoad } from '../ui';
 import type { Row as DocRow } from './kinds';
 
@@ -29,7 +30,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
   const { t, can, can_see_cost, money } = useMe();
   const router = useRouter();
   const { data: s, error } = useLoad<Full>(`/suppliers/${id}`);
-  const [tab, setTab] = useState<'overview' | 'items' | 'orders' | 'bills'>('overview');
+  const [tab, setTab] = useState<'overview' | 'items' | 'orders' | 'bills' | 'statement'>('overview');
   const [remove, setRemove] = useState(false);
   if (!s) return <Loading error={error} />;
   const make = [['purchase_orders', 'Purchase order'], ['bills', 'Bill'], ['payments_made', 'Payment'], ['supplier_credits', 'Supplier credit']].filter(([m]) => can(`${m}:create`));
@@ -40,7 +41,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
       {can('suppliers:delete') && <Button variant="danger" onClick={() => setRemove(true)}>{t('Delete')}</Button>}
     </RecordHeader>
     <dl className="grid grid-cols-2 gap-5 border-b border-line px-5 py-5 sm:grid-cols-4 [&_dd]:text-base [&_dd]:font-semibold"><Fact label="You owe now">{money(s.balance, true)}</Fact><Fact label="Payment terms">{s.payment_terms_days ? `${s.payment_terms_days} days` : 'Cash'}</Fact><Fact label="Delivers in">{s.lead_time_days > 0 && `${s.lead_time_days} days`}</Fact></dl>
-    <Tabs value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['items', `Items (${s.items.length})`], ...(can('purchase_orders:view') ? [['orders', 'Purchase orders'] as ['orders', string]] : []), ...(can('bills:view') ? [['bills', 'Bills'] as ['bills', string]] : [])]} />
+    <Tabs value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['items', `Items (${s.items.length})`], ...(can('purchase_orders:view') ? [['orders', 'Purchase orders'] as ['orders', string]] : []), ...(can('bills:view') ? [['bills', 'Bills'] as ['bills', string], ['statement', 'Statement'] as ['statement', string]] : [])]} />
     {tab === 'overview' && <>
       <dl className="grid gap-x-8 gap-y-4 border-b border-line px-5 py-6 sm:grid-cols-2 xl:grid-cols-3">
         <Fact label="Code">{s.code}</Fact><Fact label={t('Status')}><Badge tone={s.is_active ? 'green' : 'gray'}>{s.is_active ? 'Active' : 'Inactive'}</Badge></Fact><Fact label="Group">{s.group_name}</Fact>
@@ -52,6 +53,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
     {tab === 'items' && (s.items.length ? <Table head={['Item', 'Their code', ...(can_see_cost ? ['Their price'] : []), 'At least']}>{s.items.map((i) => <tr key={i.item_id}><Td><Link className="text-brand hover:underline" href={`/items/${i.item_id}`}>{i.name}</Link> {i.is_preferred && <Badge tone="green">Preferred</Badge>}<p className="text-xs font-normal text-muted">{i.sku}</p></Td><Td>{i.supplier_code}</Td>{can_see_cost && <Td className="tabular-nums">{i.price ? `${money(i.price)} / ${i.unit}` : ''}</Td>}<Td>{Number(i.min_quantity)} {i.unit}</Td></tr>)}</Table> : <Empty title="No items yet">Edit the supplier to add what they sell. New purchase orders then use their prices.</Empty>)}
     {tab === 'orders' && <Docs path="/purchase-orders" supplier={s} />}
     {tab === 'bills' && <Docs path="/bills" supplier={s} />}
+    {tab === 'statement' && <StatementTab side="suppliers" id={id} />}
     {remove && <Confirm t={t} danger title={`Delete ${s.name}?`} action={t('Delete')} onClose={() => setRemove(false)} onConfirm={async () => { await api('DELETE', `/suppliers/${id}`); changed(); router.push('/suppliers'); }}>You can bring them back from Trash for 30 days.</Confirm>}
   </>;
 }

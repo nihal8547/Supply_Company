@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { Allow, CHOOSES, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
@@ -6,6 +7,8 @@ import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/ht
 import { nextNumber } from '../common/numbers.js';
 import { contains, visible, visibleCustomers } from '../common/scope.js';
 import { credits } from '../accounts/settle.js';
+import { periodInput, statement, statementDoc } from '../accounts/statement.js';
+import { sendPdf } from '../sales/pdf.js';
 import { Db, Prisma, type Tx } from '../db.js';
 
 export const email = z.union([z.email().max(200), z.literal('').transform(() => null)]).nullish();
@@ -111,28 +114,15 @@ export class CustomersController {
 
   /** Every invoice and payment in date order, with a running balance. */
   @Allow('invoices', 'view') @Get(':id/statement')
-  statement(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(z.strictObject({ from: z.iso.date().optional(), to: z.iso.date().optional() }))) q: { from?: string; to?: string }) {
+  statement(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(periodInput)) q: z.infer<typeof periodInput>) {
     return this.db.tenant(me.companyId, async (tx) => {
       if (!(await tx.customers.findFirst({ where: { id, AND: visibleCustomers(me) } }))) throw new NotFoundException('Customer not found');
-      const from = q.from ?? '1900-01-01';
-      const to = q.to ?? '2999-12-31';
-      const rows = await tx.$queryRaw<{ date: Date; kind: string; number: string; debit: Prisma.Decimal; credit: Prisma.Decimal }[]>`
-        SELECT * FROM (
-          SELECT doc_date AS date, 'invoice' AS kind, number, total AS debit, 0::numeric AS credit FROM invoices WHERE customer_id = ${id}::uuid AND status = 'posted'
-          UNION ALL SELECT payment_date, 'payment', number, 0, amount FROM payments_received WHERE customer_id = ${id}::uuid AND status = 'posted'
-          UNION ALL SELECT doc_date, 'credit_note', number, 0, total FROM credit_notes WHERE customer_id = ${id}::uuid AND status = 'posted'
-          UNION ALL SELECT refund_date, 'refund', number, amount, 0 FROM refunds WHERE customer_id = ${id}::uuid AND status = 'posted') t
-        WHERE date <= ${to}::date ORDER BY date, kind, number`;
-      let balance = new Prisma.Decimal(0);
-      let opening = balance;
-      const lines = [];
-      for (const r of rows) {
-        balance = balance.plus(r.debit).minus(r.credit);
-        if (r.date < new Date(from)) opening = balance;
-        else lines.push({ ...r, balance });
-      }
-      return { opening, closing: balance, lines };
+      return statement(tx, 'customer', id, q);
     });
+  }
+  @Allow('invoices', 'view') @Get(':id/statement/pdf')
+  statementPdf(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(periodInput.extend({ lang: z.enum(['en', 'ar']).optional() }))) q: z.infer<typeof periodInput> & { lang?: 'en' | 'ar' }, @Res() res: Response) {
+    return sendPdf(this.db, me, res, 'statement', q.lang, (tx) => statementDoc(tx, me, 'customer', id, q));
   }
 
   @Allow('customers', 'create') @Post()

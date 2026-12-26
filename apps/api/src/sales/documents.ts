@@ -19,6 +19,7 @@ import { decideMessage } from '../messaging/decide.js';
 import { PURPOSES, type Purpose } from '../messaging/text.js';
 import { PurchaseOrders } from '../purchases/orders.js';
 import { priceLines, type LineInput, type Priced } from './pricing.js';
+import { orderFiles } from './order-files.js';
 
 export type SalesDoc = 'quotation' | 'sales_order' | 'invoice';
 export const SALES = {
@@ -115,7 +116,7 @@ export class SalesDocuments {
     if (approval && canDecide) try { mayApprove(me, SALES[type].module, approval); } catch { canDecide = false; }
     return {
       ...doc, customer: { id: customer.id, name: customer.name, name_ar: customer.name_ar, phone: customer.phone, email: customer.email, tax_number: customer.tax_number, address: customer.addresses[0]?.line1 ?? null, document_language: customer.document_language },
-      lines: lines.map(({ units, items, ...l }: any) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null, ...(have && { missing: missing({ ...l, items }) }) })), warehouse: warehouse?.name ?? null, salesman: doc.salesman_id ? ((await tx.users.findUnique({ where: { id: doc.salesman_id }, select: { name: true } }))?.name ?? null) : null, to_confirm: await toConfirm(tx, me, invoices), ...(type === 'invoice' && { ...standing(doc as Parameters<typeof standing>[0], (await this.settings(tx)).today), settlements: await settlements(tx, me, 'customer', id) }), related: await related(tx, me, type, id), history: await history(tx, type, id),
+      lines: lines.map(({ units, items, ...l }: any) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null, ...(have && { missing: missing({ ...l, items }) }) })), warehouse: warehouse?.name ?? null, salesman: doc.salesman_id ? ((await tx.users.findUnique({ where: { id: doc.salesman_id }, select: { name: true } }))?.name ?? null) : null, to_confirm: await toConfirm(tx, me, invoices), ...(type === 'invoice' && { ...standing(doc as Parameters<typeof standing>[0], (await this.settings(tx)).today), settlements: await settlements(tx, me, 'customer', id) }), ...(type === 'sales_order' && { files: await orderFiles(tx, id) }), related: await related(tx, me, type, id), history: await history(tx, type, id),
       approval: approval && { id: approval.id, can_decide: canDecide, status: approval.status, reason: approval.reason, note: approval.decision_note, decided_by: approval.users_approvals_company_id_decided_byTousers?.name ?? null, rule: approval.approval_rules?.name ?? null },
     };
   }

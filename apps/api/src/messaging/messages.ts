@@ -1,9 +1,10 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Payments } from '../accounts/payments.js';
+import { statement, statementDoc, type Period } from '../accounts/statement.js';
 import type { Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { settings } from '../common/links.js';
-import { addDays, today } from '../common/scope.js';
+import { addDays, day, today, visibleCustomers } from '../common/scope.js';
 import { systemCtx } from '../common/system.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { PurchaseOrders } from '../purchases/orders.js';
@@ -14,12 +15,15 @@ import { notify } from './notify.js';
 import { rule } from './rules.js';
 import { date, fill, money, phoneDigits, PURPOSES, template, type Purpose } from './text.js';
 
-export const DOCUMENTS = ['quotation', 'sales_order', 'invoice', 'payment_received', 'purchase_order'] as const;
+export const DOCUMENTS = ['quotation', 'sales_order', 'invoice', 'payment_received', 'purchase_order', 'statement'] as const;
 export type SendDoc = (typeof DOCUMENTS)[number];
-export const MODULE_OF: Record<SendDoc, string> = { quotation: 'quotations', sales_order: 'sales_orders', invoice: 'invoices', payment_received: 'payments_received', purchase_order: 'purchase_orders' };
+export const MODULE_OF: Record<SendDoc, string> = { quotation: 'quotations', sales_order: 'sales_orders', invoice: 'invoices', payment_received: 'payments_received', purchase_order: 'purchase_orders', statement: 'invoices' };
+/** The page a sent document opens on. A statement opens with its customer. */
+export const PAGE_OF: Record<SendDoc, string> = { ...MODULE_OF, statement: 'customers' };
 type Queued = Prisma.message_queueGetPayload<object>;
 type Verdict = { go: { id: string; instance_name: string } | null } | { wait: Date; reason: string } | { stop: 'blocked' | 'cancelled' | 'failed'; reason: string } | { email: string };
 const HOUR = 3_600_000;
+const REMINDERS = ['payment_reminder', 'payment_due_soon'];
 const RETRY = [1, 5, 15, 60, 180]; // minutes
 
 export interface Party { kind: 'customer' | 'supplier'; id: string; name: string; phone: string | null; email: string | null; language: string }
@@ -38,10 +42,19 @@ async function supplierParty(tx: Tx, id: string): Promise<Party> {
 }
 
 /** What a message about a document says, and whether that document may still go out. */
-export async function facts(tx: Tx, type: SendDoc, id: string) {
+export async function facts(tx: Tx, type: SendDoc, id: string, period: Period = {}) {
   const s = await settings(tx);
   const company = (await tx.companies.findFirstOrThrow({ select: { name: true } })).name;
   const m = (v: Prisma.Decimal, currency: string) => money(v, currency, s.decimals);
+  if (type === 'statement') { // the id is the customer's
+    const c = await tx.customers.findFirst({ where: { id, deleted_at: null }, select: { code: true, salesman_id: true } });
+    if (!c) return null;
+    const party = await customerParty(tx, id);
+    const to = period.to ? day(period.to) : today(s.timezone);
+    const r = await statement(tx, 'customer', id, { from: period.from, to });
+    const from = period.from ? day(period.from) : (r.lines[0]?.date ?? to);
+    return { party, number: c.code, owner: c.salesman_id, ready: true, values: { customer: party.name, number: c.code, period: `${date(from)} - ${date(to)}`, balance: m(r.closing, s.currency), company } };
+  }
   if (type === 'purchase_order') {
     const d = await tx.purchase_orders.findFirst({ where: { id, deleted_at: null } });
     if (!d) return null;
@@ -73,7 +86,7 @@ export async function facts(tx: Tx, type: SendDoc, id: string) {
 }
 
 export interface NewMessage {
-  key: string; purpose: Purpose; party?: Party; to?: string | null; via?: 'whatsapp' | 'email'; body: string; subject?: string; document?: { type: SendDoc; id: string; number: string; pdf: boolean };
+  key: string; purpose: Purpose; party?: Party; to?: string | null; via?: 'whatsapp' | 'email'; body: string; subject?: string; document?: { type: SendDoc; id: string; number: string; pdf: boolean; period?: Period };
   /** Kept until a person approves it. */
   ask?: string | null; /** The AI wrote it. */ by_ai?: boolean; created_by?: string | null; conversation_id?: string; follow_up_id?: string; note?: string;
 }
@@ -88,7 +101,7 @@ export async function enqueue(tx: Tx, companyId: string, n: NewMessage): Promise
   const m = await tx.message_queue.create({ data: {
     company_id: companyId, created_by: n.created_by ?? null, idempotency_key: n.key, purpose: n.purpose, via, recipient, body: n.body.slice(0, 4000), subject: n.subject ?? null, language: n.party?.language ?? 'en', status,
     blocked_reason: status === 'blocked' ? 'No WhatsApp number or email address' : null, party_name: n.party?.name ?? null, customer_id: n.party?.kind === 'customer' ? n.party.id : null, supplier_id: n.party?.kind === 'supplier' ? n.party.id : null,
-    document_type: n.document?.type ?? null, document_id: n.document?.id ?? null, document_number: n.document?.number ?? null, with_pdf: n.document?.pdf ?? false, conversation_id: n.conversation_id ?? null, follow_up_id: n.follow_up_id ?? null, note: n.note ?? null,
+    document_type: n.document?.type ?? null, document_id: n.document?.id ?? null, document_number: n.document?.number ?? null, with_pdf: n.document?.pdf ?? false, period_from: n.document?.period?.from ? day(n.document.period.from) : null, period_to: n.document?.period?.to ? day(n.document.period.to) : null, conversation_id: n.conversation_id ?? null, follow_up_id: n.follow_up_id ?? null, note: n.note ?? null,
   } });
   if (n.ask) {
     await tx.approvals.create({ data: { company_id: companyId, created_by: n.created_by ?? null, document_type: 'message', document_id: m.id, reason: n.ask, status: 'pending', requested_by_kind: n.by_ai ? 'agent' : 'user' } });
@@ -98,13 +111,13 @@ export async function enqueue(tx: Tx, companyId: string, n: NewMessage): Promise
 }
 
 /** Writes the message for a document and queues it. */
-export async function enqueueDocument(tx: Tx, companyId: string, type: SendDoc, id: string, o: { key: string; purpose?: Purpose; ask?: string | null; created_by?: string | null; body?: string; via?: 'whatsapp' | 'email'; follow_up_id?: string }) {
-  const f = await facts(tx, type, id);
+export async function enqueueDocument(tx: Tx, companyId: string, type: SendDoc, id: string, o: { key: string; purpose?: Purpose; ask?: string | null; created_by?: string | null; body?: string; via?: 'whatsapp' | 'email'; follow_up_id?: string; period?: Period }) {
+  const f = await facts(tx, type, id, o.period);
   if (!f?.ready) return null;
   const purpose = o.purpose ?? type;
   const body = o.body ?? fill(await template(tx, purpose, f.party.language), { ...f.values } as unknown as Record<string, string>);
   const to = o.via === 'email' ? f.party.email : o.via === 'whatsapp' ? f.party.phone : undefined;
-  return enqueue(tx, companyId, { key: o.key, purpose, party: f.party, via: o.via, to, body, subject: `${PURPOSES[type].name} ${f.number} - ${f.values.company}`, document: { type, id, number: f.number, pdf: purpose === type }, ask: o.ask, created_by: o.created_by, follow_up_id: o.follow_up_id });
+  return enqueue(tx, companyId, { key: o.key, purpose, party: f.party, via: o.via, to, body, subject: `${PURPOSES[type].name} ${f.number} - ${f.values.company}`, document: { type, id, number: f.number, pdf: purpose === type, period: o.period }, ask: o.ask, created_by: o.created_by, follow_up_id: o.follow_up_id });
 }
 
 export async function channel(tx: Tx, companyId: string, kind: 'whatsapp' | 'email') {
@@ -146,6 +159,7 @@ export class Messages {
       if (m.purpose === 'quotation_followup' && (await tx.quotations.count({ where: { id: m.document_id, status: 'accepted' } }))) return { stop: 'cancelled', reason: 'The quotation was accepted' };
     }
     if (m.purpose === 'payment_reminder' && !(await openInvoices(tx, m.customer_id!, today(s.timezone))).length) return { stop: 'cancelled', reason: 'Everything is paid' };
+    if (m.purpose === 'payment_due_soon' && !(await dueSoon(tx, m.customer_id!, today(s.timezone))).length) return { stop: 'cancelled', reason: 'Everything is paid or already due' };
     if (m.via === 'email') return { go: null };
 
     // Staff answering a chat, and the report to the owner, are not started by the system towards a customer.
@@ -161,12 +175,12 @@ export class Messages {
 
     const chat = await tx.conversations.findFirst({ where: { contact_address: m.recipient, channels: { kind: 'whatsapp' } } });
     const waiting = !!chat?.last_inbound_at && now.getTime() - chat.last_inbound_at.getTime() < 24 * HOUR;
-    const reminder = m.purpose === 'payment_reminder' || m.purpose === 'quotation_followup';
+    const reminder = REMINDERS.includes(m.purpose) || m.purpose === 'quotation_followup';
     if (!manual && !own && !(waiting && !reminder)) {
       const opens = nextOpening(now, s.timezone, r.start_hour, r.end_hour);
       if (opens) return { wait: opens, reason: 'Waits for the sending hours' };
     }
-    if (m.purpose === 'payment_reminder' && (await tx.message_queue.count({ where: { customer_id: m.customer_id, purpose: 'payment_reminder', sent_at: { gt: addDays(now, -7) } } })) >= r.max_reminders_per_week) return { stop: 'cancelled', reason: 'This customer already got the reminders allowed in a week' };
+    if (REMINDERS.includes(m.purpose) && (await tx.message_queue.count({ where: { customer_id: m.customer_id, purpose: { in: REMINDERS }, sent_at: { gt: addDays(now, -7) } } })) >= r.max_reminders_per_week) return { stop: 'cancelled', reason: 'This customer already got the reminders allowed in a week' };
 
     const numbers = await tx.whatsapp_numbers.findMany({ where: { deleted_at: null }, include: { number_assignments: true } });
     if (!numbers.length) return mail('No WhatsApp number is set up');
@@ -220,7 +234,7 @@ export class Messages {
     if (!picked.go) return true;
     const { m, number, company, me } = picked;
     try {
-      const pdf = me ? await this.pdf(me, m.document_type as SendDoc, m.document_id!, m.language as 'en' | 'ar').catch((e) => { throw new GatewayError(`The PDF could not be made: ${(e as Error).message}`, false, true); }) : null;
+      const pdf = me ? await this.pdf(me, m.document_type as SendDoc, m.document_id!, m.language as 'en' | 'ar', { from: m.period_from, to: m.period_to }).catch((e) => { throw new GatewayError(`The PDF could not be made: ${(e as Error).message}`, false, true); }) : null;
       const file = pdf && { name: pdf.name, mime: 'application/pdf', base64: pdf.file.toString('base64') };
       const reply = m.via === 'email'
         ? await this.gateway.call('send_email', { from_name: company.name, reply_to: company.email, to: m.recipient, subject: m.subject ?? company.name, text: m.body, file })
@@ -234,7 +248,8 @@ export class Messages {
     return true;
   }
 
-  pdf(me: Ctx, type: SendDoc, id: string, lang: 'en' | 'ar') {
+  pdf(me: Ctx, type: SendDoc, id: string, lang: 'en' | 'ar', period: Period = {}) {
+    if (type === 'statement') return drawPdf(this.db, me, type, lang, (tx) => statementDoc(tx, me, 'customer', id, period));
     if (type === 'purchase_order') return drawPdf(this.db, me, type, lang, async (tx) => { const { supplier, ...o } = await this.orders.full(tx, me, id); return { ...o, customer: supplier }; });
     if (type === 'payment_received') return drawPdf(this.db, me, 'receipt', lang, async (tx) => { const p = await this.payments.full(tx, me, 'customer', id); return { ...p, customer: p.party, doc_date: p.payment_date }; });
     return drawPdf(this.db, me, type, lang, (tx) => this.sales.full(tx, me, type, id));
@@ -259,7 +274,7 @@ export class Messages {
     if (m.follow_up_id) await tx.follow_ups.updateMany({ where: { id: m.follow_up_id, status: 'scheduled' }, data: { status: 'sent' } });
     if (!m.document_id || !m.document_type) return;
     const me = await systemCtx(tx, companyId);
-    await audit(tx, me, 'send', m.document_type, m.document_id, `${m.purpose === 'quotation_followup' ? 'Follow-up' : 'Sent'} ${m.via === 'email' ? 'by email' : 'on WhatsApp'} to ${m.party_name ?? ''} (${m.recipient})`);
+    await audit(tx, me, 'send', m.document_type === 'statement' ? 'customer' : m.document_type, m.document_id, `${m.purpose === 'quotation_followup' ? 'Follow-up' : 'Sent'} ${m.via === 'email' ? 'by email' : 'on WhatsApp'} to ${m.party_name ?? ''} (${m.recipient})`);
     if (m.purpose === 'purchase_order') await tx.purchase_orders.updateMany({ where: { id: m.document_id, status: 'approved' }, data: { status: 'sent' } });
     if (m.document_type !== 'quotation') return;
     await tx.quotations.updateMany({ where: { id: m.document_id, status: 'approved' }, data: { status: 'sent' } });
@@ -288,16 +303,25 @@ export class Messages {
     });
   }
 
+  /** A statement can be sent by those who may see the customer. */
+  async customer(tx: Tx, me: Ctx, id: string) {
+    if (!(await tx.customers.count({ where: { id, AND: visibleCustomers(me) } }))) throw new NotFoundException('Customer not found');
+  }
+
   /** Someone presses Send on a document. */
-  async sendDocument(me: Ctx, type: SendDoc, id: string, b: { via?: 'whatsapp' | 'email'; body?: string | null; again: boolean }) {
+  async sendDocument(me: Ctx, type: SendDoc, id: string, b: { via?: 'whatsapp' | 'email'; body?: string | null; again: boolean; from?: string; to?: string }) {
     return this.db.tenant(me.companyId, async (tx) => {
+      // The words and the PDF are of the same days, also when it leaves tomorrow.
+      const period = type === 'statement' ? { from: b.from, to: b.to ?? today((await settings(tx)).timezone).toISOString().slice(0, 10) } : undefined;
       if (type === 'purchase_order') await this.orders.full(tx, me, id);
       else if (type === 'payment_received') await this.payments.load(tx, me, 'customer', id);
+      else if (type === 'statement') await this.customer(tx, me, id);
       else await this.sales.load(tx, me, type, id);
-      const f = await facts(tx, type, id);
+      const f = await facts(tx, type, id, period);
       if (!f) throw new NotFoundException('Document not found');
       if (!f.ready) throw new ConflictException(type === 'quotation' || type === 'purchase_order' || type === 'sales_order' ? 'Only an approved document can be sent. Submit it for approval first.' : 'Only a posted document can be sent');
-      const before = await tx.message_queue.findMany({ where: { document_type: type, document_id: id, purpose: type, deleted_at: null }, orderBy: { created_at: 'desc' } });
+      const all = await tx.message_queue.findMany({ where: { document_type: type, document_id: id, purpose: type, deleted_at: null }, orderBy: { created_at: 'desc' } });
+      const before = period ? all.filter((x) => x.period_to?.getTime() === day(period.to).getTime() && (x.period_from?.getTime() ?? null) === (period.from ? day(period.from).getTime() : null)) : all;
       const waits = before.find((x) => x.status === 'draft');
       if (waits) throw new ConflictException('This message is already waiting for approval');
       if (before.some((x) => ['queued', 'sending'].includes(x.status))) throw new ConflictException('This document is already on its way');
@@ -305,8 +329,8 @@ export class Messages {
       if (done && !b.again) throw new ConflictException({ message: `Already sent on ${date(done.sent_at)}`, code: 'ALREADY_SENT' });
       if (b.via && !(b.via === 'email' ? f.party.email : f.party.phone)) throw new BadRequestException(`${f.party.name} has no ${b.via === 'email' ? 'email address' : 'WhatsApp number'}`);
       if (!f.party.email && !f.party.phone) throw new BadRequestException(`${f.party.name} has no WhatsApp number or email address`);
-      const m = await enqueueDocument(tx, me.companyId, type, id, { key: `manual:${type}:${id}:${before.length}`, via: b.via, body: b.body ?? undefined, created_by: me.userId });
-      await audit(tx, me, 'send', type, id, `Asked to send ${f.number}`);
+      const m = await enqueueDocument(tx, me.companyId, type, id, { key: `manual:${type}:${id}:${all.length}`, period, via: b.via, body: b.body ?? undefined, created_by: me.userId });
+      await audit(tx, me, 'send', type === 'statement' ? 'customer' : type, id, `Asked to send ${type === 'statement' ? 'the statement of ' : ''}${f.number}`);
       return m;
     });
   }
@@ -320,3 +344,6 @@ export async function pause(tx: Tx, companyId: string, reason: string) {
 
 export const openInvoices = (tx: Tx, customerId: string, due: Date) =>
   tx.invoices.findMany({ where: { customer_id: customerId, status: 'posted', deleted_at: null, is_disputed: false, due_date: { lt: due }, amount_paid: { lt: tx.invoices.fields.total } }, orderBy: { due_date: 'asc' } });
+/** Unpaid invoices that are not due yet, up to the given day. */
+export const dueSoon = (tx: Tx, customerId: string, from: Date, until?: Date) =>
+  tx.invoices.findMany({ where: { customer_id: customerId, status: 'posted', deleted_at: null, is_disputed: false, due_date: { gte: from, lte: until }, amount_paid: { lt: tx.invoices.fields.total } }, orderBy: { due_date: 'asc' } });

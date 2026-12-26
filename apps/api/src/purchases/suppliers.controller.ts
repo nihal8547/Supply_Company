@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { Allow, CHOOSES, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
@@ -7,6 +8,8 @@ import { nextNumber } from '../common/numbers.js';
 import { contains, hideCost } from '../common/scope.js';
 import { email, phone } from '../crm/customers.controller.js';
 import { credits } from '../accounts/settle.js';
+import { periodInput, statement, statementDoc } from '../accounts/statement.js';
+import { sendPdf } from '../sales/pdf.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { price, quantity } from '../items/items.controller.js';
 
@@ -72,6 +75,18 @@ export class SuppliersController {
         items: supplier_items.map(({ items, price: p, ...i }) => ({ ...i, ...(me.canSeeCost && { price: p }), name: items.name, sku: items.sku, unit: items.units.symbol })),
       });
     });
+  }
+  /** Every bill and payment in date order, with what is owed after each. */
+  @Allow('bills', 'view') @Get(':id/statement')
+  statement(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(periodInput)) q: z.infer<typeof periodInput>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      if (!(await tx.suppliers.count({ where: { id, deleted_at: null } }))) throw new NotFoundException('Supplier not found');
+      return statement(tx, 'supplier', id, q);
+    });
+  }
+  @Allow('bills', 'view') @Get(':id/statement/pdf')
+  statementPdf(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(periodInput.extend({ lang: z.enum(['en', 'ar']).optional() }))) q: z.infer<typeof periodInput> & { lang?: 'en' | 'ar' }, @Res() res: Response) {
+    return sendPdf(this.db, me, res, 'statement', q.lang, (tx) => statementDoc(tx, me, 'supplier', id, q));
   }
   @Allow('suppliers', 'create') @Post()
   create(@Me() me: Ctx, @Body(new Zod(supplierFields)) b: Input) {

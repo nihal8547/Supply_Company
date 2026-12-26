@@ -14,19 +14,19 @@ export const MESSAGE: Record<string, [string, string]> = { draft: ['waiting', 'W
 export const MessageStatus = ({ value }: { value: string }) => <Status value={MESSAGE[value]?.[0] ?? value}>{MESSAGE[value]?.[1]}</Status>;
 
 /** What was sent about a document, and the button that sends it. */
-export function useSending(type: string, id: string, status: string | undefined) {
+export function useSending(type: string, id: string, status: string | undefined, query?: string) {
   const { modules } = useMe();
-  const sending = useLoad<Sending>(status && modules.includes('whatsapp') && !['draft', 'pending_approval'].includes(status) ? `/send/${type}/${id}` : null);
+  const sending = useLoad<Sending>(status && modules.includes('whatsapp') && !['draft', 'pending_approval'].includes(status) ? `/send/${type}/${id}${query ? `?${query}` : ''}` : null);
   useEvery(10_000, sending.reload); // it goes out a little later, and is delivered and read after that
   return sending;
 }
-export function SendButton({ type, id, data, onDone }: { type: string; id: string; data: Sending | null; onDone: () => Promise<void> }) {
+export function SendButton({ type, id, data, extra, onDone }: { type: string; id: string; data: Sending | null; /** What else says what is sent, such as the dates of a statement. */ extra?: Record<string, string>; onDone: () => Promise<void> }) {
   const { t } = useMe();
   const [open, setOpen] = useState(false);
   if (!data?.can_send) return null;
-  return <><Button onClick={() => setOpen(true)}><Send size={14} />{t('Send')}</Button>{open && <SendDialog type={type} id={id} d={data} onClose={() => setOpen(false)} onDone={onDone} />}</>;
+  return <><Button onClick={() => setOpen(true)}><Send size={14} />{t('Send')}</Button>{open && <SendDialog type={type} id={id} d={data} extra={extra} onClose={() => setOpen(false)} onDone={onDone} />}</>;
 }
-function SendDialog({ type, id, d, onClose, onDone }: { type: string; id: string; d: Sending; onClose: () => void; onDone: () => Promise<void> }) {
+function SendDialog({ type, id, d, extra, onClose, onDone }: { type: string; id: string; d: Sending; extra?: Record<string, string>; onClose: () => void; onDone: () => Promise<void> }) {
   const { t, can } = useMe();
   const { phone, email, name } = d.party;
   const [via, setVia] = useState<'whatsapp' | 'email'>(phone && (d.agreed || !email) ? 'whatsapp' : 'email');
@@ -34,7 +34,7 @@ function SendDialog({ type, id, d, onClose, onDone }: { type: string; id: string
   const [again, setAgain] = useState('');
   const { run, busy, error } = useAction();
   const go = (twice: boolean) => run(async () => {
-    try { await api('POST', `/send/${type}/${id}`, { via, body: body.trim(), again: twice }); } catch (e) { if ((e as ApiError).body?.code === 'ALREADY_SENT') return setAgain((e as ApiError).message); throw e; }
+    try { await api('POST', `/send/${type}/${id}`, { via, body: body.trim(), again: twice, ...extra }); } catch (e) { if ((e as ApiError).body?.code === 'ALREADY_SENT') return setAgain((e as ApiError).message); throw e; }
     await onDone(); onClose();
   });
   if (!phone && !email) return <Dialog title={`Send to ${name}`} onClose={onClose}><p className="text-muted">{name} has no WhatsApp number and no email address. Add one first, then send.</p><div className="mt-5 flex justify-end"><Button onClick={onClose}>{t('Close')}</Button></div></Dialog>;

@@ -101,6 +101,7 @@ export async function createApp(options: { quiet?: boolean } = {}) {
   app.use('/api/v1/delivery-notes', json({ limit: '1mb' }));
   app.use('/api/v1/expenses', json({ limit: '1mb' }));
   app.use('/api/v1/banking', json({ limit: '1mb' }));
+  app.use('/api/v1/sales-orders/:id/files', signedIn, json({ limit: '7mb' })); // the customer's own order as a PDF
   app.use('/api/v1/ai', signedIn, json({ limit: '7mb' }));
   app.use('/api/v1/hooks', hookKey, json({ limit: '2mb' }));
   app.useBodyParser('json', { limit: '200kb' });

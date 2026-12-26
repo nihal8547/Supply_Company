@@ -404,6 +404,58 @@ describe('daily work', () => {
     await ok(a.owner('POST', `/payment-claims/${claim.id}/dismiss`, { note: 'Old receipt' }));
     await setRule('payment_reminder', { mode: 'off', after_days: 1, every_days: 7 }); await setRule('invoice', { mode: 'auto' });
   });
+  it('says a few days before the due date what is to be paid, once, and not when it is paid by then', async () => {
+    expect((await get('/automation-rules')).rules.find((r: any) => r.key === 'payment_due_soon').value).toEqual({ mode: 'ask', before_days: 3 });
+    await fail(a.owner('PUT', '/automation-rules/payment_due_soon', { mode: 'ask', before_days: 0 }), 400);
+    await setRule('invoice', { mode: 'off' });
+    const [c, d, e] = [await customer(), await customer(), await customer()];
+    for (const x of [c, d, e]) await writes(digits(x), 'Hi');
+    const due = async (x: any, days: number, price: string) => { const i = await invoice(x, {}, price); await sql('UPDATE invoices SET doc_date = current_date - 20, due_date = $2::date WHERE id=$1', [i.id, day(days)]); return i; };
+    await due(c, 3, '50'); await due(c, 3, '10.25'); await due(c, 4, '70'); const paid = await due(d, 3, '30'); await due(e, 2, '11');
+    const nine = new Date(`${day()}T07:00:00Z`);
+    const run = async () => { await sql("DELETE FROM job_runs WHERE job='payment_due_soon'"); await worker.company(a.id, nine); };
+    await run(); await run();
+    const made = (await log('&purpose=payment_due_soon')).filter((m: any) => [c.name, d.name, e.name].includes(m.party_name));
+    expect(made.map((m: any) => [m.party_name, m.status]).sort()).toEqual([[c.name, 'draft'], [d.name, 'draft']].sort());
+    await work(); expect(of('send_text')).toHaveLength(0);
+    for (const m of made) { const w = (await get('/approvals')).find((x: any) => x.document_id === m.id); expect(w, 'waits for approval').toBeTruthy(); if (m.party_name === d.name) { const p = await ok(a.owner('POST', '/payments-received', { party_id: d.id, method: 'cash', amount: '60', allocations: [{ id: paid.id, amount: '60' }] })); expect(p.id).toBeTruthy(); } await a.owner('POST', `/approvals/${w.id}`, { approve: true }); }
+    await work(a.id, 10);
+    const texts = of('send_text').filter((x) => [digits(c), digits(d), digits(e)].includes(x.number));
+    expect(texts).toHaveLength(1); expect(texts[0].number).toBe(digits(c)); expect(texts[0].text).toContain('QAR 120.50'); expect(texts[0].text).not.toContain('140');
+    // It counts with the other reminders of the week.
+    await rules({ max_reminders_per_week: 1 }); await setRule('payment_due_soon', { mode: 'auto', before_days: 4 }); calls = [];
+    await run(); await work(a.id, 10);
+    expect(of('send_text').filter((x) => x.number === digits(c))).toHaveLength(0);
+    await rules(); await setRule('payment_due_soon', { mode: 'off', before_days: 3 }); await setRule('invoice', { mode: 'auto' });
+  });
+  it('sends a statement for the dates that were chosen, as a PDF', async () => {
+    const c = await customer({ email: 'accounts@cafe.test' }); await writes(digits(c), 'Hi');
+    await setRule('invoice', { mode: 'off' }); const old = await invoice(c, {}, '100'); await sql('UPDATE invoices SET doc_date = $2::date WHERE id=$1', [old.id, day(-40)]); await invoice(c, {}, '25');
+    const s = await get(`/send/statement/${c.id}?from=${day(-10)}&to=${day()}`);
+    expect(s).toMatchObject({ can_send: true, party: { name: c.name } }); expect(s.text).toContain('QAR 250.00');
+    await ok(a.owner('POST', `/send/statement/${c.id}`, { via: 'whatsapp', from: day(-10), to: day() }));
+    await fail(a.owner('POST', `/send/statement/${c.id}`, { via: 'whatsapp', from: day(-10), to: day() }), 409, /already on its way/);
+    await work();
+    await fail(a.owner('POST', `/send/statement/${c.id}`, { via: 'whatsapp', from: day(-10), to: day() }), 409, /ALREADY_SENT/);
+    expect(of('send_file').filter((x) => x.number === digits(c))).toHaveLength(1);
+    const m = (await log('&purpose=statement'))[0];
+    expect(m).toMatchObject({ party_name: c.name, status: 'sent' }); expect(await get(`/message-log/${m.id}`)).toBeTruthy();
+    // Another period is another statement; another company, and a salesman of somebody else, see none of it.
+    await ok(a.owner('POST', `/send/statement/${c.id}`, { via: 'email', from: day(-60), to: day() })); await work(); expect(of('send_email').length).toBe(1);
+    await fail(b.owner('GET', `/send/statement/${c.id}`), 404); await fail(b.owner('POST', `/send/statement/${c.id}`, {}), 404);
+    await fail(a.owner('GET', `/send/statement/${c.id}?from=nonsense`), 400);
+    await setRule('invoice', { mode: 'auto' });
+  });
+  it('tells who closes the day when it is late and nobody did', async () => {
+    const at = (h: string) => new Date(`${day()}T${h}:05:00Z`); // three hours behind Qatar
+    const told = async () => (await get('/notifications')).rows.filter((x: any) => x.kind === 'day_not_closed').length;
+    await sql("DELETE FROM job_runs WHERE job='day_not_closed'");
+    const before = await told();
+    await worker.company(a.id, at('19')); expect(await told()).toBe(before);
+    await worker.company(a.id, at('20')); await worker.company(a.id, at('20')); expect(await told()).toBe(before + 1);
+    await worker.company(b.id, at('20')); expect((await ok(b.owner('GET', '/notifications'))).rows.filter((x: any) => x.kind === 'day_not_closed')).toHaveLength(0);
+    expect((await ok(sales.call('GET', '/notifications'))).rows.filter((x: any) => x.kind === 'day_not_closed')).toHaveLength(0);
+  });
   it('makes a recurring invoice and journal once on their day, and says why when it cannot', async () => {
     const c = await customer(); const i = await invoice(c);
     const p = await ok(a.owner('POST', '/recurring-invoices', { template_id: i.id, name: 'Rent', period: 'month', starts_on: day(), auto_submit: true }));
@@ -436,6 +488,7 @@ describe('daily work', () => {
     const r = of('send_text').filter((x) => x.number === '97455507777');
     expect(r).toHaveLength(1);
     expect(r[0].text).toContain('*Chat Co*'); expect(r[0].text).toMatch(/Customers owe: QAR/);
+    await sql("DELETE FROM job_runs WHERE job='day_not_closed'"); const told = async () => (await get('/notifications')).rows.filter((x: any) => x.kind === 'day_not_closed').length; const was = await told(); await worker.company(a.id, new Date(`${day()}T20:05:00Z`)); expect(await told()).toBe(was);
     expect((await get('/daily-report')).rows[0]).toMatchObject({ id: c.id, messages: [{ to: '+97455507777', status: 'sent' }] });
   });
 });

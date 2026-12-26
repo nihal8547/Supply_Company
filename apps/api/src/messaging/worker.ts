@@ -6,16 +6,16 @@ import { settings } from '../common/links.js';
 import { addDays, today } from '../common/scope.js';
 import { systemCtx } from '../common/system.js';
 import { config } from '../config.js';
-import { Db, type Tx } from '../db.js';
+import { Db, Prisma, type Tx } from '../db.js';
 import { SalesDocuments } from '../sales/documents.js';
-import { customerParty, enqueue, enqueueDocument, Messages, openInvoices, type SendDoc } from './messages.js';
+import { customerParty, dueSoon, enqueue, enqueueDocument, Messages, openInvoices, type SendDoc } from './messages.js';
 import { notify } from './notify.js';
 import { repeatInvoices, repeatJournals } from './repeat.js';
 import { ownerReport } from './report.js';
 import { rule } from './rules.js';
 import { date, fill, money, template } from './text.js';
 
-const EVENTS: Record<string, SendDoc> = { 'quotation.approved': 'quotation', 'sales_order.approved': 'sales_order', 'invoice.posted': 'invoice', 'payment_received.posted': 'payment_received', 'purchase_order.approved': 'purchase_order' };
+const EVENTS: Record<string, Exclude<SendDoc, 'statement'>> = { 'quotation.approved': 'quotation', 'sales_order.approved': 'sales_order', 'invoice.posted': 'invoice', 'payment_received.posted': 'payment_received', 'purchase_order.approved': 'purchase_order' };
 /** Something older is news to nobody: WhatsApp was set up later, or the server stood still for days. */
 const FRESH = 48 * 3_600_000;
 
@@ -127,7 +127,9 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       if (await this.first(companyId, 'stock_agents', day)) await this.agents.stock(companyId, day).catch(trouble);
       if (await this.first(companyId, 'accounts_agent', day)) await this.agents.books(companyId, day).catch(trouble);
     }
+    if (hour >= 9) await this.once(companyId, 'payment_due_soon', day, (tx) => this.soon(tx, companyId, day));
     if (hour >= 9) await this.once(companyId, 'payment_reminders', day, (tx) => this.reminders(tx, companyId, day));
+    if (hour >= 23) await this.once(companyId, 'day_not_closed', day, (tx) => this.notClosed(tx, companyId, day));
     await this.once(companyId, 'cleaning', day, async (tx) => {
       await tx.notifications.deleteMany({ where: { created_at: { lt: addDays(now, -90) } } });
       await tx.outbox_events.deleteMany({ where: { processed_at: { lt: addDays(now, -90) } } });
@@ -165,6 +167,31 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       }
     });
   }
+  /** The day had business and nobody counted the cash. */
+  private async notClosed(tx: Tx, companyId: string, day: Date) {
+    if (!(await systemCtx(tx, companyId)).modules.has('day_closing')) return;
+    if (await tx.day_closings.count({ where: { closing_date: { gte: day }, deleted_at: null } })) return;
+    const posted = { status: 'posted', deleted_at: null };
+    const business = (await tx.invoices.count({ where: { ...posted, doc_date: day } })) || (await tx.payments_received.count({ where: { ...posted, payment_date: day } })) || (await tx.payments_made.count({ where: { ...posted, payment_date: day } })) || (await tx.expenses.count({ where: { ...posted, expense_date: day } }));
+    if (business) await notify(tx, companyId, { kind: 'day_not_closed', title: `${date(day)} is not closed yet`, body: 'Count the cash and close the day, so the daily report can go out.', link: '/day-closing', needs: 'day_closing:create' });
+  }
+  /** One message per customer about the invoices that fall due in a few days. */
+  private async soon(tx: Tx, companyId: string, day: Date) {
+    const r = await rule(tx, 'payment_due_soon');
+    if (r.mode === 'off' || !(await this.usable(tx, companyId))) return;
+    const s = await settings(tx);
+    const until = addDays(day, r.before_days);
+    const company = (await tx.companies.findFirstOrThrow({ select: { name: true } })).name;
+    // Only what reaches the mark today: each invoice is named once.
+    for (const { customer_id } of await tx.invoices.groupBy({ by: ['customer_id'], where: { status: 'posted', deleted_at: null, is_disputed: false, due_date: until, doc_date: { lt: day }, amount_paid: { lt: tx.invoices.fields.total } } })) {
+      if (await tx.payment_claims.count({ where: { customer_id, status: 'open' } })) continue; // they say they paid; staff look first
+      if (await tx.follow_ups.count({ where: { customer_id, promised_on: { gte: day }, deleted_at: null } })) continue;
+      const open = await dueSoon(tx, customer_id, until, until);
+      const party = await customerParty(tx, customer_id);
+      const { list, balance } = lines(open, s);
+      await enqueue(tx, companyId, { key: `due_soon:${customer_id}:${day.toISOString().slice(0, 10)}`, purpose: 'payment_due_soon', party, body: fill(await template(tx, 'payment_due_soon', party.language), { customer: party.name, list, balance, company }), subject: `Payment due soon - ${company}`, ask: r.mode === 'ask' ? `${balance} is due on ${date(until)}` : null });
+    }
+  }
   /** One message per customer with everything that is late, never one per invoice. */
   private async reminders(tx: Tx, companyId: string, day: Date) {
     const r = await rule(tx, 'payment_reminder');
@@ -179,9 +206,14 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       const open = await openInvoices(tx, customer_id, day);
       if (!open.length) continue;
       const party = await customerParty(tx, customer_id);
-      const list = open.slice(0, 20).map((i) => `• ${i.number}: ${money(i.total.minus(i.amount_paid), i.currency, s.decimals)} (${date(i.due_date)})`).join('\n') + (open.length > 20 ? `\n… +${open.length - 20}` : '');
-      const balance = money(open.slice(1).reduce((n, i) => n.plus(i.total).minus(i.amount_paid), open[0]!.total.minus(open[0]!.amount_paid)), s.currency, s.decimals);
+      const { list, balance } = lines(open, s);
       await enqueue(tx, companyId, { key: `reminder:${customer_id}:${day.toISOString().slice(0, 10)}`, purpose: 'payment_reminder', party, body: fill(await template(tx, 'payment_reminder', party.language), { customer: party.name, list, balance, company }), subject: `Payment reminder - ${company}`, ask: r.mode === 'ask' ? `${open.length} unpaid ${open.length === 1 ? 'invoice' : 'invoices'}, ${balance}` : null });
     }
   }
+}
+
+/** Open invoices as a list for a message, with their sum. */
+function lines(open: { number: string; total: Prisma.Decimal; amount_paid: Prisma.Decimal; currency: string; due_date: Date | null }[], s: { currency: string; decimals: number }) {
+  const list = open.slice(0, 20).map((i) => `• ${i.number}: ${money(i.total.minus(i.amount_paid), i.currency, s.decimals)} (${date(i.due_date)})`).join('\n') + (open.length > 20 ? `\n… +${open.length - 20}` : '');
+  return { list, balance: money(open.reduce((n, i) => n.plus(i.total).minus(i.amount_paid), new Prisma.Decimal(0)), s.currency, s.decimals) };
 }

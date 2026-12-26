@@ -9,7 +9,7 @@ export interface Letterhead { name: string; address: string | null; phone: strin
 export interface Party { id: string; name: string; phone?: string | null; address?: string | null; tax_number?: string | null }
 export interface Event { id: string; created_at: string; user_name: string | null; summary: string }
 export interface Related { type: string; id: string; number: string; status: string }
-const PATHS: Record<string, string> = { enquiry: '/enquiries', quotation: '/quotations', sales_order: '/sales-orders', delivery_note: '/delivery-notes', invoice: '/invoices', purchase_order: '/purchase-orders', goods_receipt: '/goods-receipts', bill: '/bills', payment_received: '/payments-received', payment_made: '/payments-made', credit_note: '/credit-notes', supplier_credit: '/supplier-credits', expense: '/expenses', journal: '/journals', stock_transfer: '/transfers', stock_count: '/stock-counts', van_load: '/van-loading', van_settlement: '/van-settlement', trip: '/trips', message: '/message-log' };
+const PATHS: Record<string, string> = { statement: '/customers', enquiry: '/enquiries', quotation: '/quotations', sales_order: '/sales-orders', delivery_note: '/delivery-notes', invoice: '/invoices', purchase_order: '/purchase-orders', goods_receipt: '/goods-receipts', bill: '/bills', payment_received: '/payments-received', payment_made: '/payments-made', credit_note: '/credit-notes', supplier_credit: '/supplier-credits', expense: '/expenses', journal: '/journals', stock_transfer: '/transfers', stock_count: '/stock-counts', van_load: '/van-loading', van_settlement: '/van-settlement', trip: '/trips', message: '/message-log' };
 /** Where a document of this type opens. */
 export const pathOf = (type: string, id: string) => (PATHS[type] ? `${PATHS[type]}/${id}` : null);
 
@@ -52,6 +52,6 @@ export function History({ events }: { events: Event[] }) {
 export function DocFacts({ related, children }: { related: Related[]; children?: ReactNode }) {
   return <dl className="mx-auto flex max-w-3xl flex-wrap gap-x-10 gap-y-3 px-5 py-5">{children}{related.map((r) => <Fact key={r.id} label={words(r.type)}><Link className="text-brand hover:underline" href={pathOf(r.type, r.id)!}>{r.number}</Link> <Status value={r.status} /></Fact>)}</dl>;
 }
-export const PdfMenu = ({ url }: { url: string }) => <Menu label={<><FileText size={15} />PDF / Print</>}><a href={`/api/v1${url}/pdf?lang=en`} target="_blank" rel="noopener">English</a><a href={`/api/v1${url}/pdf?lang=ar`} target="_blank" rel="noopener">Arabic</a></Menu>;
+export const PdfMenu = ({ url, query }: { url: string; query?: string }) => <Menu label={<><FileText size={15} />PDF / Print</>}><a href={`/api/v1${url}/pdf?lang=en${query ? `&${query}` : ''}`} target="_blank" rel="noopener">English</a><a href={`/api/v1${url}/pdf?lang=ar${query ? `&${query}` : ''}`} target="_blank" rel="noopener">Arabic</a></Menu>;
 /** Why a document is not valid any more, or was sent back. */
 export const Stopped = ({ children }: { children: ReactNode }) => <p className="mx-5 mt-4 rounded-md bg-red-50 px-4 py-3 text-red-800">{children}</p>;

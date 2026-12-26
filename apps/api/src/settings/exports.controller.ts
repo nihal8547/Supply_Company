@@ -20,7 +20,7 @@ const KINDS: Record<string, (tx: Tx, me: Ctx) => Promise<Rows>> = {
   // Same column names as the import, so an exported file can be changed and imported again.
   items: async (tx, me) =>
     (await tx.items.findMany({ where: { deleted_at: null }, orderBy: { name: 'asc' }, take: LIMIT, include: { categories: true, units: true, item_barcodes: true } })).map((i) => ({
-      sku: i.sku, name: i.name, name_ar: i.name_ar, category: i.categories?.name, unit: i.units.name, selling_price: i.selling_price, ...(me.canSeeCost && { purchase_price: i.purchase_price }), barcode: i.item_barcodes[0]?.barcode, track_expiry: i.track_expiry ? 'yes' : 'no', reorder_level: i.reorder_level, active: i.is_active ? 'yes' : 'no',
+      sku: i.sku, name: i.name, name_ar: i.name_ar, category: i.categories?.name, unit: i.units.name, selling_price: i.selling_price, ...(me.canSeeCost && { purchase_price: i.purchase_price }), barcode: i.item_barcodes[0]?.barcode, track_expiry: i.track_expiry ? 'yes' : 'no', reorder_level: i.reorder_level, variant_of: i.variant_base, ...Object.fromEntries(['Size', 'Colour', 'Thickness'].map((k) => [k.toLowerCase(), (i.variant_options as Record<string, string> | null)?.[k] ?? null])), active: i.is_active ? 'yes' : 'no',
     })),
   customers: async (tx, me) =>
     (await tx.customers.findMany({ where: { AND: visibleCustomers(me) }, orderBy: { name: 'asc' }, take: LIMIT, include: { addresses: { where: { is_default: true }, take: 1 } } })).map((c) => ({

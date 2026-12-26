@@ -10,7 +10,7 @@ import { nextNumber } from '../common/numbers.js';
 import { contains, visible, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { Inbound, visibleChats } from './inbound.js';
-import { conversation, customerParty, enqueue, MODULE_OF, type SendDoc } from './messages.js';
+import { conversation, customerParty, enqueue, PAGE_OF, type SendDoc } from './messages.js';
 import { PURPOSES, type Purpose } from './text.js';
 import { settings } from '../common/links.js';
 
@@ -60,7 +60,7 @@ export class InboxController {
         balance: owes ? (owes._sum.total ?? new Prisma.Decimal(0)).minus(owes._sum.amount_paid ?? 0) : null, currency: (await settings(tx)).currency,
         documents: party ? { quotations: await docs('quotations'), sales_orders: await docs('sales_orders'), invoices: await docs('invoices') } : null,
         more: messages.length === 50,
-        messages: messages.reverse().map(({ message_queue: d, payment_claims: claim, external_id: _e, company_id: _c, ...m }) => ({ ...m, claim: claim?.status === 'dismissed' ? null : claim, document: d?.document_type && can(MODULE_OF[d.document_type as SendDoc]) ? { module: MODULE_OF[d.document_type as SendDoc], id: d.document_id, number: d.document_number } : null })),
+        messages: messages.reverse().map(({ message_queue: d, payment_claims: claim, external_id: _e, company_id: _c, ...m }) => ({ ...m, claim: claim?.status === 'dismissed' ? null : claim, document: d?.document_type && can(PAGE_OF[d.document_type as SendDoc]) ? { module: PAGE_OF[d.document_type as SendDoc], id: d.document_id, number: d.document_number } : null })),
         suggestions: await Promise.all(offers.reverse().map(async (o) => ({ id: o.id, name: ACTION.get(`${o.agent_key}.${o.action_key}`)?.name ?? null, title: o.title, details: await describe(tx, o.arguments), created_at: o.created_at }))),
         waiting: waiting.map((m) => ({ id: m.id, body: m.body, status: m.status, reason: m.blocked_reason, purpose: PURPOSES[m.purpose as Purpose].name, created_at: m.created_at })),
       };

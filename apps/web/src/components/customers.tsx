@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import type { Customer, Named } from '@/lib/types';
 import { QuickName } from './items';
 import { useMe } from './me';
+import { StatementTab } from './statement';
 import { FormPage } from './records';
 import { place } from './sales/deliveries';
 import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, Field, Input, Loading, Menu, RecordHeader, Section, Select, Table, Tabs, Td, Textarea, useAction, useLoad, words, linkButton, FormFoot } from './ui';
@@ -14,7 +15,6 @@ import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, F
 interface Contact { name: string; designation: string | null; email: string | null; phone: string | null; whatsapp: string | null; is_primary: boolean }
 interface Address { label: string; line1: string; city: string | null; latitude: string | number | null; longitude: string | number | null; is_default: boolean }
 interface Full extends Customer { contacts: Contact[]; addresses: Address[]; group: string | null; price_list: string | null; credit: { net: string; ordered: string; overdue: string; left: string | null } }
-interface Statement { opening: string; closing: string; lines: { date: string; kind: string; number: string; debit: string; credit: string; balance: string }[] }
 
 export function CustomerDetail({ id, changed }: { id: string; changed: () => void }) {
   const { t, can, money } = useMe();
@@ -39,7 +39,7 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
         <Fact label="Credit left">{c.credit.left != null ? <span className={cx(Number(c.credit.left) < 0 && 'text-red-700')}>{money(c.credit.left, true)}</span> : 'No credit given'}</Fact>
       </dl>
       {can('invoices:view') && <Tabs value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['statement', 'Statement']]} />}
-      {tab === 'statement' ? <StatementTab id={id} /> : <>
+      {tab === 'statement' ? <StatementTab side="customers" id={id} /> : <>
         <dl className="grid gap-x-8 gap-y-4 border-b border-line px-5 py-6 sm:grid-cols-2 xl:grid-cols-3">
           <Fact label="Code">{c.code}</Fact><Fact label={t('Status')}><Badge tone={c.is_active ? 'green' : 'gray'}>{c.is_active ? 'Active' : 'Inactive'}</Badge></Fact><Fact label="Name in Arabic">{c.name_ar && <span dir="rtl">{c.name_ar}</span>}</Fact>
           <Fact label={t('Phone')}>{c.phone && <a dir="ltr" className="text-brand" href={`tel:${c.phone}`}>{c.phone}</a>}</Fact><Fact label="WhatsApp">{c.whatsapp && <span dir="ltr">{c.whatsapp}</span>}</Fact><Fact label={t('Email')}>{c.email && <a className="text-brand" href={`mailto:${c.email}`}>{c.email}</a>}</Fact>
@@ -51,21 +51,6 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
       </>}
       {remove && <Confirm t={t} danger title={`Delete ${c.name}?`} action={t('Delete')} onClose={() => setRemove(false)} onConfirm={async () => { await api('DELETE', `/customers/${id}`); changed(); router.push('/customers'); }}>You can bring them back from Trash for 30 days.</Confirm>}
     </>
-  );
-}
-function StatementTab({ id }: { id: string }) {
-  const { money, date } = useMe();
-  const [r, setR] = useState({ from: '', to: '' });
-  const { data, error } = useLoad<Statement>(`/customers/${id}/statement?${new URLSearchParams(Object.entries(r).filter(([, v]) => v))}`);
-  return (
-    <div className="space-y-4 py-5">
-      <div className="flex flex-wrap items-end gap-3 px-5"><Field label="From">{(p) => <Input {...p} type="date" className="w-40" value={r.from} onChange={(e) => setR({ ...r, from: e.target.value })} />}</Field><Field label="To">{(p) => <Input {...p} type="date" className="w-40" value={r.to} onChange={(e) => setR({ ...r, to: e.target.value })} />}</Field></div>
-      {!data ? <Loading error={error} /> : !data.lines.length && !Number(data.opening) ? <Empty title="Nothing in this period" /> : <Table scroll head={['Date', 'Document', 'Invoiced', 'Received', 'Balance']}>
-        {Number(data.opening) !== 0 && <tr><Td colSpan={4}>Opening balance</Td><Td className="tabular-nums">{money(data.opening)}</Td></tr>}
-        {data.lines.map((l) => <tr key={l.kind + l.number}><Td>{date(l.date)}</Td><Td>{words(l.kind)} {l.number}</Td><Td className="tabular-nums">{Number(l.debit) ? money(l.debit) : ''}</Td><Td className="tabular-nums">{Number(l.credit) ? money(l.credit) : ''}</Td><Td className="tabular-nums">{money(l.balance)}</Td></tr>)}
-        <tr className="font-semibold"><Td colSpan={4}>Closing balance</Td><Td className="tabular-nums">{money(data.closing, true)}</Td></tr>
-      </Table>}
-    </div>
   );
 }
 

@@ -5,6 +5,7 @@ import { Allow, Me, SavesNothing, type Ctx } from '../auth/context.js';
 import { Id, optionalText, page, text, Zod } from '../common/http.js';
 import { Db } from '../db.js';
 import { calcInput, docInput, listDocs, SALES, SalesDocuments, type DocInput, type SalesDoc } from './documents.js';
+import { OrderFilesController } from './files.js';
 import { sendPdf } from './pdf.js';
 
 const language = z.strictObject({ lang: z.enum(['en', 'ar']).optional() });
@@ -64,4 +65,4 @@ export class ConversionsController {
   decide(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(z.strictObject({ approve: z.boolean(), note: optionalText(500) }))) b: { approve: boolean; note: string | null }) { return this.docs.decide(me, id, b.approve, b.note); }
 }
 
-export const SalesControllers = [ConversionsController, documentRoutes('quotation', 'quotations'), documentRoutes('sales_order', 'sales-orders'), documentRoutes('invoice', 'invoices')];
+export const SalesControllers = [ConversionsController, OrderFilesController, documentRoutes('quotation', 'quotations'), documentRoutes('sales_order', 'sales-orders'), documentRoutes('invoice', 'invoices')];

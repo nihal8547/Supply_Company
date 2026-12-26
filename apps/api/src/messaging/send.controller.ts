@@ -7,6 +7,7 @@ import { addDays, contains, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { PurchaseOrders } from '../purchases/orders.js';
 import { Payments } from '../accounts/payments.js';
+import { periodInput } from '../accounts/statement.js';
 import { SalesDocuments } from '../sales/documents.js';
 import { claimsOf } from './claims.controller.js';
 import { DOCUMENTS, facts, Messages, MODULE_OF, type SendDoc } from './messages.js';
@@ -14,7 +15,7 @@ import { fill, PURPOSES, template, type Purpose } from './text.js';
 import { consent } from './whatsapp.controller.js';
 
 const typeInput = z.enum(DOCUMENTS);
-const sendInput = z.strictObject({ via: z.enum(['whatsapp', 'email']).optional(), body: optionalText(3000), again: z.boolean().default(false) });
+const sendInput = z.strictObject({ via: z.enum(['whatsapp', 'email']).optional(), body: optionalText(3000), again: z.boolean().default(false), from: z.iso.date().optional(), to: z.iso.date().optional() });
 export const MESSAGE_STATUSES = ['draft', 'queued', 'sending', 'sent', 'failed', 'blocked', 'cancelled'] as const;
 
 /** The Send button and what became of it, the same for every kind of document. */
@@ -28,13 +29,14 @@ export class SendController {
     return t.data;
   }
   @Member() @Get(':type/:id')
-  status(@Me() me: Ctx, @Param('type') raw: string, @Param('id', Id) id: string) {
+  status(@Me() me: Ctx, @Param('type') raw: string, @Param('id', Id) id: string, @Query(new Zod(periodInput)) period: z.infer<typeof periodInput>) {
     const type = this.type(me, raw, 'view');
     return this.db.tenant(me.companyId, async (tx) => {
       if (type === 'purchase_order') await this.orders.full(tx, me, id);
       else if (type === 'payment_received') await this.payments.load(tx, me, 'customer', id);
+      else if (type === 'statement') await this.messages.customer(tx, me, id);
       else await this.sales.load(tx, me, type, id);
-      const f = await facts(tx, type, id);
+      const f = await facts(tx, type, id, period);
       if (!f) throw new NotFoundException('Document not found');
       const messages = await tx.message_queue.findMany({ where: { document_type: type, document_id: id, deleted_at: null }, orderBy: { created_at: 'desc' }, take: 10, include: { messages: { select: { status: true }, take: 1 } } });
       return {

@@ -7,7 +7,7 @@ import { useMe } from '../me';
 import { Button, Checkbox, cx, Dialog, Empty, ErrorNote, Input, Loading, PageHeader, Pager, Section, Select, Table, Td, useAction, useLoad } from '../ui';
 import { MessageStatus } from './send';
 
-interface Value { mode: string; after_days?: number; every_days?: number }
+interface Value { mode: string; after_days?: number; before_days?: number; every_days?: number }
 interface Rule { key: string; name: string; value: Value }
 const MODES: Record<string, string> = { off: 'No', ask: 'Yes, but ask first', auto: 'Yes, by itself' };
 
@@ -26,13 +26,13 @@ function Line({ r, limits, reload }: { r: Rule; limits: { followups: number; rem
   const { run, busy, error } = useAction();
   const off = !can('automation_rules:edit');
   const save = (next: Record<string, string>) => run(async () => { await api('PUT', `/automation-rules/${r.key}`, { mode: next.mode, ...Object.fromEntries(Object.entries(next).filter(([k]) => k !== 'mode').map(([k, x]) => [k, Number(x)])) }); await reload(); setSaved(true); });
-  const days = (k: string, before: string, after: string, min = 1) => <label className="flex items-center gap-2">{before}<Input type="number" min={min} max={60} required className="w-18" disabled={off} value={v[k]} onChange={(e) => { set({ ...v, [k]: e.target.value }); setSaved(false); }} />{after}</label>;
+  const days = (k: string, before: string, after: string, min = 1, max = 60) => <label className="flex items-center gap-2">{before}<Input type="number" min={min} max={max} required className="w-18" disabled={off} value={v[k]} onChange={(e) => { set({ ...v, [k]: e.target.value }); setSaved(false); }} />{after}</label>;
   const changed = Object.keys(v).some((k) => k !== 'mode' && v[k] !== String((r.value as unknown as Record<string, unknown>)[k]));
   return <li className="px-5 py-4"><form className="flex flex-wrap items-center gap-x-5 gap-y-3" onSubmit={(e) => { e.preventDefault(); void save(v); }}>
     <p className="min-w-64 flex-1 font-medium">{r.name}</p>{saved && !busy && !changed && <span role="status" className="text-emerald-700">Saved</span>}
     <Select aria-label={r.name} className="w-48" disabled={off || busy} value={v.mode} onChange={(e) => { const next = { ...v, mode: e.target.value }; set(next); void save(next); }}>{(r.key === 'quotation_expiry' ? ['off', 'auto'] : ['off', 'ask', 'auto']).map((m) => <option key={m} value={m}>{MODES[m]}</option>)}</Select>
-    {v.mode !== 'off' && v.after_days !== undefined && <div className="flex w-full flex-wrap items-center gap-x-6 gap-y-3 text-muted">
-      {r.key === 'quotation_followup' ? <>{days('after_days', 'After', 'days without an answer')}<span>At most {limits.followups} for one quotation</span></> : <>{days('after_days', 'First', 'days after the due date', 0)}{days('every_days', 'then every', 'days')}<span>At most {limits.reminders} in a week</span></>}
+    {v.mode !== 'off' && (v.after_days ?? v.before_days) !== undefined && <div className="flex w-full flex-wrap items-center gap-x-6 gap-y-3 text-muted">
+      {r.key === 'quotation_followup' ? <>{days('after_days', 'After', 'days without an answer')}<span>At most {limits.followups} for one quotation</span></> : r.key === 'payment_due_soon' ? <>{days('before_days', 'Once,', 'days before the due date', 1, 30)}<span>Counts in the {limits.reminders} reminders of a week</span></> : <>{days('after_days', 'First', 'days after the due date', 0)}{days('every_days', 'then every', 'days')}<span>At most {limits.reminders} in a week</span></>}
       {changed && <Button type="submit" busy={busy}>{t('Save')}</Button>}</div>}
     {error && <div className="w-full"><ErrorNote error={error} /></div>}</form></li>;
 }

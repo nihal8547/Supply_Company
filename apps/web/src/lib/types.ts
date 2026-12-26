@@ -4,7 +4,8 @@ export interface Pack { unit_id: string; name: string; symbol: string; factor: s
 export interface Item extends Named {
   sku: string; name_ar: string | null; description: string | null; category: Named; brand: Named | null; unit: Unit; category_id: string; brand_id: string | null; base_unit_id: string; selling_price: string; purchase_price?: string;
   track_expiry: boolean; track_stock: boolean; shelf_life_days: number | null; storage: string | null; origin_country: string | null; weight_kg: string | null; hs_code: string | null; photo_url: string | null; reorder_level: string; reorder_quantity: string; tax_rate_id: string | null; is_active: boolean;
-  barcodes: { barcode: string; unit_id: string | null }[]; packs: Pack[]; price_history?: { id: string; field: string; old_value: string | null; new_value: string; created_at: string }[];
+  barcodes: { barcode: string; unit_id: string | null }[]; packs: Pack[]; variant_base: string | null; variant_options: Record<string, string> | null; variants?: { id: string; name: string; sku: string; options: Record<string, string>; selling_price: string; is_active: boolean; on_hand?: string }[];
+  price_history?: { id: string; field: string; old_value: string | null; new_value: string; created_at: string }[];
 }
 export interface Customer extends Named {
   code: string; name_ar: string | null; phone: string | null; email: string | null; whatsapp: string | null; cr_number: string | null; tax_number: string | null; group_id: string | null; price_list_id: string | null; salesman_id: string | null; branch_id: string | null;

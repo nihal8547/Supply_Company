@@ -7,12 +7,12 @@ import { api, ApiError } from '@/lib/api';
 import { useMe } from '../me';
 import { Button, cx, ErrorNote, Spinner, useLoad } from '../ui';
 import { Answer } from './answer';
-import { base64, LANGUAGES, useVoice } from './voice';
+import { KINDS, shrink, type Upload } from '@/lib/files';
+import { LANGUAGES, useVoice } from './voice';
 
 interface Action { id: string; title: string | null; link: string | null; status: string; reasoning?: string | null }
 interface Turn { id: string; question: string; files: string[]; answer: string | null; error: string | null; running?: boolean; actions: Action[]; /** What it is doing right now. */ step?: string }
 interface State { ask: boolean; voice: boolean; ready: boolean; reason: string | null }
-interface Upload { name: string; mime: string; data: string }
 interface Value { state: State; chat: string | null; title: string; turns: Turn[] | null; busy: boolean; error: string; /** Counts up when the list of chats changed. */ version: number; send: (text: string, files: Upload[]) => Promise<boolean>; decide: (id: string, accept: boolean) => Promise<void>; show: (chat: string | null) => void; shown: boolean; setShown: (v: boolean) => void }
 const Context = createContext<Value | null>(null);
 export const useAsk = () => useContext(Context);
@@ -171,18 +171,6 @@ function Made({ a }: { a: Action }) {
   if (a.status === 'proposed' || a.status === 'working') return <div className="rounded-md border border-line p-3"><p dir="auto" className="font-medium">{a.title}</p>{a.reasoning && <p dir="auto" className="mt-0.5 text-[13px] text-muted">{a.reasoning}</p>}<div className="mt-2.5 flex gap-2"><Button variant="primary" busy={busy} onClick={() => act(true)}>Save</Button><Button busy={busy} onClick={() => act(false)}>No</Button></div></div>;
   if (a.status === 'dismissed') return <p dir="auto" className="text-muted"><s>{a.title}</s> Not saved</p>;
   return <Link href={a.link ?? '#'} onClick={() => { if (matchMedia('(width < 48rem)').matches) ask.setShown(false); }} className="flex items-center gap-2 rounded-md border border-line px-3 py-2 hover:border-brand"><FileText size={16} className="shrink-0 text-brand" /><span dir="auto" className="min-w-0 flex-1 font-medium break-words">{a.title}</span><ArrowUpRight size={15} className="shrink-0 text-muted rtl:-scale-x-100" /></Link>;
-}
-
-const KINDS = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'];
-/** Photos of a phone are far larger than what is needed to read them. */
-async function shrink(f: File): Promise<Upload> {
-  if (!f.type.startsWith('image/') || f.size < 700_000) return { name: f.name, mime: f.type, data: await base64(f) };
-  const img = await createImageBitmap(f);
-  const by = Math.min(1, 2000 / Math.max(img.width, img.height));
-  const c = Object.assign(document.createElement('canvas'), { width: Math.round(img.width * by), height: Math.round(img.height * by) });
-  c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-  const b = await new Promise<Blob | null>((r) => c.toBlob(r, 'image/jpeg', 0.85));
-  return { name: f.name, mime: 'image/jpeg', data: await base64(b!) };
 }
 
 function Write({ wide, fill, waiting, onSend }: { wide?: boolean; fill: React.RefObject<(s: string) => void>; waiting: boolean; onSend: () => void }) {

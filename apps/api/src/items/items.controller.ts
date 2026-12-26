@@ -1,4 +1,4 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
 import { Allow, CHOOSES, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
@@ -7,6 +7,8 @@ import { nextNumber } from '../common/numbers.js';
 import { contains, hideCost } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { parseGs1 } from '../inventory/gs1.js';
+import { levels } from '../inventory/stock.js';
+import { addVariants, siblings, variantsInput, type VariantsInput } from './variants.js';
 
 export const price = z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Enter a price').refine((v) => Number(v) > 0, 'Must be more than 0');
 export const quantity = z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Enter a number');
@@ -109,7 +111,10 @@ export class ItemsController {
       const i = await tx.items.findFirst({ where: { id, deleted_at: null }, include });
       if (!i) throw new NotFoundException('Item not found');
       const prices = me.canSeeCost ? undefined : 'selling_price';
-      return hideCost(me, { ...shape(i), price_history: await tx.item_price_history.findMany({ where: { item_id: id, field: prices }, orderBy: { created_at: 'desc' }, take: 20 }) });
+      const group = await siblings(tx, i.variant_group);
+      const have = group.length && me.permissions.has('stock:view') ? await levels(tx, group.map((x) => x.id)) : null;
+      const variants = group.map((x) => ({ id: x.id, name: x.name, sku: x.sku, options: x.variant_options, selling_price: x.selling_price, purchase_price: x.purchase_price, is_active: x.is_active, on_hand: x.track_stock ? (have?.get(x.id)?.on_hand ?? null) : null }));
+      return hideCost(me, { ...shape(i), variants, price_history: await tx.item_price_history.findMany({ where: { item_id: id, field: prices }, orderBy: { created_at: 'desc' }, take: 20 }) });
     });
   }
 
@@ -119,6 +124,17 @@ export class ItemsController {
       const { item } = await saveItem(tx, me, null, b);
       await audit(tx, me, 'create', 'item', item.id, `Added item ${item.name}`, { after: b });
       return hideCost(me, item);
+    });
+  }
+
+  /** The same product in other sizes, colours or thicknesses. */
+  @Allow('items', 'create') @Post(':id/variants')
+  variants(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(variantsInput)) b: VariantsInput) {
+    if (!me.permissions.has('items:edit')) throw new ForbiddenException('You do not have permission to do this');
+    return this.db.tenant(me.companyId, async (tx) => {
+      const r = await addVariants(tx, me, id, b, async (x) => (await saveItem(tx, me, null, new Zod(itemFields).transform(x))).item);
+      await audit(tx, me, 'update', 'item', id, r.made.length ? `Added variants of ${r.name}: ${r.made.map((x) => x.name).join(', ')}`.slice(0, 500) : `Changed the variant of ${r.name}`);
+      return r;
     });
   }
 

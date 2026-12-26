@@ -11,6 +11,7 @@ import { ClaimDialog, Claims, SendButton, SentLine, useSending } from '../messag
 import { useWarehouses } from '../stock/parts';
 import { Button, Checkbox, Confirm, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, NextStep, primaryLink, RecordHeader, Status, Textarea, useAction, useLoad, words } from '../ui';
 import { Settlements, WaitingPayments } from '../accounts/settle';
+import { OrderFiles } from './files';
 import { SalespersonField } from './salesperson';
 import { KINDS, type Doc, type Kind } from './kinds';
 
@@ -86,6 +87,7 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
           rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku}</p>{Number(l.missing) > 0 && ['approved', 'partially_delivered'].includes(d.status) && <p className="text-xs text-amber-800">{Number(l.missing)} short in stock</p>}</td>
             <td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{kind === 'sales_order' && Number(l.delivered_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.delivered_quantity)} delivered</p>}{kind === 'sales_order' && Number(l.invoiced_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.invoiced_quantity)} invoiced</p>}</td>
             <td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)} />
+        {d.files && <OrderFiles order={id} files={d.files} open={d.status !== 'cancelled'} onDone={refresh} />}
         <Settlements rows={d.settlements} /><History events={d.history} />
       </div>
       {ask === 'delete' && <Confirm t={t} danger title={`Delete ${d.number}?`} action={t('Delete')} onClose={() => setAsk(null)} onConfirm={async () => { await api('DELETE', url); changed(); router.push(k.path); }}>{kind === 'invoice' ? 'This draft is removed. Its quantities go back to the sales order.' : 'You can bring it back from Trash for 30 days.'}</Confirm>}

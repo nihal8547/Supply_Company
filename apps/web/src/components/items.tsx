@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import type { Item, Named, Unit } from '@/lib/types';
 import { useMe } from './me';
+import { Variants } from './variants';
 import { FormPage } from './records';
 import { ScanInput } from './scanner';
 import { ItemBatches } from './stock/batches';
@@ -41,6 +42,7 @@ export function ItemDetail({ id, changed }: { id: string; changed: () => void })
         </dl>
       </div>
       {!!i.packs.length && <Section title="Packs"><Table head={['Pack', 'Holds', 'Price']}>{i.packs.map((p) => <tr key={p.unit_id}><Td>{p.name}</Td><Td>{Number(p.factor)} {i.unit.symbol}</Td><Td>{p.selling_price ? money(p.selling_price) : `${money(p.price)} (from unit price)`}</Td></tr>)}</Table></Section>}
+      <Variants item={i} reload={async () => { await reload(); changed(); }} />
       <Section title="Barcodes" action={can('items:edit') && <Button busy={busy} onClick={() => run(async () => { await api('POST', `/items/${id}/barcode`); await reload(); })}>Make a barcode</Button>}>
         <ErrorNote error={failed} />
         {i.barcodes.length ? <ul className="divide-y divide-line">{i.barcodes.map((b) => <li key={b.barcode} className="flex items-center gap-3 py-2"><code dir="ltr">{b.barcode}</code><span className="me-auto text-muted">{i.packs.find((p) => p.unit_id === b.unit_id)?.name ?? i.unit.name}</span><Button variant="quiet" onClick={() => setLabel(b.barcode)}>Print label</Button></li>)}</ul> : <p className="text-muted">No barcode yet. Edit the item to scan one, or make your own.</p>}

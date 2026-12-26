@@ -13,7 +13,7 @@ import { MessageStatus } from './send';
 interface Row { id: string; party_name: string | null; recipient: string; purpose_name: string; document_number: string | null; status: string; delivery: string | null; via: string; body: string; blocked_reason: string | null; created_at: string; sent_at: string | null }
 interface Full extends Row { note: string | null; subject: string | null; document_type: string | null; document_id: string | null; with_pdf: boolean; number: string | null; by: string | null; agreed: boolean; attempts: number; steps: { id: string; status: string; error: string | null; at: string }[]; approval: { id: string; status: string; reason: string | null; note: string | null; decided_by: string | null } | null }
 export const address = (via: string, a: string) => (via === 'email' || !a ? a : `+${a}`);
-export const PURPOSES: [string, string][] = [['quotation', 'Quotation'], ['sales_order', 'Sales order'], ['invoice', 'Invoice'], ['payment_received', 'Payment receipt'], ['purchase_order', 'Purchase order'], ['quotation_followup', 'Quotation follow-up'], ['payment_reminder', 'Payment reminder'], ['owner_report', 'Daily report'], ['reply', 'Reply']];
+export const PURPOSES: [string, string][] = [['quotation', 'Quotation'], ['sales_order', 'Sales order'], ['invoice', 'Invoice'], ['payment_received', 'Payment receipt'], ['purchase_order', 'Purchase order'], ['quotation_followup', 'Quotation follow-up'], ['payment_due_soon', 'Payment due soon'], ['payment_reminder', 'Payment reminder'], ['statement', 'Statement'], ['owner_report', 'Daily report'], ['reply', 'Reply']];
 
 export function MessageLogPage() {
   const { date } = useMe();

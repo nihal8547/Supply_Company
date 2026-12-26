@@ -1887,6 +1887,9 @@ model items {
   tax_rate_id                                             String?                 @db.Uuid
   sales_account_id                                        String?                 @db.Uuid
   purchase_account_id                                     String?                 @db.Uuid
+  variant_group                                           String?                 @db.Uuid
+  variant_base                                            String?
+  variant_options                                         Json?
   is_active                                               Boolean                 @default(true)
   import_job_id                                           String?                 @db.Uuid
   created_by                                              String?                 @db.Uuid
@@ -2040,6 +2043,8 @@ model message_queue {
   blocked_reason     String?
   attempts           Int                  @default(0)
   send_after         DateTime             @default(now()) @db.Timestamptz(6)
+  period_from        DateTime?            @db.Date
+  period_to          DateTime?            @db.Date
   created_by         String?              @db.Uuid
   created_at         DateTime             @default(now()) @db.Timestamptz(6)
   updated_at         DateTime             @default(now()) @db.Timestamptz(6)

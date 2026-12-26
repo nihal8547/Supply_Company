@@ -7,6 +7,7 @@ import { settings } from '../common/links.js';
 import { addDays, day, today } from '../common/scope.js';
 import { Id, text, Zod } from '../common/http.js';
 import { customerFields, customerUsed, saveCustomer } from '../crm/customers.controller.js';
+import { groupCalled, mustFit, setVariant, type Options } from './variants.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { postCount, saveCount } from '../inventory/stock.controller.js';
 import { openDay } from '../ledger/ledger.js';
@@ -71,6 +72,8 @@ export class ImportsController {
       const known = new Map((await tx.items.findMany({ where: { deleted_at: null }, select: { id: true, sku: true } })).map((i) => [i.sku.toLowerCase(), i.id]));
       const codes = new Map((await tx.item_barcodes.findMany({ select: { barcode: true, item_id: true } })).map((x) => [x.barcode, x.item_id]));
       const seen = new Set<string>();
+      const groups = new Map<string, { id: string | null; name: string; variant_options: Options }[]>();
+      for (const v of await tx.items.findMany({ where: { variant_group: { not: null }, deleted_at: null }, select: { id: true, name: true, variant_base: true, variant_options: true } })) { const k = v.variant_base!.toLowerCase(); groups.set(k, [...(groups.get(k) ?? []), { id: v.id, name: v.name, variant_options: v.variant_options as Options }]); }
       const same = (a: string, v: string | undefined) => a.toLowerCase() === (v ?? '').toLowerCase();
       return (r: Row): Checked => {
         const errors: string[] = [];
@@ -97,6 +100,15 @@ export class ImportsController {
           packs: pack && r.pack_quantity ? [{ unit_id: pack.id, factor: num(r.pack_quantity), selling_price: num(blank(r.pack_price)) }] : [],
         });
         if (!p.success) errors.push(...problems(p.error));
+        const options: Options = Object.fromEntries((['size', 'colour', 'thickness'] as const).flatMap((k) => (r[k] ? [[k[0]!.toUpperCase() + k.slice(1), r[k]!.slice(0, 60)]] : [])));
+        let variant;
+        if (r.variant_of && !Object.keys(options).length) errors.push('variant of: Fill in size, colour or thickness too');
+        else if (!r.variant_of && Object.keys(options).length) errors.push('variant of: Write the name that all variants share');
+        else if (r.variant_of) {
+          const k = r.variant_of.toLowerCase();
+          const others = (groups.get(k) ?? []).filter((x) => !existing || x.id !== existing);
+          try { mustFit(others, [options]); groups.set(k, [...others, { id: existing, name: r.name ?? '', variant_options: options }]); variant = { of: r.variant_of.slice(0, 200), options }; } catch (e) { errors.push(`variant of: ${(e as Error).message}`); }
+        }
         // Opening stock is taken for new items only; stock of existing items changes through a count.
         let opening;
         if (r.opening_stock && Number(num(r.opening_stock)) !== 0 && !existing) {
@@ -108,7 +120,7 @@ export class ImportsController {
           opening = { quantity: num(r.opening_stock), batch_number: r.batch_number || null, expires_on: expires };
         }
         // A category we do not know yet is created when the import runs.
-        return { input: p.success ? { ...p.data, new_category: category ? undefined : r.category, opening } : undefined, errors, existing };
+        return { input: p.success ? { ...p.data, new_category: category ? undefined : r.category, opening, variant } : undefined, errors, existing };
       };
     });
   }
@@ -286,12 +298,13 @@ export class ImportsController {
         }
         let recordId: string;
         if (job.entity === 'items') {
-          const { new_category, opening: stock, ...item } = input;
+          const { new_category, opening: stock, variant, ...item } = input;
           if (new_category) {
             const c = (await tx.categories.findFirst({ where: { name: { equals: new_category, mode: 'insensitive' } } })) ?? (await tx.categories.create({ data: { name: new_category, company_id: me.companyId, created_by: me.userId } }));
             item.category_id = c.id;
           }
           recordId = (await saveItem(tx, me, existing, item, existing ? undefined : job.id)).item.id;
+          if (variant) { const g = await groupCalled(tx, variant.of); await setVariant(tx, recordId, g?.variant_base ?? variant.of, variant.options, g?.variant_group ?? undefined); }
           if (stock && item.track_stock !== false) opening.push({ item_id: recordId, counted_quantity: stock.quantity, unit_cost: item.purchase_price, batch_number: stock.batch_number, expires_on: stock.expires_on });
         } else if (job.entity === 'customers') recordId = (await saveCustomer(tx, me, existing, input)).customer.id;
         else if (job.entity === 'suppliers') recordId = await this.supplier(tx, me, existing, input);

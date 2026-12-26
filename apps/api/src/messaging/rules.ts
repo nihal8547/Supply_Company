@@ -11,6 +11,7 @@ export const RULES = {
   payment_received: { name: 'Send a receipt when a payment is recorded', input: z.strictObject({ mode }), start: { mode: 'off' } },
   purchase_order: { name: 'Send a purchase order to the supplier when it is approved', input: z.strictObject({ mode }), start: { mode: 'ask' } },
   quotation_followup: { name: 'Follow up a quotation without an answer', input: z.strictObject({ mode, after_days: days }), start: { mode: 'ask', after_days: 3 } },
+  payment_due_soon: { name: 'Remind customers before an invoice is due', input: z.strictObject({ mode, before_days: z.int().min(1).max(30) }), start: { mode: 'ask', before_days: 3 } },
   payment_reminder: { name: 'Remind customers of unpaid invoices', input: z.strictObject({ mode, after_days: z.int().min(0).max(60), every_days: days }), start: { mode: 'ask', after_days: 1, every_days: 7 } },
   quotation_expiry: { name: 'Mark quotations as expired after their last day', input: z.strictObject({ mode: z.enum(['off', 'auto']) }), start: { mode: 'auto' } },
   owner_report: { name: 'Send the daily report when the day is closed', input: z.strictObject({ mode: z.enum(['off', 'auto']), recipients: z.array(z.string().trim().max(30)).max(5) }), start: { mode: 'auto', recipients: [] as string[] } },
