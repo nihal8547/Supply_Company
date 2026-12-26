@@ -1,5 +1,6 @@
 'use client';
 import { ArrowDown, ArrowUp, ArrowUpDown, Check, ChevronDown, Copy, X } from 'lucide-react';
+import { say } from '@/lib/arabic';
 import { Children, cloneElement, isValidElement, useCallback, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { api, ApiError } from '@/lib/api';
 
@@ -69,7 +70,7 @@ export const thead = 'border-y border-line bg-side text-[11px] tracking-wide tex
 export interface Sorting { value: string; set: (sort: string) => void }
 /** A heading that sorts by its column: once for the smallest or earliest first, again for the other way. */
 export function SortHead({ label, by, sort }: { label: string; by?: string; sort?: Sorting }) {
-  if (!by || !sort) return label;
+  if (!by || !sort) return <>{label}</>;
   const on = sort.value.replace('-', '') === by;
   const down = on && sort.value.startsWith('-');
   return <button type="button" onClick={() => sort.set(on && !down ? `-${by}` : by)} className={cx('group/sort inline-flex items-center gap-1 font-semibold tracking-wide uppercase hover:text-ink', on && 'text-ink')}>{label}{on ? (down ? <ArrowDown size={12} /> : <ArrowUp size={12} />) : <ArrowUpDown size={12} className="opacity-0 group-hover/sort:opacity-60 group-focus-visible/sort:opacity-60" />}</button>;
@@ -79,7 +80,7 @@ export const ariaSort = (by: string | undefined, sort?: Sorting) => (by && sort 
 export function Table({ head, sort, scroll, children }: { head: (string | [label: string, by: string])[]; sort?: Sorting; scroll?: boolean; children: ReactNode }) {
   const heads = head.map((h) => (typeof h === 'string' ? ([h, undefined] as const) : h));
   const rows = scroll ? children : Children.map(children, (row) => isValidElement<{ children?: ReactNode }>(row) && row.type === 'tr'
-    ? cloneElement(row, {}, Children.toArray(row.props.children).map((c, i) => (isValidElement<{ colSpan?: number; 'data-label'?: string }>(c) && !c.props.colSpan ? cloneElement(c, { 'data-label': heads[i]?.[0] || undefined }) : c))) : row);
+    ? cloneElement(row, {}, Children.toArray(row.props.children).map((c, i) => (isValidElement<{ colSpan?: number; 'data-label'?: string }>(c) && !c.props.colSpan ? cloneElement(c, { 'data-label': say(heads[i]?.[0] ?? '') || undefined }) : c))) : row);
   return <div className="overflow-x-auto"><table className={cx('w-full text-start', scroll ? 'min-w-max' : 'cards md:min-w-max')}><thead className={thead}><tr>{heads.map(([h, by], i) => <th key={i} scope="col" aria-sort={ariaSort(by, sort)} className="px-5 py-2 text-start font-semibold"><SortHead label={h} by={by} sort={sort} /></th>)}</tr></thead><tbody className="divide-y divide-line">{rows}</tbody></table></div>;
 }
 export const Td = ({ className, ...p }: ComponentProps<'td'>) => <td {...p} className={cx(!/(^|\s)px-/.test(className ?? '') && 'px-5', 'py-3 align-middle', className)} />;

@@ -111,6 +111,10 @@ Set `ANTHROPIC_API_KEY` in `.env` (from https://platform.claude.com). The defaul
 
 Voice in the Ask button uses the speech recognition of the browser (Chrome, Edge and Safari send the sound to their maker for that). With `SPEECH_URL`, a Whisper-compatible server does it instead, and voice messages from WhatsApp are written down too.
 
+### Arabic
+
+Pages are written in plain English. `apps/web/src/lib/ar.json` holds the Arabic of each text, with `{}` for names and numbers, and the JSX runtime in `apps/web/src/lib/jsx` puts it in for people who read Arabic. After adding a text to a page or a message to the API, add a line to `ar.json`; without one the English is shown. Text that people wrote is marked with `dir="auto"` or `translate="no"` and stays as it is.
+
 One API server at least needs `WORKER=on`: it sends the queue and does the daily work (reminders, recurring documents, expiry).
 
 ## Phases
@@ -125,3 +129,5 @@ One API server at least needs `WORKER=on`: it sends the queue and does the daily
 8. **Go live: done.** Docker setup with HTTPS, nightly backups with a tested restore, one command for updates, opening balances from another program (suppliers, price lists, unpaid invoices and bills).
 
 Added after the module check: item variants (size, colour, thickness; each one is an item with its own SKU, price and stock), statements of customers and suppliers as PDF, sending a customer's statement, the customer's own order (LPO) kept with the sales order, a notice when the day is not closed by 11 PM, and a reminder some days before an invoice is due.
+
+Added after that: suppliers in other currencies with exchange gains and losses, changing the company currency, email replies in the inbox, enquiries from a form on the company's website, item photos, part numbers, warranty and alternatives, a board of enquiries, saved views, a customer timeline, customers who take only a part of a delivery, advances in the opening balances, a suggested van load, and Arabic on every page.

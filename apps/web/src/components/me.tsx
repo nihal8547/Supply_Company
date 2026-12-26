@@ -2,6 +2,7 @@
 import { useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
+import { locale, speak } from '@/lib/arabic';
 import { translate } from '@/lib/i18n';
 import { Button, ErrorNote, Spinner } from './ui';
 
@@ -49,7 +50,8 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     try {
       const next = await api<Me>('GET', '/auth/me');
       if (next.user.must_change_password) return router.replace('/change-password');
-      setMe(next);
+      await speak(next.user.language);
+      setMe((old) => { if (old && old.user.language !== next.user.language) location.reload(); return next; });
       setError(null);
     } catch (e) { setError(e as ApiError); }
   }, [router]);
@@ -70,7 +72,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     const allowed = new Set(me.permissions);
     const zone = me.company?.timezone;
     /** Keeps amounts and dates in order inside Arabic text. */
-    const whole = (s: string) => (me.user.language === 'ar' ? `\u2066${s}\u2069` : s);
+    const whole = (s: string, way = '\u2066') => (me.user.language === 'ar' ? `${way}${s}\u2069` : s);
     const { decimals = 2, code = '' } = me.company?.currency ?? {};
     return {
       ...me, reload, platform: me.user.is_platform_admin && !me.support, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
@@ -81,7 +83,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
         return whole(`${(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}${withCode ? ` ${currency || code}` : ''}`);
       },
       clock: (d) => whole(new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: zone }).format(new Date(d))),
-      date: (d, time) => d ? whole(new Intl.DateTimeFormat(me.user.language === 'ar' ? 'ar-QA-u-nu-latn' : 'en-GB', { dateStyle: 'medium', ...(time && { timeStyle: 'short' }), timeZone: zone }).format(new Date(d))) : '–',
+      date: (d, time) => d ? whole(new Intl.DateTimeFormat(locale(), { day: 'numeric', month: 'short', year: 'numeric', ...(time && { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }), timeZone: zone }).format(new Date(d)), '\u2067') : '–',
     };
   }, [me, reload]);
 

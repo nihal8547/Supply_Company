@@ -1,10 +1,11 @@
 'use client';
+import { locale } from '@/lib/arabic';
 import { ArrowDown, ArrowUp, Download, Printer } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { useMe } from '../me';
 import { Button, cx, Select } from '../ui';
 
-export const monthName = (m: string, long = false) => new Date(`${m.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString('en-GB', { month: long ? 'long' : 'short', year: 'numeric', timeZone: 'UTC' });
+export const monthName = (m: string, long = false) => new Date(`${m.slice(0, 7)}-01T00:00:00Z`).toLocaleDateString(locale(), { month: long ? 'long' : 'short', year: 'numeric', timeZone: 'UTC' });
 /** The last two years, latest first. `ahead` adds months that are still to come. */
 export function MonthSelect({ value, onChange, ahead = 0 }: { value: string; onChange: (m: string) => void; ahead?: number }) {
   const { today } = useMe();

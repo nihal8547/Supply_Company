@@ -16,6 +16,7 @@
     "isolatedModules": true,
     "incremental": true,
     "jsx": "react-jsx",
+    "jsxImportSource": "@/lib/jsx",
     "plugins": [
       {
         "name": "next"
