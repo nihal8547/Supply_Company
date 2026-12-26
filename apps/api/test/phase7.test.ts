@@ -74,7 +74,7 @@ beforeAll(async () => {
   await db.connect();
   root = await signIn('root@test.local', 'first-Secret-77');
   a = await newCompany(root, 'Ask Co');
-  b = await newCompany(root, 'Else Co');
+  b = await newCompany(root, 'Strange Co');
   const o = await get('/items/options');
   units = Object.fromEntries(o.units.map((u: any) => [u.name, u.id]));
   const cat = o.categories.find((c: any) => c.name === 'General').id;
