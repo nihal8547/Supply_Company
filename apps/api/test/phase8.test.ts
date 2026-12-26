@@ -27,6 +27,34 @@ beforeEach(async () => { const { RateLimiter } = await import('../dist/common/ra
 afterEach(async () => { await checkBooks(a.id); await checkReports(get); });
 afterAll(() => app?.close());
 
+describe('saving', () => {
+  const key = 'a1b2c3d4e5f6a7b8c9d0';
+  const make = (name: string, k = key) => a.owner('POST', '/customers', { name }, { 'idempotency-key': k });
+  it('makes a record once when the same save comes twice', async () => {
+    const [x, y] = await Promise.all([make('Once'), make('Once')]);
+    const done = [x, y].filter((r) => r.status === 201);
+    expect(done.length).toBeGreaterThan(0);
+    for (const r of [x, y].filter((q) => q.status !== 201)) expect(r).toMatchObject({ status: 409, body: { code: 'SAVING' } });
+    const again = await make('Once');
+    expect(again).toMatchObject({ status: 201, body: { id: done[0]!.body.id } });
+    expect((await get('/customers?q=Once')).total).toBe(1);
+    // The key belongs to one person and one address.
+    await fail(a.owner('POST', '/suppliers', { name: 'Once' }, { 'idempotency-key': key }), 409);
+    // A save that failed can be tried again with the same key.
+    await fail(make('', 'b1b2c3d4e5f6a7b8c9d0'), 400);
+    await ok(make('Second try', 'b1b2c3d4e5f6a7b8c9d0'));
+  });
+  it('does not overwrite what someone else saved in the meantime', async () => {
+    const c = (await get('/customers?q=Second try')).rows[0];
+    const seen = (await get(`/customers/${c.id}`)).updated_at;
+    await ok(a.owner('PATCH', `/customers/${c.id}`, { name: 'Second try', phone: '+974 4444 0000' }, { 'x-seen': seen }));
+    await fail(a.owner('PATCH', `/customers/${c.id}`, { name: 'Second try', notes: 'x' }, { 'x-seen': seen }), 409, /changed after you opened/);
+    expect((await get(`/customers/${c.id}`)).phone).toBeTruthy();
+    await ok(a.owner('PATCH', `/customers/${c.id}`, { name: 'Second try', notes: 'x' }, { 'x-seen': (await get(`/customers/${c.id}`)).updated_at }));
+    await fail(a.owner('PATCH', `/customers/${c.id}`, { name: 'Second try' }, { 'x-seen': "1'; DROP" }), 409);
+  });
+});
+
 describe('moving here from another program', () => {
   it('has a template for each kind of file, for those who may use it', async () => {
     for (const e of ['suppliers', 'price_lists', 'unpaid_invoices', 'unpaid_bills']) { expect((await get(`/imports/${e}/columns`)).length).toBeGreaterThan(4); expect((await a.owner('GET', `/imports/${e}/template`)).status).toBe(200); await fail(sales('GET', `/imports/${e}/columns`), 404); }

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useMe } from '@/components/me';
 import { Badge, Button, Checkbox, Confirm, Dialog, ErrorNote, Field, Input, Loading, PageHeader, Section, Select, Table, Td, Textarea, useAction, useLoad } from '@/components/ui';
+import { Unsaved } from '@/components/unsaved';
 import { api } from '@/lib/api';
 
 type Details = Record<'name' | 'name_ar' | 'cr_number' | 'tax_number' | 'email' | 'phone' | 'address' | 'logo_url', string | null>;
@@ -17,7 +18,7 @@ export default function Company() {
   const { t } = useMe();
   const { data, error, reload } = useLoad<Data>('/company');
   if (!data) return <><PageHeader title={t('Company')} /><Loading error={error} /></>;
-  return <><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><VanSettings data={data} /><Branches data={data} reload={reload} /><Taxes /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></>;
+  return <Unsaved><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><VanSettings data={data} /><Branches data={data} reload={reload} /><Taxes /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></Unsaved>;
 }
 
 function DetailsForm({ data }: { data: Data }) {

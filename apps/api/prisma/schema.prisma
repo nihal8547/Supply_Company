@@ -800,6 +800,7 @@ model companies {
   sales_order_items        sales_order_items[]
   sales_orders             sales_orders[]
   sales_targets            sales_targets[]
+  saved_requests           saved_requests[]
   sending_rules            sending_rules?
   sessions                 sessions[]
   sidebar_items            sidebar_items[]
@@ -3604,6 +3605,7 @@ model users {
   routes                                                            routes[]
   sales_orders                                                      sales_orders[]
   sales_targets                                                     sales_targets[]
+  saved_requests                                                    saved_requests[]
   sessions                                                          sessions[]
   sidebar_items                                                     sidebar_items[]
   tasks                                                             tasks[]
@@ -4061,4 +4063,20 @@ model ai_turns {
 
   @@unique([company_id, id])
   @@index([company_id, chat_id, created_at], map: "ai_turns_chat")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model saved_requests {
+  company_id String    @db.Uuid
+  user_id    String    @db.Uuid
+  key        String
+  path       String
+  answer     Json?
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  companies  companies @relation(fields: [company_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@id([company_id, user_id, key])
+  @@index([company_id, created_at], map: "saved_requests_age")
 }

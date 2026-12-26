@@ -33,13 +33,15 @@ export class AccessGuard implements CanActivate {
     const unsafe = UNSAFE.has(req.method);
     const ip = req.ip ?? 'unknown';
     if (access.kind === 'machine') { await this.limiter.hit('machine', 6000, 60); return true; }
-    await this.limiter.hit(`ip:${ip}`, 600, 60);
+    // One address can be a whole office, so it gets plenty. Whoever is not signed in gets far less.
+    await this.limiter.hit(`ip:${ip}`, 3000, 60);
+    const stranger = () => this.limiter.hit(`stranger:${ip}`, 300, 60);
     if (unsafe) this.checkOrigin(req);
-    if (access.kind === 'public') return true;
+    if (access.kind === 'public') { await stranger(); return true; }
 
     const token = this.sessions.tokenFrom(req);
     const found = token ? await this.sessions.find(token, ip) : null;
-    if (!found) throw new UnauthorizedException('Please sign in');
+    if (!found) { await stranger(); throw new UnauthorizedException('Please sign in'); }
     const { identity, companyId, companyActive } = found;
     req.identity = identity;
 

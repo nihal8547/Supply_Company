@@ -1,5 +1,5 @@
 import { Controller, Get, Module } from '@nestjs/common';
-import { APP_FILTER, APP_GUARD, NestFactory } from '@nestjs/core';
+import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
 import { json } from 'express';
@@ -60,6 +60,7 @@ import { ExportsController } from './settings/exports.controller.js';
 import { TrashController } from './settings/trash.controller.js';
 import { ErrorFilter } from './common/http.js';
 import { RateLimiter } from './common/rate-limit.js';
+import { SafeSaves } from './common/saves.js';
 import { config } from './config.js';
 import { Db } from './db.js';
 import { PlatformController } from './platform/platform.controller.js';
@@ -84,7 +85,7 @@ class HealthController {
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
     WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, AgentsController, AgentActivityController],
-  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, Gateway, Messages, Inbound, Inside, Engine, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, Gateway, Messages, Inbound, Inside, Engine, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 

@@ -192,7 +192,7 @@ describe('sign in', () => {
   it('limits sign-in attempts and requests', async () => {
     const c = client();
     let last = 0;
-    for (let i = 0; i < 21; i++) last = (await c('POST', '/auth/login', { email: `n${i}@x.test`, password: 'x' })).status;
+    for (let i = 0; i < 101; i++) last = (await c('POST', '/auth/login', { email: `n${i}@x.test`, password: 'x' })).status;
     expect(last).toBe(429);
     const u = await addUser(a.owner, 'Storekeeper', 'store@alpha.test');
     const codes = await Promise.all(Array.from({ length: 70 }, () => u.call('PATCH', '/auth/profile', { language: 'en' })));

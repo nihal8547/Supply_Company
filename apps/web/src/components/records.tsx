@@ -5,6 +5,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
 import { FilterButton, FilterChips, sorting, useList, type Filter, type SortKey } from './filters';
 import { useMe } from './me';
+import { Unsaved } from './unsaved';
 import { ariaSort, Button, Confirm, cx, Empty, ErrorNote, Loading, Menu, Pager, primaryLink, SortHead, Td, thead, useAction, useLoad } from './ui';
 
 export interface Column<T> { head: string; cell: (r: T) => ReactNode; end?: boolean; /** The server's name of the column, when it can be sorted by. */ sort?: string }
@@ -127,5 +128,5 @@ function BulkBar<T extends { id: string }>({ rows, actions, name, onClear, onDon
 
 /** Forms of records: labels on the left, save bar at the bottom. */
 export function FormPage({ title, back, children }: { title: string; back: string; children: ReactNode }) {
-  return <div className="flex min-h-full flex-col"><header className="flex min-h-15 items-center gap-3 border-b border-line px-5 py-2.5"><h1 className="me-auto text-lg font-semibold">{title}</h1><Link href={back} aria-label="Close" className="rounded-md p-1.5 text-muted hover:bg-side hover:text-ink"><X size={19} /></Link></header><div className="form-rows flex flex-1 flex-col p-5 [&>form]:flex [&>form]:flex-1 [&>form]:flex-col [&_.form-foot]:mt-auto">{children}</div></div>;
+  return <Unsaved className="flex min-h-full flex-col"><header className="flex min-h-15 items-center gap-3 border-b border-line px-5 py-2.5"><h1 className="me-auto text-lg font-semibold">{title}</h1><Link href={back} aria-label="Close" className="rounded-md p-1.5 text-muted hover:bg-side hover:text-ink"><X size={19} /></Link></header><div className="form-rows flex flex-1 flex-col p-5 [&>form]:flex [&>form]:flex-1 [&>form]:flex-col [&_.form-foot]:mt-auto">{children}</div></Unsaved>;
 }

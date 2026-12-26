@@ -135,6 +135,7 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       await tx.agent_runs.updateMany({ where: { status: 'running', created_at: { lt: addDays(now, -1) } }, data: { status: 'failed', error: 'Stopped before it was finished', finished_at: now } });
       await tx.agent_actions.updateMany({ where: { status: 'working', updated_at: { lt: addDays(now, -1) } }, data: { status: 'proposed', decided_by: null, decided_at: null } });
       await tx.agent_actions.updateMany({ where: { status: 'proposed', created_at: { lt: addDays(now, -14) } }, data: { status: 'dismissed' } });
+      await tx.saved_requests.deleteMany({ where: { created_at: { lt: addDays(now, -1) } } });
       await tx.job_runs.deleteMany({ where: { ran_on: { lt: addDays(day, -60) } } });
     });
   }

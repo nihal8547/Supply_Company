@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useMe } from '@/components/me';
 import { Button, ErrorNote, Field, Input, Loading, PageHeader, Select, Textarea, useAction, useLoad } from '@/components/ui';
+import { Unsaved } from '@/components/unsaved';
 import { api } from '@/lib/api';
 
 interface Texts { document_language: 'en' | 'ar'; paper_size: string; quotation_terms: string | null; invoice_terms: string | null; document_footer: string | null; quotation_valid_days: number }
@@ -9,7 +10,7 @@ const PAPERS = [['A4', '210 × 297'], ['A3', '297 × 420'], ['A5', '148 × 210']
 export default function Templates() {
   const { t } = useMe();
   const { data, error } = useLoad<Texts>('/company/templates');
-  return <><PageHeader title={t('Templates')} />{data ? <Form start={data} /> : <Loading error={error} />}</>;
+  return <><PageHeader title={t('Templates')} />{data ? <Unsaved><Form start={data} /></Unsaved> : <Loading error={error} />}</>;
 }
 function Form({ start }: { start: Texts }) {
   const { t, can, reload } = useMe();

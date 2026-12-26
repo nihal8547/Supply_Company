@@ -26,7 +26,7 @@ export class AuthController {
   async login(@Body(new Zod(login)) body: z.infer<typeof login>, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const ip = req.ip ?? 'unknown';
     const email = body.email.toLowerCase();
-    await this.limiter.hit(`login:ip:${ip}`, 20, 300);
+    await this.limiter.hit(`login:ip:${ip}`, 100, 300);
     await this.limiter.hit(`login:email:${createHash('sha256').update(email).digest('hex')}`, 10, 300);
 
     const user = await this.db.platform((tx) => tx.users.findFirst({ where: { email: { equals: email, mode: 'insensitive' }, deleted_at: null }, include: { companies: true } }));
