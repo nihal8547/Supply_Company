@@ -14,8 +14,8 @@ const BOLD = require.resolve(`${FONT}/600SemiBold/IBMPlexSansArabic_600SemiBold.
 const bidi = bidiFactory();
 
 const WORDS = {
-  en: { exchange_difference: 'Exchange difference', statement: 'Statement', period: 'Period', opening: 'Balance before', closing: 'Balance', document: 'Document', invoiced: 'Invoiced', receivedCol: 'Received', billed: 'Billed', paidCol: 'Paid', running: 'Balance', payment: 'Payment', bill: 'Bill', refund: 'Refund', salesperson: 'Salesperson', quotation: 'Quotation', sales_order: 'Sales Order', invoice: 'Invoice', purchase_order: 'Purchase Order', delivery_note: 'Delivery Note', receipt: 'Payment Receipt', payment_voucher: 'Payment Voucher', credit_note: 'Credit Note', supplier_credit: 'Supplier Credit', from_payer: 'Received from', method: 'Paid by', cash: 'Cash', cheque: 'Cheque', bank: 'Bank transfer', card: 'Card', chequeNo: 'Cheque no.', chequeDate: 'Cheque date', received: 'Amount received', given: 'Amount paid', forDocs: 'Used for', docTotal: 'Document total', unused: 'Kept as credit', refunded: 'Given back', source: 'For', reason: 'Reason', expected: 'Expected on', from: 'Ship to', batch: 'Batch', expiry: 'Expiry', signed: 'Received by', signature: 'Signature', supplier: 'Supplier', number: 'Number', date: 'Date', valid: 'Valid until', due: 'Due date', reference: 'Your reference', to: 'To', item: 'Item', qty: 'Qty', price: 'Price', discount: 'Disc. %', amount: 'Amount', subtotal: 'Subtotal', less: 'Discount', tax: 'Tax', total: 'Total', paid: 'Paid', balance: 'Balance due', notes: 'Notes', terms: 'Terms', cr: 'CR', taxNo: 'Tax no.', page: 'Page', draft: 'DRAFT', void: 'VOID' },
-  ar: { exchange_difference: 'فرق سعر الصرف', statement: 'كشف حساب', period: 'الفترة', opening: 'الرصيد السابق', closing: 'الرصيد', document: 'المستند', invoiced: 'المفوتر', receivedCol: 'المستلم', billed: 'المفوتر', paidCol: 'المدفوع', running: 'الرصيد', payment: 'دفعة', bill: 'فاتورة مورد', refund: 'مبلغ معاد', salesperson: 'مندوب المبيعات', quotation: 'عرض سعر', sales_order: 'أمر بيع', invoice: 'فاتورة', purchase_order: 'أمر شراء', delivery_note: 'إشعار تسليم', receipt: 'سند قبض', payment_voucher: 'سند صرف', credit_note: 'إشعار دائن', supplier_credit: 'إشعار مدين للمورد', from_payer: 'استلمنا من', method: 'طريقة الدفع', cash: 'نقدا', cheque: 'شيك', bank: 'تحويل بنكي', card: 'بطاقة', chequeNo: 'رقم الشيك', chequeDate: 'تاريخ الشيك', received: 'المبلغ المستلم', given: 'المبلغ المدفوع', forDocs: 'مقابل', docTotal: 'إجمالي المستند', unused: 'رصيد دائن', refunded: 'المبلغ المعاد', source: 'مقابل', reason: 'السبب', expected: 'التاريخ المتوقع', from: 'التسليم إلى', batch: 'التشغيلة', expiry: 'الانتهاء', signed: 'استلمها', signature: 'التوقيع', supplier: 'المورد', number: 'الرقم', date: 'التاريخ', valid: 'صالح حتى', due: 'تاريخ الاستحقاق', reference: 'مرجعكم', to: 'إلى', item: 'الصنف', qty: 'الكمية', price: 'السعر', discount: 'خصم %', amount: 'المبلغ', subtotal: 'المجموع الفرعي', less: 'الخصم', tax: 'الضريبة', total: 'الإجمالي', paid: 'المدفوع', balance: 'المبلغ المستحق', notes: 'ملاحظات', terms: 'الشروط', cr: 'س.ت', taxNo: 'الرقم الضريبي', page: 'صفحة', draft: 'مسودة', void: 'ملغاة' },
+  en: { partNo: 'Part no.', warranty: 'Warranty', months: 'months', exchange_difference: 'Exchange difference', statement: 'Statement', period: 'Period', opening: 'Balance before', closing: 'Balance', document: 'Document', invoiced: 'Invoiced', receivedCol: 'Received', billed: 'Billed', paidCol: 'Paid', running: 'Balance', payment: 'Payment', bill: 'Bill', refund: 'Refund', salesperson: 'Salesperson', quotation: 'Quotation', sales_order: 'Sales Order', invoice: 'Invoice', purchase_order: 'Purchase Order', delivery_note: 'Delivery Note', receipt: 'Payment Receipt', payment_voucher: 'Payment Voucher', credit_note: 'Credit Note', supplier_credit: 'Supplier Credit', from_payer: 'Received from', method: 'Paid by', cash: 'Cash', cheque: 'Cheque', bank: 'Bank transfer', card: 'Card', chequeNo: 'Cheque no.', chequeDate: 'Cheque date', received: 'Amount received', given: 'Amount paid', forDocs: 'Used for', docTotal: 'Document total', unused: 'Kept as credit', refunded: 'Given back', source: 'For', reason: 'Reason', expected: 'Expected on', from: 'Ship to', batch: 'Batch', expiry: 'Expiry', signed: 'Received by', signature: 'Signature', supplier: 'Supplier', number: 'Number', date: 'Date', valid: 'Valid until', due: 'Due date', reference: 'Your reference', to: 'To', item: 'Item', qty: 'Qty', price: 'Price', discount: 'Disc. %', amount: 'Amount', subtotal: 'Subtotal', less: 'Discount', tax: 'Tax', total: 'Total', paid: 'Paid', balance: 'Balance due', notes: 'Notes', terms: 'Terms', cr: 'CR', taxNo: 'Tax no.', page: 'Page', draft: 'DRAFT', void: 'VOID' },
+  ar: { partNo: 'رقم القطعة', warranty: 'الضمان', months: 'شهر', exchange_difference: 'فرق سعر الصرف', statement: 'كشف حساب', period: 'الفترة', opening: 'الرصيد السابق', closing: 'الرصيد', document: 'المستند', invoiced: 'المفوتر', receivedCol: 'المستلم', billed: 'المفوتر', paidCol: 'المدفوع', running: 'الرصيد', payment: 'دفعة', bill: 'فاتورة مورد', refund: 'مبلغ معاد', salesperson: 'مندوب المبيعات', quotation: 'عرض سعر', sales_order: 'أمر بيع', invoice: 'فاتورة', purchase_order: 'أمر شراء', delivery_note: 'إشعار تسليم', receipt: 'سند قبض', payment_voucher: 'سند صرف', credit_note: 'إشعار دائن', supplier_credit: 'إشعار مدين للمورد', from_payer: 'استلمنا من', method: 'طريقة الدفع', cash: 'نقدا', cheque: 'شيك', bank: 'تحويل بنكي', card: 'بطاقة', chequeNo: 'رقم الشيك', chequeDate: 'تاريخ الشيك', received: 'المبلغ المستلم', given: 'المبلغ المدفوع', forDocs: 'مقابل', docTotal: 'إجمالي المستند', unused: 'رصيد دائن', refunded: 'المبلغ المعاد', source: 'مقابل', reason: 'السبب', expected: 'التاريخ المتوقع', from: 'التسليم إلى', batch: 'التشغيلة', expiry: 'الانتهاء', signed: 'استلمها', signature: 'التوقيع', supplier: 'المورد', number: 'الرقم', date: 'التاريخ', valid: 'صالح حتى', due: 'تاريخ الاستحقاق', reference: 'مرجعكم', to: 'إلى', item: 'الصنف', qty: 'الكمية', price: 'السعر', discount: 'خصم %', amount: 'المبلغ', subtotal: 'المجموع الفرعي', less: 'الخصم', tax: 'الضريبة', total: 'الإجمالي', paid: 'المدفوع', balance: 'المبلغ المستحق', notes: 'ملاحظات', terms: 'الشروط', cr: 'س.ت', taxNo: 'الرقم الضريبي', page: 'صفحة', draft: 'مسودة', void: 'ملغاة' },
 };
 export const PAPER = ['A3', 'A4', 'A5', 'B2', 'B4', 'B5'] as const;
 export type Paper = (typeof PAPER)[number];
@@ -24,13 +24,10 @@ export interface PdfInput {
   type: PdfType; timezone: string; paper: Paper; lang: 'en' | 'ar'; color: string; decimals: number; currency: string; footer: string | null;
   company: { name: string; name_ar: string | null; address: string | null; phone: string | null; email: string | null; cr_number: string | null; tax_number: string | null };
   logo?: Buffer | null;
+  /** By item, where the company wants them on its quotations. */
+  photos?: Map<string, Buffer>;
   doc: any;
 }
-/** Whether a picture can be put in a PDF. One that cannot would stop every document it belongs on. */
-export function drawable(content: Buffer) {
-  try { new PDFDocument({ size: 'A4' }).image(content, 0, 0, { fit: [10, 10] }); return true; } catch { return false; }
-}
-
 /** Draws a document as PDF, on the paper the company chose. Mixed Arabic and English text is put in reading order line by line. */
 export function documentPdf(p: PdfInput): Promise<Buffer> {
   const w = WORDS[p.lang];
@@ -147,12 +144,17 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   lines.forEach((l: any, i: number) => {
     const title = account ? (l.opening ? w.opening : `${w[l.kind as 'invoice']} ${l.number}`) : voucher ? l.number : rtl && l.name_ar ? l.name_ar : l.description;
     pdf.font('r').fontSize(9);
-    room(wrap(title, cols[1]![1] - 8).length * 13 + 22, head);
+    const photo = p.photos?.get(l.item_id);
+    const beside = photo ? 46 : 0; // the photo stands before the name
+    const under = [l.sku, l.part_number && `${w.partNo} ${l.part_number}`, l.warranty_months && `${w.warranty}: ${l.warranty_months} ${w.months}`].filter(Boolean).join('  ·  ');
+    room(Math.max(wrap(title, cols[1]![1] - 8 - beside).length * 13 + 22, photo ? 50 : 0), head);
+    const top = y;
     const sum = (v: unknown) => (Number(v) ? money(v) : '');
     const cells = account ? [l.opening ? '' : date(l.date), title, sum(l.debit ?? 0), sum(l.credit ?? 0), money(l.balance)] : voucher ? [String(i + 1), title, date(l.doc_date), money(l.total), money(l.amount)] : note ? [String(i + 1), title, ...(batches ? [l.batches.map((b: any) => b.batch_number).join('\n'), l.batches.map((b: any) => (b.expires_on ? date(b.expires_on) : '-')).join('\n')] : []), `${Number(l.quantity)} ${l.unit}`] : [String(i + 1), title, `${Number(l.quantity)} ${l.unit}`, money(l.unit_price), ...(discounts ? [String(Number(l.discount_percent))] : []), money(l.line_total)];
-    let h = row(cells);
-    if (l.sku) h += text(l.sku, side(L + 24, cols[1]![1] - 8), y + h, cols[1]![1] - 8, { size: 7.5, color: MUTED });
-    y += h + 5;
+    let h = row(photo ? cells.map((c, k) => (k === 1 ? '' : c)) : cells);
+    if (photo) { pdf.image(photo, side(L + 24, 38), top, { fit: [38, 38], align: 'center', valign: 'center' }); h = Math.max(h, text(title, side(L + 24 + beside, cols[1]![1] - 8 - beside), y, cols[1]![1] - 8 - beside)); }
+    if (under) h += text(under, side(L + 24 + beside, cols[1]![1] - 8 - beside), y + h, cols[1]![1] - 8 - beside, { size: 7.5, color: MUTED });
+    y += Math.max(h, photo ? 40 : 0) + 5;
     pdf.moveTo(L, y).lineTo(R, y).lineWidth(0.5).strokeColor('#e3e7ec').stroke();
     y += 6;
   });
@@ -195,6 +197,12 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   return done;
 }
 
+/** Photos of the first items only: every one makes the file that goes to the customer larger. */
+async function photosOf(tx: Tx, lines: { item_id: string | null }[]) {
+  const ids = [...new Set(lines.flatMap((l) => l.item_id ?? []))].slice(0, 60);
+  const rows = await tx.attachments.findMany({ where: { entity_type: 'item', file_name: 'photo', entity_id: { in: ids }, deleted_at: null }, select: { entity_id: true, content: true } });
+  return new Map(rows.flatMap((r) => (r.content ? [[r.entity_id!, Buffer.from(r.content)] as const] : [])));
+}
 /** Loads a document inside its company and draws it. The one way every PDF is made. */
 export async function drawPdf(db: Db, me: Ctx, type: PdfType, lang: 'en' | 'ar' | undefined, load: (tx: Tx) => Promise<any>) {
   const branding = await db.platform((tx) => tx.platform_settings.findUniqueOrThrow({ where: { id: 1 } }));
@@ -203,7 +211,7 @@ export async function drawPdf(db: Db, me: Ctx, type: PdfType, lang: 'en' | 'ar' 
     const doc = agreed(await load(tx), s.currency);
     const currency = doc.currency ?? s.currency;
     const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: currency } });
-    return { type, timezone: s.timezone, paper: s.paper_size as Paper, lang: lang ?? ((doc.customer.document_language ?? s.document_language) as 'en' | 'ar'), decimals, doc, currency, footer: s.document_footer, color: branding.primary_color, company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId } }), logo: await companyLogo(tx, me.companyId).then((f) => f?.content && Buffer.from(f.content)) };
+    return { type, timezone: s.timezone, paper: s.paper_size as Paper, lang: lang ?? ((doc.customer.document_language ?? s.document_language) as 'en' | 'ar'), decimals, doc, currency, footer: s.document_footer, color: branding.primary_color, company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId } }), photos: type === 'quotation' && s.quotation_photos ? await photosOf(tx, doc.lines) : undefined, logo: await companyLogo(tx, me.companyId).then((f) => f?.content && Buffer.from(f.content)) };
   });
   return { file: await documentPdf(input), name: `${type === 'statement' ? 'Statement-' : ''}${input.doc.number.replace(/[^\w.-]/g, '_')}.pdf` };
 }

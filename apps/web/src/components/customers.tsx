@@ -10,6 +10,7 @@ import { useMe } from './me';
 import { StatementTab } from './statement';
 import { FormPage } from './records';
 import { place } from './sales/deliveries';
+import { Timeline } from './timeline';
 import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, Field, Input, Loading, Menu, RecordHeader, Section, Select, Table, Tabs, Td, Textarea, useAction, useLoad, words, linkButton, FormFoot } from './ui';
 
 interface Contact { name: string; designation: string | null; email: string | null; phone: string | null; whatsapp: string | null; is_primary: boolean }
@@ -20,7 +21,7 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
   const { t, can, money } = useMe();
   const router = useRouter();
   const { data: c, error } = useLoad<Full>(`/customers/${id}`);
-  const [tab, setTab] = useState<'overview' | 'statement'>('overview');
+  const [tab, setTab] = useState<'overview' | 'timeline' | 'statement'>('overview');
   const [remove, setRemove] = useState(false);
   const { run, busy, error: failed } = useAction();
   if (!c) return <Loading error={error} />;
@@ -38,8 +39,8 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
         <Fact label="Owes now">{money(c.credit.net, true)}</Fact><Fact label="Overdue"><span className={cx(Number(c.credit.overdue) > 0 && 'text-red-700')}>{money(c.credit.overdue, true)}</span></Fact><Fact label="Approved orders not invoiced">{money(c.credit.ordered, true)}</Fact>
         <Fact label="Credit left">{c.credit.left != null ? <span className={cx(Number(c.credit.left) < 0 && 'text-red-700')}>{money(c.credit.left, true)}</span> : 'No credit given'}</Fact>
       </dl>
-      {can('invoices:view') && <Tabs value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['statement', 'Statement']]} />}
-      {tab === 'statement' ? <StatementTab side="customers" id={id} /> : <>
+      <Tabs value={tab} onChange={setTab} tabs={[['overview', 'Overview'], ['timeline', 'Timeline'], ...(can('invoices:view') ? [['statement', 'Statement'] as ['statement', string]] : [])]} />
+      {tab === 'statement' ? <StatementTab side="customers" id={id} /> : tab === 'timeline' ? <Timeline id={id} /> : <>
         <dl className="grid gap-x-8 gap-y-4 border-b border-line px-5 py-6 sm:grid-cols-2 xl:grid-cols-3">
           <Fact label="Code">{c.code}</Fact><Fact label={t('Status')}><Badge tone={c.is_active ? 'green' : 'gray'}>{c.is_active ? 'Active' : 'Inactive'}</Badge></Fact><Fact label="Name in Arabic">{c.name_ar && <span dir="rtl">{c.name_ar}</span>}</Fact>
           <Fact label={t('Phone')}>{c.phone && <a dir="ltr" className="text-brand" href={`tel:${c.phone}`}>{c.phone}</a>}</Fact><Fact label="WhatsApp">{c.whatsapp && <span dir="ltr">{c.whatsapp}</span>}</Fact><Fact label={t('Email')}>{c.email && <a className="text-brand" href={`mailto:${c.email}`}>{c.email}</a>}</Fact>

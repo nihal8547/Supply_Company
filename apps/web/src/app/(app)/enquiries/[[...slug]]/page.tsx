@@ -8,7 +8,8 @@ import { useMe } from '@/components/me';
 import { Picker } from '@/components/picker';
 import { FormPage, Records } from '@/components/records';
 import { Reason } from '@/components/sales/detail';
-import { Button, Confirm, ErrorNote, Fact, Field, Input, Loading, Menu, RecordHeader, Section, Select, Status, Table, Td, Textarea, useAction, useLoad, words, linkButton, primaryLink, FormFoot } from '@/components/ui';
+import { ItemScan } from '@/components/stock/parts';
+import { Button, Confirm, cx, ErrorNote, Fact, Field, Input, Loading, Menu, RecordHeader, Section, Select, Status, Table, Td, Textarea, useAction, useLoad, words, linkButton, primaryLink, FormFoot } from '@/components/ui';
 import { api } from '@/lib/api';
 import { unitsOf, type Customer, type Item, type Named } from '@/lib/types';
 
@@ -24,7 +25,34 @@ export default function Enquiries() {
     columns={[{ head: 'Number', sort: 'number', cell: (r) => r.number }, { head: 'Subject', sort: 'subject', cell: (r) => <span className="block max-w-80 truncate">{r.subject}</span> }, { head: 'From', cell: who }, { head: 'Status', sort: 'status', cell: (r) => <Status value={r.status} /> }, { head: 'Handled by', sort: 'assignee', cell: (r) => r.assignee }, { head: 'Received', sort: 'created_at', cell: (r) => date(r.created_at) }]}
     line={(r) => ({ title: r.subject, sub: `${who(r)} · ${date(r.created_at)}`, subEnd: <Status value={r.status} /> })} filter={{ name: 'status', options: STATUSES.map((s) => [s, words(s)]) }}
     filters={[{ name: 'source', label: 'Came by', options: SOURCES.map((s) => [s, s === 'manual' ? 'Other' : words(s)]) }, { name: 'assigned_to', label: 'Handled by', from: { path: '/enquiries/assignees' } }, { name: 'from', label: 'From date', date: true }, { name: 'to', label: 'To date', date: true }]}
-    detail={(id, changed) => <Detail id={id} changed={changed} />} form={(id) => <Load key={id} id={id} />} empty="Write down what a customer asks for, then turn it into a quotation." />;
+    board={(args) => <Board args={args} />} detail={(id, changed) => <Detail id={id} changed={changed} />} form={(id) => <Load key={id} id={id} />} empty="Write down what a customer asks for, then turn it into a quotation." />;
+}
+interface Card { id: string; number: string; subject: string; contact_name: string | null; customer: string | null; assignee: string | null; source: string; status: string; created_at: string; items: number }
+/** Enquiries by step. A card is dragged to the next step, or moved with its menu on a phone. */
+function Board({ args }: { args: string }) {
+  const { t, can, date } = useMe();
+  const { data, error, reload } = useLoad<{ columns: { status: string; total: number; rows: Card[] }[] }>(`/enquiries/board?${args}`);
+  const [over, setOver] = useState<string | null>(null);
+  const [lost, setLost] = useState<string | null>(null);
+  const { run, error: failed } = useAction();
+  if (!data) return <Loading error={error} />;
+  const move = async (id: string, status: string, lost_reason?: string) => { await api('POST', `/enquiries/${id}/status`, { status, ...(lost_reason && { lost_reason }) }); await reload(); };
+  const to = (id: string, from: string, status: string) => { if (from === status) return; if (status === 'lost') setLost(id); else void run(() => move(id, status)); };
+  return <div className="border-t border-line">
+    {failed && <div className="p-5 pb-0"><ErrorNote error={failed} /></div>}
+    <div className="flex snap-x gap-3 overflow-x-auto p-5">{data.columns.map((c) => <section key={c.status} aria-label={words(c.status)} className={cx('w-72 shrink-0 snap-start rounded-md border p-2', over === c.status ? 'border-brand bg-brand-soft' : 'border-line bg-side')}
+      onDragOver={(e) => { if (can('enquiries:edit')) { e.preventDefault(); setOver(c.status); } }} onDragLeave={() => setOver(null)} onDrop={(e) => { e.preventDefault(); setOver(null); const [id, from] = e.dataTransfer.getData('text/plain').split(' '); if (id && from) to(id, from, c.status); }}>
+      <h2 className="flex items-center justify-between px-2 pt-1 pb-2 font-semibold">{t(words(c.status))}<span className="text-muted tabular-nums">{c.total}</span></h2>
+      <ul className="space-y-2">{c.rows.map((r) => <li key={r.id} draggable={can('enquiries:edit')} onDragStart={(e) => { e.dataTransfer.setData('text/plain', `${r.id} ${r.status}`); e.dataTransfer.effectAllowed = 'move'; }} className="rounded-md border border-line bg-white p-3">
+        <Link href={`/enquiries/${r.id}`} className="line-clamp-2 font-medium break-words hover:text-brand">{r.subject}</Link>
+        <p className="mt-1 truncate text-[13px] text-muted">{r.customer ?? r.contact_name ?? '–'}</p>
+        <div className="mt-2 flex items-center justify-between gap-2 text-xs text-muted"><span className="truncate">{date(r.created_at)}{r.assignee && ` · ${r.assignee}`}</span>
+          {can('enquiries:edit') && <select aria-label={`${t('Status')} ${r.number}`} className="shrink-0 rounded border border-line bg-white px-1 py-0.5 text-ink" value={r.status} onChange={(e) => to(r.id, r.status, e.target.value)}>{STATUSES.map((s) => <option key={s} value={s}>{t(words(s))}</option>)}</select>}</div>
+      </li>)}</ul>
+      {c.total > c.rows.length && <Link href={`/enquiries?status=${c.status}`} className="block px-2 pt-2 text-brand hover:underline">{t('Show all')} ({c.total})</Link>}
+    </section>)}</div>
+    {lost && <Reason title="Why was it lost?" action="Mark as lost" onClose={() => setLost(null)} onSave={(r) => move(lost, 'lost', r)} />}
+  </div>;
 }
 function Detail({ id, changed }: { id: string; changed: () => void }) {
   const { t, can, date } = useMe();
@@ -85,6 +113,7 @@ function Form({ id, e, preset }: { id: string | null; e: Full | null; preset: Na
             {l.item_id ? <Select aria-label={`Unit ${i + 1}`} value={l.unit_id ?? ''} onChange={(x) => change(i, { unit_id: x.target.value })}>{l.units.map((u) => <option key={u.id} value={u.id}>{u.symbol}</option>)}</Select> : <span />}
             <Button variant="quiet" aria-label={`Remove item ${i + 1}`} onClick={() => setLines(lines.filter((_, k) => k !== i))}><Trash2 size={16} /></Button>
           </div>)}
+          <ItemScan onItem={(s) => { const same = lines.findIndex((l) => l.item_id === s.item.id && l.unit_id === s.unit_id); if (same >= 0) change(same, { quantity: String((Number(lines[same]!.quantity) || 0) + 1) }); else setLines([...lines, { item_id: s.item.id, name: s.item.name, units: unitsOf(s.item), unit_id: s.unit_id, description: s.item.name, quantity: '1' }]); }} />
           <div className="flex flex-wrap gap-2"><div className="w-80"><Picker<Item> aria-label="Add an item" placeholder="Add an item from your list" path="/items?active=true" value={null} detail={(i) => i.sku} onChange={(i) => { if (i) setLines([...lines, { item_id: i.id, name: i.name, units: unitsOf(i), unit_id: i.base_unit_id, description: i.name, quantity: '1' }]); }} /></div><Button onClick={() => setLines([...lines, { item_id: null, name: '', units: [], unit_id: null, description: '', quantity: '1' }])}><Plus size={16} />Write another item</Button></div>
         </div>
         <ErrorNote error={error} />

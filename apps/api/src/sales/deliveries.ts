@@ -6,9 +6,9 @@ import { audit } from '../common/audit.js';
 import { columns, optionalText, page, sorted, text } from '../common/http.js';
 import { history, letterhead, link, related, settings } from '../common/links.js';
 import { nextNumber } from '../common/numbers.js';
+import { picture } from '../common/picture.js';
 import { contains, day, inBranch, today, visible } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
-import { drawable } from './pdf.js';
 import { base, issue, undo, warehouseFor, type StockLine } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
 import { post, reverse } from '../ledger/ledger.js';
@@ -22,20 +22,6 @@ export const deliveryInput = z.strictObject({
 export type DeliveryInput = z.infer<typeof deliveryInput>;
 export const deliveryList = page.extend({ status: z.string().max(30).optional(), customer_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 
-const START: Record<string, (b: Buffer) => boolean> = {
-  'image/png': (b) => b.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])),
-  'image/jpeg': (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff,
-};
-/** A small PNG can unpack into gigabytes, so its measurements are read before anything opens it. */
-const huge = (mime: string, b: Buffer) => mime === 'image/png' && (b.length < 24 || b.readUInt32BE(16) * b.readUInt32BE(20) > 8_000_000);
-/** A picture sent by the browser. The content is checked, not only what it says it is. */
-export const picture = (kb: number) =>
-  z.string().max(Math.ceil((kb * 1024 * 4) / 3) + 100, `At most ${kb} KB`).transform((v, c) => {
-    const m = /^data:(image\/png|image\/jpeg);base64,([A-Za-z0-9+/]+=*)$/.exec(v);
-    const content = m && Buffer.from(m[2]!, 'base64');
-    if (!m || !content || !START[m[1]!]!(content) || huge(m[1]!, content) || !drawable(content)) { c.addIssue({ code: 'custom', message: 'Not a PNG or JPEG picture of a normal size' }); return z.NEVER; }
-    return { mime: m[1]!, content };
-  });
 export const signInput = z.strictObject({
   received_by: text(120), signature: picture(150), photo: picture(500).nullish(),
   latitude: z.number().min(-90).max(90).nullish(), longitude: z.number().min(-180).max(180).nullish(),
@@ -70,7 +56,7 @@ export class DeliveryNotes {
   one(me: Ctx, id: string) { return this.db.tenant(me.companyId, async (tx) => ({ ...(await this.full(tx, me, id)), company: await letterhead(tx, me) })); }
   async full(tx: Tx, me: Ctx, id: string) {
     const n = await this.load(tx, me, id);
-    const lines = await tx.delivery_note_items.findMany({ where: { delivery_note_id: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { name: true, name_ar: true, sku: true } }, batches: true } });
+    const lines = await tx.delivery_note_items.findMany({ where: { delivery_note_id: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { name: true, name_ar: true, sku: true, part_number: true, warranty_months: true } }, batches: true } });
     // Which batches really left, per line.
     const left = await tx.stock_movements.findMany({ where: { source_type: 'delivery_note', source_id: id, quantity: { lt: 0 }, batch_id: { not: null } }, include: { batches: true } });
     const c = await tx.customers.findUniqueOrThrow({ where: { id: n.customer_id }, include: { addresses: { where: { is_default: true }, take: 1 } } });
@@ -81,7 +67,7 @@ export class DeliveryNotes {
       ...n, customer: { id: c.id, name: c.name, name_ar: c.name_ar, phone: c.phone, email: c.email, tax_number: c.tax_number, address: c.addresses[0]?.line1 ?? null, document_language: c.document_language }, warehouse: w.name,
       invoice: me.permissions.has('invoices:view') ? invoice : null, invoiced: !!invoice, has_signature: files.some((f) => f.file_name === 'signature'), has_photo: files.some((f) => f.file_name === 'photo'),
       lines: lines.map(({ units, items, batches, ...l }) => ({
-        ...l, unit: units?.symbol ?? '', description: items.name, name_ar: items.name_ar, sku: items.sku,
+        ...l, unit: units?.symbol ?? '', description: items.name, name_ar: items.name_ar, sku: items.sku, part_number: items.part_number, warranty_months: items.warranty_months,
         batches: left.filter((m) => m.source_line === l.id).map((m) => ({ batch_number: m.batches!.batch_number, expires_on: m.batches!.expires_on, quantity: m.quantity.neg() })).concat(n.status === 'draft' && batches ? [{ batch_number: batches.batch_number, expires_on: batches.expires_on, quantity: l.quantity.mul(l.unit_factor) }] : []),
       })),
       related: await related(tx, me, 'delivery_note', id), history: await history(tx, 'delivery_note', id),

@@ -9,7 +9,7 @@ import { today } from '../common/scope.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { Db, Prisma } from '../db.js';
 import { amount } from '../purchases/costing.js';
-import { picture } from '../sales/deliveries.js';
+import { picture } from '../common/picture.js';
 import { PAPER } from '../sales/pdf.js';
 import { credits } from '../accounts/settle.js';
 import { holdLedger, openDay, post } from '../ledger/ledger.js';
@@ -26,7 +26,7 @@ const settings = z.strictObject({
   location_retention_days: z.int().min(1).max(365), location_interval_seconds: z.int().min(10).max(600),
   van_offline_credit_limit: amount,
 }).partial();
-const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), paper_size: z.enum(PAPER), quotation_terms: optionalText(5000), invoice_terms: optionalText(5000), document_footer: optionalText(160), quotation_valid_days: z.int().min(1).max(365) }).partial();
+const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), paper_size: z.enum(PAPER), quotation_terms: optionalText(5000), invoice_terms: optionalText(5000), document_footer: optionalText(160), quotation_valid_days: z.int().min(1).max(365), quotation_photos: z.boolean() }).partial();
 const taxRate = z.strictObject({ name: text(60), percent: z.string().regex(/^\d{1,2}(\.\d{1,4})?$/, 'Enter a percentage below 100'), is_default: z.boolean().default(false), is_active: z.boolean().default(true) });
 const branch = z.strictObject({ name: text(100), code: text(20).toUpperCase(), address: optionalText(300), phone: optionalText(40), is_default: z.boolean().default(false) });
 const sequence = z.strictObject({ prefix: z.string().trim().max(12).regex(/^[A-Za-z0-9/_-]*$/, 'Letters, numbers, / - _ only'), next_number: z.int().min(1).max(2_000_000_000), padding: z.int().min(1).max(10) }).partial();
@@ -84,7 +84,7 @@ export class CompanyController {
 
   @Allow('templates', 'view') @Get('templates')
   templates(@Me() me: Ctx) {
-    return this.db.tenant(me.companyId, (tx) => tx.company_settings.findFirst({ select: { document_language: true, paper_size: true, quotation_terms: true, invoice_terms: true, document_footer: true, quotation_valid_days: true } }));
+    return this.db.tenant(me.companyId, (tx) => tx.company_settings.findFirst({ select: { document_language: true, paper_size: true, quotation_terms: true, invoice_terms: true, document_footer: true, quotation_valid_days: true, quotation_photos: true } }));
   }
   @Allow('templates', 'edit') @Patch('templates')
   editTemplates(@Me() me: Ctx, @Body(new Zod(templates)) data: z.infer<typeof templates>) {

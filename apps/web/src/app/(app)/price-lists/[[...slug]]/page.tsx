@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { useMe } from '@/components/me';
 import { Picker } from '@/components/picker';
+import { ItemScan } from '@/components/stock/parts';
 import { FormPage, Records } from '@/components/records';
 import { Badge, Button, Checkbox, Confirm, ErrorNote, Fact, Field, Input, Loading, RecordHeader, Select, Table, Td, useAction, useLoad, linkButton, FormFoot } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -57,6 +58,7 @@ function Form({ id, p }: { id: string | null; p: Full | null }) {
             <Field label="Price" error={fields[`items.${i}.price`]}>{(f) => <Input {...f} required inputMode="decimal" value={r.price} onChange={(e) => change(i, { price: e.target.value })} />}</Field>
             <Button variant="quiet" aria-label={`Remove ${r.item.name}`} onClick={() => setItems(items.filter((_, k) => k !== i))}><Trash2 size={16} /></Button>
           </div>)}
+          <ItemScan onItem={(s) => setItems([...items, { item: s.item, unit_id: s.unit_id, min_quantity: '1', price: '' }])} />
           <div className="max-w-md"><Picker<Item> aria-label="Add an item" placeholder="Add an item" path="/items?active=true" value={null} detail={(i) => `${i.sku} · ${money(i.selling_price)}`} onChange={(item) => { if (item) setItems([...items, { item, unit_id: item.base_unit_id, min_quantity: '1', price: '' }]); }} /></div>
         </div>
         <ErrorNote error={error} />

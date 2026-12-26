@@ -13,7 +13,7 @@ import { creditPosition } from '../crm/customers.controller.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { quantity } from '../items/items.controller.js';
 import { openDay } from '../ledger/ledger.js';
-import { picture } from '../sales/deliveries.js';
+import { picture } from '../common/picture.js';
 import { SalesDocuments } from '../sales/documents.js';
 import { priceLines } from '../sales/pricing.js';
 import { notSettling, vanFor, vanStock, type Van } from './vans.js';

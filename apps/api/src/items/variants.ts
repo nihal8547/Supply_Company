@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Ctx } from '../auth/context.js';
 import { Prisma, type Tx } from '../db.js';
+import { isOwnPhoto } from './photo.js';
 
 /** What makes one variant differ from the others, such as {"Size": "L", "Colour": "Red"}. */
 export type Options = Record<string, string>;
@@ -70,7 +71,7 @@ export async function addVariants(tx: Tx, me: Ctx, id: string, b: VariantsInput,
     const { id: made_id } = await save({
       sku: v.sku || undefined, name, name_ar: ar && named(ar, v.options), description: i.description, category_id: i.category_id, brand_id: i.brand_id, base_unit_id: i.base_unit_id,
       selling_price: price, purchase_price: (me.canSeeCost && v.purchase_price) || String(i.purchase_price), track_expiry: i.track_expiry, track_stock: i.track_stock, shelf_life_days: i.shelf_life_days, storage: i.storage,
-      origin_country: i.origin_country, weight_kg: i.weight_kg && String(i.weight_kg), hs_code: i.hs_code, photo_url: i.photo_url, reorder_level: String(i.reorder_level), reorder_quantity: String(i.reorder_quantity), tax_rate_id: i.tax_rate_id,
+      origin_country: i.origin_country, weight_kg: i.weight_kg && String(i.weight_kg), hs_code: i.hs_code, photo_url: isOwnPhoto(i.photo_url) ? undefined : i.photo_url, length_cm: i.length_cm && String(i.length_cm), width_cm: i.width_cm && String(i.width_cm), height_cm: i.height_cm && String(i.height_cm), warranty_months: i.warranty_months, reorder_level: String(i.reorder_level), reorder_quantity: String(i.reorder_quantity), tax_rate_id: i.tax_rate_id,
       packs: i.unit_conversions.map((c) => ({ unit_id: c.unit_id, factor: String(c.factor), selling_price: (same && i.item_unit_prices.find((p) => p.unit_id === c.unit_id)?.selling_price.toString()) || null })),
     });
     await tx.items.update({ where: { id: made_id }, data: { variant_group: group, variant_base: base, variant_options: v.options, sales_account_id: i.sales_account_id, purchase_account_id: i.purchase_account_id } });

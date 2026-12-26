@@ -1,3 +1,4 @@
+export { visibleChats } from '../common/scope.js';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
@@ -236,9 +237,3 @@ export class Inbound {
     return { content, mime: m.mime_type, name };
   }
 }
-/** People limited to their own records see their own customers' chats and those given to them. */
-export const visibleChats = (me: Ctx): Prisma.conversationsWhereInput => ({
-  deleted_at: null,
-  ...(me.ownRecordsOnly ? { OR: [{ assigned_to: me.userId }, { customers: { OR: [{ salesman_id: me.userId }, { created_by: me.userId }] } }] } : {}),
-  ...(!me.permissions.has('suppliers:view') && { supplier_id: null }),
-});

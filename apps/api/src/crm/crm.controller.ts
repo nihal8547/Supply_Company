@@ -24,10 +24,24 @@ const setStatus = z.strictObject({ status: z.enum(STATUSES), lost_reason: option
 export class EnquiriesController {
   constructor(private readonly db: Db) {}
   private where = (me: Ctx) => visible(me, 'assigned_to', false);
+  private found = (me: Ctx, q: z.infer<typeof enquiryList>): Prisma.enquiriesWhereInput => ({ AND: this.where(me), status: q.status, source: q.source, assigned_to: q.assigned_to, created_at: { gte: q.from ? new Date(q.from) : undefined, lt: q.to ? addDays(new Date(q.to), 1) : undefined }, ...(q.q && { OR: [{ number: contains(q.q) }, { subject: contains(q.q) }, { contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }] }) });
 
+  /** The same enquiries as columns, one for each step, with the newest of each. */
+  @Allow('enquiries', 'view') @Get('board')
+  board(@Me() me: Ctx, @Query(new Zod(enquiryList)) q: z.infer<typeof enquiryList>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const counts = await tx.enquiries.groupBy({ by: ['status'], where: this.found(me, q), _count: true });
+      const columns = [];
+      for (const status of q.status ? [q.status] : STATUSES) {
+        const rows = await tx.enquiries.findMany({ where: { AND: [this.found(me, q), { status }] }, orderBy: [{ created_at: 'desc' }, { id: 'asc' }], take: 50, select: { id: true, number: true, subject: true, contact_name: true, source: true, status: true, created_at: true, customers: { select: { name: true } }, users: { select: { name: true } }, _count: { select: { enquiry_items: true } } } });
+        columns.push({ status, total: counts.find((c) => c.status === status)?._count ?? 0, rows: rows.map(({ customers, users, _count, ...e }) => ({ ...e, customer: customers?.name ?? null, assignee: users?.name ?? null, items: _count.enquiry_items })) });
+      }
+      return { columns };
+    });
+  }
   @Allow('enquiries', 'view') @Get()
   list(@Me() me: Ctx, @Query(new Zod(enquiryList)) q: z.infer<typeof enquiryList>) {
-    const where: Prisma.enquiriesWhereInput = { AND: this.where(me), status: q.status, source: q.source, assigned_to: q.assigned_to, created_at: { gte: q.from ? new Date(q.from) : undefined, lt: q.to ? addDays(new Date(q.to), 1) : undefined }, ...(q.q && { OR: [{ number: contains(q.q) }, { subject: contains(q.q) }, { contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }] }) };
+    const where = this.found(me, q);
     return this.db.tenant(me.companyId, async (tx) => ({
       total: await tx.enquiries.count({ where }),
       rows: (await tx.enquiries.findMany({ where, orderBy: sorted<Prisma.enquiriesOrderByWithRelationInput>(q.sort, { ...columns('number', 'subject', 'status', 'source', 'created_at'), assignee: (d) => ({ users: { name: d } }) }, [{ created_at: 'desc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } }, users: { select: { name: true } } } })).map(({ customers, users, ...e }) => ({ ...e, customer: customers?.name ?? null, assignee: users?.name ?? null })),

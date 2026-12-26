@@ -96,7 +96,7 @@ export class ImportsController {
           sku: blank(r.sku), name: r.name ?? '', name_ar: r.name_ar, description: r.description, selling_price: num(r.selling_price) ?? '', purchase_price: num(r.purchase_price) ?? '',
           category_id: category?.id ?? '00000000-0000-4000-8000-000000000000', base_unit_id: base?.id ?? '00000000-0000-4000-8000-000000000000',
           track_expiry: r.track_expiry ? yes(r.track_expiry) : (category?.track_expiry_default ?? false), reorder_level: num(r.reorder_level), reorder_quantity: num(r.reorder_quantity),
-          origin_country: blank(r.origin_country?.toUpperCase()), hs_code: r.hs_code, barcodes: r.barcode ? [{ barcode: r.barcode }] : [],
+          origin_country: blank(r.origin_country?.toUpperCase()), hs_code: r.hs_code, part_number: r.part_number, weight_kg: num(blank(r.weight_kg)), warranty_months: r.warranty_months ? Number(num(r.warranty_months)) : undefined, barcodes: r.barcode ? [{ barcode: r.barcode }] : [],
           packs: pack && r.pack_quantity ? [{ unit_id: pack.id, factor: num(r.pack_quantity), selling_price: num(blank(r.pack_price)) }] : [],
         });
         if (!p.success) errors.push(...problems(p.error));

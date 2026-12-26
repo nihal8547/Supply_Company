@@ -96,7 +96,10 @@ export const finder: Tool = { name: 'find_items', needs: [['items', 'view']], de
     for (const q of b.searches as string[]) {
       const r = ok(await call('GET', '/items', { query: { q, size: 8, active: 'true' } }));
       const have = stock && r.rows.length ? ok(await call('GET', '/stock', { query: { q, size: 50 } })).rows as { id: string; on_hand: string; available: string }[] : [];
-      out.push({ search: q, found: r.total, items: r.rows.map((i: any) => ({ item_id: i.id, sku: i.sku, name: i.name, in_stock: have.find((h) => h.id === i.id)?.available, units: [{ unit_id: i.unit.id, unit: i.unit.symbol, price: i.selling_price }, ...i.packs.map((p: Pack) => ({ unit_id: p.unit_id, unit: p.symbol, holds: `${p.factor} ${i.unit.symbol}`, price: p.price }))] })) });
+      // Something else to offer when an item is not there.
+      const others = new Map<string, unknown>();
+      for (const i of r.rows.filter((i: any) => i.track_stock && Number(have.find((h) => h.id === i.id)?.available ?? 1) <= 0).slice(0, 3)) others.set(i.id, ok(await call('GET', `/items/${i.id}`)).alternatives.filter((a: any) => a.is_active && Number(a.free) > 0).map((a: any) => ({ item_id: a.id, name: a.name, in_stock: a.free, price: a.selling_price, unit: a.unit })));
+      out.push({ search: q, found: r.total, items: r.rows.map((i: any) => ({ item_id: i.id, sku: i.sku, part_number: i.part_number ?? undefined, warranty_months: i.warranty_months ?? undefined, name: i.name, can_be_given_instead: others.get(i.id), in_stock: have.find((h) => h.id === i.id)?.available, units: [{ unit_id: i.unit.id, unit: i.unit.symbol, price: i.selling_price }, ...i.packs.map((p: Pack) => ({ unit_id: p.unit_id, unit: p.symbol, holds: `${p.factor} ${i.unit.symbol}`, price: p.price }))] })) });
     }
     return { data: out };
   } };

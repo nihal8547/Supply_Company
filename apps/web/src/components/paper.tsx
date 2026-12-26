@@ -15,6 +15,8 @@ export const pathOf = (type: string, id: string) => (PATHS[type] ? `${PATHS[type
 
 const RIBBON: Record<string, string> = { draft: 'bg-slate-400', pending_approval: 'bg-amber-600', cancelled: 'bg-red-600', void: 'bg-red-600', rejected: 'bg-red-600' };
 /** A document on screen, laid out like its printed page. */
+/** The small line below an item: its codes and warranty. */
+export const under = (l: { sku: string; part_number?: string | null; warranty_months?: number | null }) => [l.sku, l.part_number && `Part no. ${l.part_number}`, l.warranty_months && `Warranty: ${l.warranty_months} months`].filter(Boolean).join('  ·  ');
 export function Paper({ company, one, number, status, late, party, partyLabel, partyPath, facts, heads, rows, total, notes, terms, children }: {
   company: Letterhead | null; one: string; number: string; status: string; /** Text of the ribbon when it is overdue or late. */ late?: string | false; party?: Party; partyLabel?: string; partyPath?: string;
   facts: [string, ReactNode][]; /** Text at the start; everything after the second column at the end. */ heads: string[]; rows: ReactNode; total?: ReactNode; notes?: string | null; terms?: string | null; children?: ReactNode;

@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, NotFoundException, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { Allow, CHOOSES, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
@@ -8,6 +9,9 @@ import { contains, hideCost } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { parseGs1 } from '../inventory/gs1.js';
 import { levels } from '../inventory/stock.js';
+import { picture } from '../common/picture.js';
+import { alternatives, setAlternatives } from './alternatives.js';
+import { copyItemPhoto, dropItemPhoto, isOwnPhoto, itemPhoto, setItemPhoto } from './photo.js';
 import { addVariants, siblings, variantsInput, type VariantsInput } from './variants.js';
 
 export const price = z.string().trim().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Enter a price').refine((v) => Number(v) > 0, 'Must be more than 0');
@@ -18,13 +22,16 @@ export const itemFields = z.strictObject({
   sku: z.string().trim().max(60).optional(), name: text(200), name_ar: optionalText(200), description: optionalText(2000),
   category_id: z.uuid(), brand_id: z.uuid().nullish(), base_unit_id: z.uuid(), selling_price: price, purchase_price: price,
   track_expiry: z.boolean(), track_stock: z.boolean().default(true), shelf_life_days: z.int().min(1).max(36_500).nullish(), storage: z.enum(['dry', 'chilled', 'frozen']).nullish(),
-  origin_country: z.string().regex(/^[A-Z]{2}$/, 'Two-letter country code').nullish(), weight_kg: measure, hs_code: optionalText(30), photo_url: z.url({ protocol: /^https$/ }).max(500).nullish(),
+  origin_country: z.string().regex(/^[A-Z]{2}$/, 'Two-letter country code').nullish(), weight_kg: measure, length_cm: measure, width_cm: measure, height_cm: measure, part_number: optionalText(60), warranty_months: z.int().min(1).max(600).nullish(), hs_code: optionalText(30), photo_url: z.url({ protocol: /^https$/ }).max(500).nullish(),
   reorder_level: quantity.default('0'), reorder_quantity: quantity.default('0'), tax_rate_id: z.uuid().nullish(), is_active: z.boolean().default(true),
   barcodes: z.array(z.strictObject({ barcode, unit_id: z.uuid().nullish() })).max(20).default([]),
+  /** Items that can be given in place of this one. Left out: they stay as they are. */
+  alternatives: z.array(z.uuid()).max(50).optional(),
   /** How many base units one pack holds, with its own price if it has one. */
   packs: z.array(z.strictObject({ unit_id: z.uuid(), factor: quantity.refine((v) => Number(v) > 0, 'Must be more than 0'), selling_price: price.nullish() })).max(10).default([]),
 });
 type ItemInput = z.infer<typeof itemFields>;
+const photoInput = z.strictObject({ photo: picture(140) });
 const listQuery = page.extend({ category_id: z.uuid().optional(), brand_id: z.uuid().optional(), expiry: z.enum(['true', 'false']).optional(), active: z.enum(['true', 'false']).optional() });
 const include = {
   categories: { select: { id: true, name: true } }, brands: { select: { id: true, name: true } }, units: { select: { id: true, name: true, symbol: true, allow_fraction: true } },
@@ -37,7 +44,7 @@ export const shape = ({ categories, brands, units, item_barcodes, unit_conversio
 });
 
 export async function saveItem(tx: Tx, me: Pick<Ctx, 'companyId' | 'userId'>, id: string | null, b: ItemInput, import_job_id?: string) {
-  const { barcodes, packs, sku, ...data } = b;
+  const { barcodes, packs, sku, alternatives: others, ...data } = b;
   if (packs.some((p) => p.unit_id === data.base_unit_id)) throw new BadRequestException('A pack cannot use the base unit');
   const before = id ? await tx.items.findFirst({ where: { id, deleted_at: null } }) : null;
   if (id && !before) throw new NotFoundException('Item not found');
@@ -48,6 +55,9 @@ export async function saveItem(tx: Tx, me: Pick<Ctx, 'companyId' | 'userId'>, id
   for (const field of ['selling_price', 'purchase_price'] as const) {
     if (!before || !before[field].eq(item[field])) await tx.item_price_history.create({ data: { company_id: me.companyId, created_by: me.userId, item_id: item.id, field, old_value: before?.[field], new_value: item[field] } });
   }
+  // A link to another site, or none, takes the place of a photo that was kept here.
+  if (isOwnPhoto(before?.photo_url ?? null) && data.photo_url !== undefined) await dropItemPhoto(tx, item.id);
+  if (others) await setAlternatives(tx, me, item.id, others);
   const own = { company_id: me.companyId, item_id: item.id };
   await tx.item_barcodes.deleteMany({ where: { item_id: item.id } });
   await tx.item_unit_prices.deleteMany({ where: { item_id: item.id } });
@@ -72,7 +82,7 @@ export class ItemsController {
   list(@Me() me: Ctx, @Query(new Zod(listQuery)) q: z.infer<typeof listQuery>) {
     const where: Prisma.itemsWhereInput = {
       deleted_at: null, category_id: q.category_id, brand_id: q.brand_id, track_expiry: q.expiry ? q.expiry === 'true' : undefined, is_active: q.active ? q.active === 'true' : undefined,
-      ...(q.q && { OR: [{ name: contains(q.q) }, { name_ar: contains(q.q) }, { sku: contains(q.q) }, { item_barcodes: { some: { barcode: q.q } } }] }),
+      ...(q.q && { OR: [{ name: contains(q.q) }, { name_ar: contains(q.q) }, { sku: contains(q.q) }, { part_number: contains(q.q) }, { item_barcodes: { some: { barcode: q.q } } }] }),
     };
     return this.db.tenant(me.companyId, async (tx) => hideCost(me, {
       total: await tx.items.count({ where }),
@@ -114,7 +124,28 @@ export class ItemsController {
       const group = await siblings(tx, i.variant_group);
       const have = group.length && me.permissions.has('stock:view') ? await levels(tx, group.map((x) => x.id)) : null;
       const variants = group.map((x) => ({ id: x.id, name: x.name, sku: x.sku, options: x.variant_options, selling_price: x.selling_price, purchase_price: x.purchase_price, is_active: x.is_active, on_hand: x.track_stock ? (have?.get(x.id)?.on_hand ?? null) : null }));
-      return hideCost(me, { ...shape(i), variants, price_history: await tx.item_price_history.findMany({ where: { item_id: id, field: prices }, orderBy: { created_at: 'desc' }, take: 20 }) });
+      return hideCost(me, { ...shape(i), variants, alternatives: (await alternatives(tx, me, [id])).get(id) ?? [], price_history: await tx.item_price_history.findMany({ where: { item_id: id, field: prices }, orderBy: { created_at: 'desc' }, take: 20 }) });
+    });
+  }
+
+  /** Whoever may choose this item for a document may see what it looks like. */
+  @Allow('items', 'view', CHOOSES.item) @Get(':id/photo')
+  async photo(@Me() me: Ctx, @Param('id', Id) id: string, @Res() res: Response) {
+    const f = await this.db.tenant(me.companyId, (tx) => itemPhoto(tx, id));
+    if (!f?.content) throw new NotFoundException('No photo');
+    res.set({ 'Content-Type': f.mime_type, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=604800, immutable' }).send(Buffer.from(f.content));
+  }
+  @Allow('items', 'edit') @Put(':id/photo')
+  setPhoto(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(photoInput)) b: z.infer<typeof photoInput>) { return this.changePhoto(me, id, b.photo); }
+  @Allow('items', 'edit') @Delete(':id/photo')
+  removePhoto(@Me() me: Ctx, @Param('id', Id) id: string) { return this.changePhoto(me, id, null); }
+  private changePhoto(me: Ctx, id: string, p: { mime: string; content: Buffer } | null) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      const i = await tx.items.findFirst({ where: { id, deleted_at: null } });
+      if (!i) throw new NotFoundException('Item not found');
+      const photo_url = await setItemPhoto(tx, me, id, p);
+      await audit(tx, me, 'update', 'item', id, `${p ? 'Changed' : 'Removed'} the photo of ${i.name}`);
+      return { photo_url };
     });
   }
 
@@ -132,7 +163,7 @@ export class ItemsController {
   variants(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(variantsInput)) b: VariantsInput) {
     if (!me.permissions.has('items:edit')) throw new ForbiddenException('You do not have permission to do this');
     return this.db.tenant(me.companyId, async (tx) => {
-      const r = await addVariants(tx, me, id, b, async (x) => (await saveItem(tx, me, null, new Zod(itemFields).transform(x))).item);
+      const r = await addVariants(tx, me, id, b, async (x) => { const { item } = await saveItem(tx, me, null, new Zod(itemFields).transform(x)); await copyItemPhoto(tx, me, id, item.id); return item; });
       await audit(tx, me, 'update', 'item', id, r.made.length ? `Added variants of ${r.name}: ${r.made.map((x) => x.name).join(', ')}`.slice(0, 500) : `Changed the variant of ${r.name}`);
       return r;
     });

@@ -11,7 +11,7 @@ import { contains, day, today } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { openDay, post, reverse } from '../ledger/ledger.js';
 import { amount } from '../purchases/costing.js';
-import { picture } from '../sales/deliveries.js';
+import { picture } from '../common/picture.js';
 import { CONTROL, balances, plainAccount } from './banking.js';
 import { positive } from './payments.js';
 import { notReconciled } from './settle.js';

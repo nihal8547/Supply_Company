@@ -9,6 +9,7 @@ import { contains, visible, visibleCustomers } from '../common/scope.js';
 import { credits } from '../accounts/settle.js';
 import { periodInput, statement, statementDoc } from '../accounts/statement.js';
 import { sendPdf } from '../sales/pdf.js';
+import { timeline } from './timeline.js';
 import { Db, Prisma, type Tx } from '../db.js';
 
 export const email = z.union([z.email().max(200), z.literal('').transform(() => null)]).nullish();
@@ -64,6 +65,7 @@ export async function creditPosition(tx: Tx, customerId: string) {
 }
 
 const customerList = page.extend({ active: z.enum(['true', 'false']).optional(), group_id: z.uuid().optional(), salesman_id: z.uuid().optional(), owing: z.enum(['true']).optional() });
+const timelineInput = z.object({ before: z.iso.datetime().optional(), what: z.enum(['documents', 'messages']).optional() });
 @Controller('customers')
 export class CustomersController {
   constructor(private readonly db: Db) {}
@@ -109,6 +111,15 @@ export class CustomersController {
       const { users, customer_groups, price_lists, ...rest } = c;
       const credit = await creditPosition(tx, id);
       return { ...rest, salesman: users?.name ?? null, group: customer_groups?.name ?? null, price_list: price_lists?.name ?? null, credit: { ...credit, left: c.credit_limit.gt(0) ? c.credit_limit.minus(credit.net).minus(credit.ordered) : null } };
+    });
+  }
+
+  /** Enquiries, documents, payments and messages, newest first. */
+  @Allow('customers', 'view') @Get(':id/timeline')
+  timeline(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(timelineInput)) q: z.infer<typeof timelineInput>) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      if (!(await tx.customers.findFirst({ where: { id, AND: visibleCustomers(me) } }))) throw new NotFoundException('Customer not found');
+      return timeline(tx, me, id, q);
     });
   }
 

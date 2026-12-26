@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api } from '@/lib/api';
 import { useMe } from '../me';
-import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
+import { DocFacts, History, Paper, PdfMenu, Stopped, Totals, under } from '../paper';
 import { OrderFromSales } from '../purchases/from-sales';
 import { ClaimDialog, Claims, SendButton, SentLine, useSending } from '../messaging/send';
 import { useWarehouses } from '../stock/parts';
@@ -84,7 +84,7 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
         <Paper company={d.company} one={k.one} number={d.number} status={d.status} late={d.state === 'overdue' && 'Overdue'} party={d.customer} partyLabel={kind === 'invoice' ? 'Bill to' : 'To'} partyPath="/customers" notes={d.notes} terms={d.terms} total={<Totals d={d} />}
           facts={[['Date', date(d.doc_date)], ['Valid until', d.valid_until && date(d.valid_until)], ['Due date', d.due_date && date(d.due_date)], ['Delivery date', d.delivery_date && date(d.delivery_date)], ['Reference', d.customer_reference], ['Salesperson', d.salesman], ['Warehouse', several && d.warehouse]]}
           heads={['#', 'Item & description', 'Qty', 'Rate', ...(discounts ? ['Discount'] : []), 'Amount']}
-          rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku}</p>{Number(l.missing) > 0 && ['approved', 'partially_delivered'].includes(d.status) && <p className="text-xs text-amber-800">{Number(l.missing)} short in stock</p>}</td>
+          rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{under(l)}</p>{Number(l.missing) > 0 && ['approved', 'partially_delivered'].includes(d.status) && <p className="text-xs text-amber-800">{Number(l.missing)} short in stock{!!l.instead?.length && <>. Instead: {l.instead.map((x, k) => <span key={x.id}>{k > 0 && ', '}<Link href={`/items/${x.id}`} className="underline">{x.name}</Link> ({Number(x.free)})</span>)}</>}</p>}</td>
             <td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{kind === 'sales_order' && Number(l.delivered_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.delivered_quantity)} delivered</p>}{kind === 'sales_order' && Number(l.invoiced_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.invoiced_quantity)} invoiced</p>}</td>
             <td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)} />
         {d.files && <OrderFiles order={id} files={d.files} open={d.status !== 'cancelled'} onDone={refresh} />}

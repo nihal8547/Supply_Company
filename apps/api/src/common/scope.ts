@@ -1,6 +1,6 @@
 import { BadRequestException } from '@nestjs/common';
 import type { Ctx } from '../auth/context.js';
-import type { Tx } from '../db.js';
+import type { Prisma, Tx } from '../db.js';
 
 /** Records this person may see: own records only, and only their branches, when the role says so. */
 export function visible(me: Ctx, owner: 'salesman_id' | 'assigned_to' | null = 'salesman_id', branch = true) {
@@ -33,3 +33,9 @@ export const today = (timezone: string) => day(new Intl.DateTimeFormat('en-CA', 
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 /** Documents that belong to a warehouse instead of a branch. */
 export const inBranch = (me: Ctx) => (me.branchIds.length ? { warehouses: { OR: [{ branch_id: { in: me.branchIds } }, { branch_id: null }] } } : {});
+/** People limited to their own records see their own customers' chats and those given to them. */
+export const visibleChats = (me: Ctx): Prisma.conversationsWhereInput => ({
+  deleted_at: null,
+  ...(me.ownRecordsOnly ? { OR: [{ assigned_to: me.userId }, { customers: { OR: [{ salesman_id: me.userId }, { created_by: me.userId }] } }] } : {}),
+  ...(!me.permissions.has('suppliers:view') && { supplier_id: null }),
+});

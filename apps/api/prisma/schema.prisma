@@ -428,12 +428,12 @@ model bill_allocations {
   created_at         DateTime          @default(now()) @db.Timestamptz(6)
   updated_at         DateTime          @default(now()) @db.Timestamptz(6)
   deleted_at         DateTime?         @db.Timestamptz(6)
+  foreign_amount     Decimal?          @db.Decimal(18, 4)
+  difference         Decimal           @default(0) @db.Decimal
   bills              bills             @relation(fields: [company_id, bill_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_allocations_bill_id_fkey")
   companies          companies         @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   payments_made      payments_made?    @relation(fields: [company_id, payment_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "bill_allocations_payment_id_fkey")
   supplier_credits   supplier_credits? @relation(fields: [company_id, supplier_credit_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "bill_allocations_supplier_credit_id_fkey")
-  foreign_amount     Decimal?          @db.Decimal(18, 4)
-  difference         Decimal           @default(0) @db.Decimal
 
   @@unique([company_id, id])
   @@index([company_id, bill_id])
@@ -467,6 +467,12 @@ model bill_items {
   updated_at             DateTime                @default(now()) @db.Timestamptz(6)
   deleted_at             DateTime?               @db.Timestamptz(6)
   purchase_order_item_id String?                 @db.Uuid
+  foreign_price          Decimal?                @db.Decimal(18, 4)
+  foreign_total          Decimal?                @db.Decimal(18, 4)
+  foreign_tax            Decimal?                @db.Decimal(18, 4)
+  original_price         Decimal?                @db.Decimal
+  original_total         Decimal?                @db.Decimal
+  original_tax           Decimal?                @db.Decimal
   accounts               accounts?               @relation(fields: [company_id, account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_account_id_fkey")
   bills                  bills                   @relation(fields: [company_id, bill_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "bill_items_bill_id_fkey")
   companies              companies               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -477,12 +483,6 @@ model bill_items {
   units                  units?                  @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_unit_id_fkey")
   item_variants          item_variants?          @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_variant_id_fkey")
   supplier_credit_items  supplier_credit_items[]
-  foreign_price          Decimal?                @db.Decimal(18, 4)
-  foreign_total          Decimal?                @db.Decimal(18, 4)
-  foreign_tax            Decimal?                @db.Decimal(18, 4)
-  original_price         Decimal?                @db.Decimal
-  original_total         Decimal?                @db.Decimal
-  original_tax           Decimal?                @db.Decimal
 
   @@unique([company_id, bill_id, line_no])
   @@unique([company_id, id])
@@ -530,6 +530,13 @@ model bills {
   updated_at              DateTime           @default(now()) @db.Timestamptz(6)
   deleted_at              DateTime?          @db.Timestamptz(6)
   is_opening              Boolean            @default(false)
+  foreign_subtotal        Decimal?           @db.Decimal(18, 4)
+  foreign_tax             Decimal?           @db.Decimal(18, 4)
+  foreign_total           Decimal?           @db.Decimal(18, 4)
+  foreign_paid            Decimal            @default(0) @db.Decimal(18, 4)
+  original_subtotal       Decimal?           @db.Decimal
+  original_tax            Decimal?           @db.Decimal
+  original_total          Decimal?           @db.Decimal
   bill_allocations        bill_allocations[]
   bill_items              bill_items[]
   branches                branches?          @relation(fields: [company_id, branch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bills_branch_id_fkey")
@@ -539,13 +546,6 @@ model bills {
   purchase_orders         purchase_orders?   @relation(fields: [company_id, purchase_order_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bills_purchase_order_id_fkey")
   suppliers               suppliers          @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bills_supplier_id_fkey")
   supplier_credits        supplier_credits[]
-  foreign_subtotal        Decimal?           @db.Decimal(18, 4)
-  foreign_tax             Decimal?           @db.Decimal(18, 4)
-  foreign_total           Decimal?           @db.Decimal(18, 4)
-  foreign_paid            Decimal            @default(0) @db.Decimal(18, 4)
-  original_subtotal       Decimal?           @db.Decimal
-  original_tax            Decimal?           @db.Decimal
-  original_total          Decimal?           @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -776,6 +776,7 @@ model companies {
   import_rows              import_rows[]
   invoice_items            invoice_items[]
   invoices                 invoices[]
+  item_alternatives        item_alternatives[]
   item_barcodes            item_barcodes[]
   item_price_history       item_price_history[]
   item_unit_prices         item_unit_prices[]
@@ -816,6 +817,7 @@ model companies {
   sales_orders             sales_orders[]
   sales_targets            sales_targets[]
   saved_requests           saved_requests[]
+  saved_views              saved_views[]
   sending_rules            sending_rules?
   sessions                 sessions[]
   sidebar_items            sidebar_items[]
@@ -897,9 +899,10 @@ model company_settings {
   quotation_valid_days         Int        @default(15)
   paper_size                   String     @default("A4")
   van_offline_credit_limit     Decimal    @default(0) @db.Decimal(18, 4)
+  web_form_key                 String?
+  quotation_photos             Boolean    @default(false)
   companies                    companies  @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   currencies                   currencies @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
-  web_form_key String?
 
   @@unique([company_id, id])
 }
@@ -1021,6 +1024,9 @@ model credit_note_items {
   updated_at       DateTime       @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime?      @db.Timestamptz(6)
   invoice_item_id  String?        @db.Uuid
+  original_price   Decimal?       @db.Decimal
+  original_total   Decimal?       @db.Decimal
+  original_tax     Decimal?       @db.Decimal
   batches          batches?       @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_batch_id_fkey")
   companies        companies      @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   credit_notes     credit_notes   @relation(fields: [company_id, credit_note_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "credit_note_items_credit_note_id_fkey")
@@ -1029,9 +1035,6 @@ model credit_note_items {
   tax_rates        tax_rates?     @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_tax_rate_id_fkey")
   units            units?         @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_unit_id_fkey")
   item_variants    item_variants? @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_note_items_variant_id_fkey")
-  original_price   Decimal?       @db.Decimal
-  original_total   Decimal?       @db.Decimal
-  original_tax     Decimal?       @db.Decimal
 
   @@unique([company_id, credit_note_id, line_no])
   @@unique([company_id, id])
@@ -1075,6 +1078,9 @@ model credit_notes {
   updated_at          DateTime              @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?             @db.Timestamptz(6)
   salesman_id         String?               @db.Uuid
+  original_subtotal   Decimal?              @db.Decimal
+  original_tax        Decimal?              @db.Decimal
+  original_total      Decimal?              @db.Decimal
   credit_note_items   credit_note_items[]
   branches            branches?             @relation(fields: [company_id, branch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_notes_branch_id_fkey")
   companies           companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -1085,9 +1091,6 @@ model credit_notes {
   warehouses          warehouses?           @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "credit_notes_warehouse_id_fkey")
   payment_allocations payment_allocations[]
   refunds             refunds[]
-  original_subtotal   Decimal?              @db.Decimal
-  original_tax        Decimal?              @db.Decimal
-  original_total      Decimal?              @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -1415,12 +1418,12 @@ model enquiries {
   created_at    DateTime        @default(now()) @db.Timestamptz(6)
   updated_at    DateTime        @default(now()) @db.Timestamptz(6)
   deleted_at    DateTime?       @db.Timestamptz(6)
+  contact_email String?
   users         users?          @relation(fields: [company_id, assigned_to], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "enquiries_assigned_to_fkey")
   companies     companies       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   customers     customers?      @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "enquiries_customer_id_fkey")
   enquiry_items enquiry_items[]
   quotations    quotations[]
-  contact_email String?
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -1682,6 +1685,9 @@ model invoice_items {
   created_at          DateTime            @default(now()) @db.Timestamptz(6)
   updated_at          DateTime            @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?           @db.Timestamptz(6)
+  original_price      Decimal?            @db.Decimal
+  original_total      Decimal?            @db.Decimal
+  original_tax        Decimal?            @db.Decimal
   credit_note_items   credit_note_items[]
   batches             batches?            @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_batch_id_fkey")
   companies           companies           @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -1691,9 +1697,6 @@ model invoice_items {
   tax_rates           tax_rates?          @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_tax_rate_id_fkey")
   units               units?              @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_unit_id_fkey")
   item_variants       item_variants?      @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoice_items_variant_id_fkey")
-  original_price      Decimal?            @db.Decimal
-  original_total      Decimal?            @db.Decimal
-  original_tax        Decimal?            @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, invoice_id, line_no])
@@ -1748,6 +1751,9 @@ model invoices {
   deleted_at                                                                 DateTime?             @db.Timestamptz(6)
   received_by                                                                String?
   is_opening                                                                 Boolean               @default(false)
+  original_subtotal                                                          Decimal?              @db.Decimal
+  original_tax                                                               Decimal?              @db.Decimal
+  original_total                                                             Decimal?              @db.Decimal
   credit_notes                                                               credit_notes[]
   follow_ups                                                                 follow_ups[]
   invoice_items                                                              invoice_items[]
@@ -1765,9 +1771,6 @@ model invoices {
   payment_claims                                                             payment_claims[]
   recurring_invoices_recurring_invoices_company_id_last_invoice_idToinvoices recurring_invoices[]  @relation("recurring_invoices_company_id_last_invoice_idToinvoices")
   recurring_invoices                                                         recurring_invoices[]
-  original_subtotal                                                          Decimal?              @db.Decimal
-  original_tax                                                               Decimal?              @db.Decimal
-  original_total                                                             Decimal?              @db.Decimal
 
   @@unique([company_id, client_ref])
   @@unique([company_id, id])
@@ -1888,78 +1891,83 @@ model item_variants {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model items {
-  id                                                      String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id                                              String                  @db.Uuid
-  sku                                                     String
-  name                                                    String
-  name_ar                                                 String?
-  description                                             String?
-  category_id                                             String                  @db.Uuid
-  brand_id                                                String?                 @db.Uuid
-  base_unit_id                                            String                  @db.Uuid
-  selling_price                                           Decimal                 @db.Decimal(18, 4)
-  purchase_price                                          Decimal                 @db.Decimal(18, 4)
-  average_cost                                            Decimal                 @default(0) @db.Decimal(18, 6)
-  track_expiry                                            Boolean
-  track_stock                                             Boolean                 @default(true)
-  shelf_life_days                                         Int?
-  storage                                                 String?
-  origin_country                                          String?                 @db.Char(2)
-  weight_kg                                               Decimal?                @db.Decimal(18, 4)
-  length_cm                                               Decimal?                @db.Decimal(12, 2)
-  width_cm                                                Decimal?                @db.Decimal(12, 2)
-  height_cm                                               Decimal?                @db.Decimal(12, 2)
-  hs_code                                                 String?
-  photo_url                                               String?
-  reorder_level                                           Decimal                 @default(0) @db.Decimal(18, 4)
-  reorder_quantity                                        Decimal                 @default(0) @db.Decimal(18, 4)
-  tax_rate_id                                             String?                 @db.Uuid
-  sales_account_id                                        String?                 @db.Uuid
-  purchase_account_id                                     String?                 @db.Uuid
-  variant_group                                           String?                 @db.Uuid
-  variant_base                                            String?
-  variant_options                                         Json?
-  is_active                                               Boolean                 @default(true)
-  import_job_id                                           String?                 @db.Uuid
-  created_by                                              String?                 @db.Uuid
-  created_at                                              DateTime                @default(now()) @db.Timestamptz(6)
-  updated_at                                              DateTime                @default(now()) @db.Timestamptz(6)
-  deleted_at                                              DateTime?               @db.Timestamptz(6)
-  batches                                                 batches[]
-  bill_items                                              bill_items[]
-  credit_note_items                                       credit_note_items[]
-  delivery_note_items                                     delivery_note_items[]
-  enquiry_items                                           enquiry_items[]
-  goods_receipt_items                                     goods_receipt_items[]
-  invoice_items                                           invoice_items[]
-  item_barcodes                                           item_barcodes[]
-  item_price_history                                      item_price_history[]
-  item_unit_prices                                        item_unit_prices[]
-  item_variants                                           item_variants[]
-  units                                                   units                   @relation(fields: [company_id, base_unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_base_unit_id_fkey")
-  brands                                                  brands?                 @relation(fields: [company_id, brand_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_brand_id_fkey")
-  categories                                              categories              @relation(fields: [company_id, category_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_category_id_fkey")
-  companies                                               companies               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  accounts_items_company_id_purchase_account_idToaccounts accounts?               @relation("items_company_id_purchase_account_idToaccounts", fields: [company_id, purchase_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_purchase_account_id_fkey")
-  accounts_items_company_id_sales_account_idToaccounts    accounts?               @relation("items_company_id_sales_account_idToaccounts", fields: [company_id, sales_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_sales_account_id_fkey")
-  tax_rates                                               tax_rates?              @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_tax_rate_id_fkey")
-  price_list_items                                        price_list_items[]
-  purchase_order_items                                    purchase_order_items[]
-  quotation_items                                         quotation_items[]
-  sales_order_items                                       sales_order_items[]
-  stock_balances                                          stock_balances[]
-  stock_count_items                                       stock_count_items[]
-  stock_movements                                         stock_movements[]
-  stock_reservations                                      stock_reservations[]
-  stock_transfer_items                                    stock_transfer_items[]
-  supplier_credit_items                                   supplier_credit_items[]
-  supplier_items                                          supplier_items[]
-  unit_conversions                                        unit_conversions[]
-  van_load_items                                          van_load_items[]
-  van_settlement_items                                    van_settlement_items[]
+  id                                                             String                  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                     String                  @db.Uuid
+  sku                                                            String
+  name                                                           String
+  name_ar                                                        String?
+  description                                                    String?
+  category_id                                                    String                  @db.Uuid
+  brand_id                                                       String?                 @db.Uuid
+  base_unit_id                                                   String                  @db.Uuid
+  selling_price                                                  Decimal                 @db.Decimal(18, 4)
+  purchase_price                                                 Decimal                 @db.Decimal(18, 4)
+  average_cost                                                   Decimal                 @default(0) @db.Decimal(18, 6)
+  track_expiry                                                   Boolean
+  track_stock                                                    Boolean                 @default(true)
+  shelf_life_days                                                Int?
+  storage                                                        String?
+  origin_country                                                 String?                 @db.Char(2)
+  weight_kg                                                      Decimal?                @db.Decimal(18, 4)
+  length_cm                                                      Decimal?                @db.Decimal(12, 2)
+  width_cm                                                       Decimal?                @db.Decimal(12, 2)
+  height_cm                                                      Decimal?                @db.Decimal(12, 2)
+  hs_code                                                        String?
+  photo_url                                                      String?
+  reorder_level                                                  Decimal                 @default(0) @db.Decimal(18, 4)
+  reorder_quantity                                               Decimal                 @default(0) @db.Decimal(18, 4)
+  tax_rate_id                                                    String?                 @db.Uuid
+  sales_account_id                                               String?                 @db.Uuid
+  purchase_account_id                                            String?                 @db.Uuid
+  is_active                                                      Boolean                 @default(true)
+  import_job_id                                                  String?                 @db.Uuid
+  created_by                                                     String?                 @db.Uuid
+  created_at                                                     DateTime                @default(now()) @db.Timestamptz(6)
+  updated_at                                                     DateTime                @default(now()) @db.Timestamptz(6)
+  deleted_at                                                     DateTime?               @db.Timestamptz(6)
+  variant_group                                                  String?                 @db.Uuid
+  variant_base                                                   String?
+  variant_options                                                Json?
+  part_number                                                    String?
+  warranty_months                                                Int?
+  batches                                                        batches[]
+  bill_items                                                     bill_items[]
+  credit_note_items                                              credit_note_items[]
+  delivery_note_items                                            delivery_note_items[]
+  enquiry_items                                                  enquiry_items[]
+  goods_receipt_items                                            goods_receipt_items[]
+  invoice_items                                                  invoice_items[]
+  item_alternatives_item_alternatives_company_id_item_idToitems  item_alternatives[]     @relation("item_alternatives_company_id_item_idToitems")
+  item_alternatives_item_alternatives_company_id_other_idToitems item_alternatives[]     @relation("item_alternatives_company_id_other_idToitems")
+  item_barcodes                                                  item_barcodes[]
+  item_price_history                                             item_price_history[]
+  item_unit_prices                                               item_unit_prices[]
+  item_variants                                                  item_variants[]
+  units                                                          units                   @relation(fields: [company_id, base_unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_base_unit_id_fkey")
+  brands                                                         brands?                 @relation(fields: [company_id, brand_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_brand_id_fkey")
+  categories                                                     categories              @relation(fields: [company_id, category_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_category_id_fkey")
+  companies                                                      companies               @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  accounts_items_company_id_purchase_account_idToaccounts        accounts?               @relation("items_company_id_purchase_account_idToaccounts", fields: [company_id, purchase_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_purchase_account_id_fkey")
+  accounts_items_company_id_sales_account_idToaccounts           accounts?               @relation("items_company_id_sales_account_idToaccounts", fields: [company_id, sales_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_sales_account_id_fkey")
+  tax_rates                                                      tax_rates?              @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "items_tax_rate_id_fkey")
+  price_list_items                                               price_list_items[]
+  purchase_order_items                                           purchase_order_items[]
+  quotation_items                                                quotation_items[]
+  sales_order_items                                              sales_order_items[]
+  stock_balances                                                 stock_balances[]
+  stock_count_items                                              stock_count_items[]
+  stock_movements                                                stock_movements[]
+  stock_reservations                                             stock_reservations[]
+  stock_transfer_items                                           stock_transfer_items[]
+  supplier_credit_items                                          supplier_credit_items[]
+  supplier_items                                                 supplier_items[]
+  unit_conversions                                               unit_conversions[]
+  van_load_items                                                 van_load_items[]
+  van_settlement_items                                           van_settlement_items[]
 
   @@unique([company_id, id])
   @@unique([company_id, sku])
+  @@unique([company_id, variant_group, variant_options], map: "items_variant_once", where: raw("((variant_group IS NOT NULL) AND (deleted_at IS NULL))"))
   @@index([company_id, base_unit_id])
   @@index([company_id, brand_id])
   @@index([company_id, category_id])
@@ -2072,8 +2080,6 @@ model message_queue {
   blocked_reason     String?
   attempts           Int                  @default(0)
   send_after         DateTime             @default(now()) @db.Timestamptz(6)
-  period_from        DateTime?            @db.Date
-  period_to          DateTime?            @db.Date
   created_by         String?              @db.Uuid
   created_at         DateTime             @default(now()) @db.Timestamptz(6)
   updated_at         DateTime             @default(now()) @db.Timestamptz(6)
@@ -2091,6 +2097,8 @@ model message_queue {
   sending_at         DateTime?            @db.Timestamptz(6)
   sent_at            DateTime?            @db.Timestamptz(6)
   note               String?
+  period_from        DateTime?            @db.Date
+  period_to          DateTime?            @db.Date
   message_deliveries message_deliveries[]
   channels           channels?            @relation(fields: [company_id, channel_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "message_queue_channel_id_fkey")
   companies          companies            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -2153,13 +2161,13 @@ model messages {
   file_name          String?
   mime_type          String?
   author_name        String?
+  subject            String?
   message_deliveries message_deliveries[]
   attachments        attachments?         @relation(fields: [company_id, attachment_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "messages_attachment_fkey")
   companies          companies            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   conversations      conversations        @relation(fields: [company_id, conversation_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "messages_conversation_id_fkey")
   message_queue      message_queue?       @relation(fields: [company_id, queue_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "messages_queue_fkey")
   payment_claims     payment_claims?
-  subject String?
 
   @@unique([company_id, external_id])
   @@unique([company_id, id])
@@ -2333,6 +2341,8 @@ model payments_made {
   updated_at       DateTime           @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime?          @db.Timestamptz(6)
   notes            String?
+  foreign_amount   Decimal?           @db.Decimal(18, 4)
+  original_amount  Decimal?           @db.Decimal
   bill_allocations bill_allocations[]
   bank_accounts    bank_accounts?     @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_made_bank_account_id_fkey")
   cheques          cheques?           @relation(fields: [company_id, cheque_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_made_cheque_id_fkey")
@@ -2340,8 +2350,6 @@ model payments_made {
   currencies       currencies         @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
   suppliers        suppliers          @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_made_supplier_id_fkey")
   refunds          refunds[]
-  foreign_amount   Decimal?           @db.Decimal(18, 4)
-  original_amount  Decimal?           @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2379,6 +2387,7 @@ model payments_received {
   salesman_id                                           String?               @db.Uuid
   vehicle_id                                            String?               @db.Uuid
   van_settlement_id                                     String?               @db.Uuid
+  original_amount                                       Decimal?              @db.Decimal
   payment_allocations                                   payment_allocations[]
   payment_claims                                        payment_claims[]
   bank_accounts                                         bank_accounts?        @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_bank_account_id_fkey")
@@ -2392,7 +2401,6 @@ model payments_received {
   trips                                                 trips?                @relation(fields: [company_id, trip_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_trip_id_fkey")
   vehicles                                              vehicles?             @relation(fields: [company_id, vehicle_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_vehicle_fkey")
   refunds                                               refunds[]
-  original_amount                                       Decimal?              @db.Decimal
 
   @@unique([company_id, client_ref])
   @@unique([company_id, id])
@@ -2517,6 +2525,12 @@ model purchase_order_items {
   created_at          DateTime              @default(now()) @db.Timestamptz(6)
   updated_at          DateTime              @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?             @db.Timestamptz(6)
+  foreign_price       Decimal?              @db.Decimal(18, 4)
+  foreign_total       Decimal?              @db.Decimal(18, 4)
+  foreign_tax         Decimal?              @db.Decimal(18, 4)
+  original_price      Decimal?              @db.Decimal
+  original_total      Decimal?              @db.Decimal
+  original_tax        Decimal?              @db.Decimal
   bill_items          bill_items[]
   goods_receipt_items goods_receipt_items[]
   companies           companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -2525,12 +2539,6 @@ model purchase_order_items {
   tax_rates           tax_rates?            @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_order_items_tax_rate_id_fkey")
   units               units?                @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_order_items_unit_id_fkey")
   item_variants       item_variants?        @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_order_items_variant_id_fkey")
-  foreign_price       Decimal?              @db.Decimal(18, 4)
-  foreign_total       Decimal?              @db.Decimal(18, 4)
-  foreign_tax         Decimal?              @db.Decimal(18, 4)
-  original_price      Decimal?              @db.Decimal
-  original_total      Decimal?              @db.Decimal
-  original_tax        Decimal?              @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, purchase_order_id, line_no])
@@ -2569,6 +2577,12 @@ model purchase_orders {
   created_at           DateTime               @default(now()) @db.Timestamptz(6)
   updated_at           DateTime               @default(now()) @db.Timestamptz(6)
   deleted_at           DateTime?              @db.Timestamptz(6)
+  foreign_subtotal     Decimal?               @db.Decimal(18, 4)
+  foreign_tax          Decimal?               @db.Decimal(18, 4)
+  foreign_total        Decimal?               @db.Decimal(18, 4)
+  original_subtotal    Decimal?               @db.Decimal
+  original_tax         Decimal?               @db.Decimal
+  original_total       Decimal?               @db.Decimal
   bills                bills[]
   goods_receipts       goods_receipts[]
   purchase_order_items purchase_order_items[]
@@ -2578,12 +2592,6 @@ model purchase_orders {
   sales_orders         sales_orders?          @relation(fields: [company_id, sales_order_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_orders_sales_order_id_fkey")
   suppliers            suppliers              @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_orders_supplier_id_fkey")
   warehouses           warehouses?            @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_orders_warehouse_id_fkey")
-  foreign_subtotal     Decimal?               @db.Decimal(18, 4)
-  foreign_tax          Decimal?               @db.Decimal(18, 4)
-  foreign_total        Decimal?               @db.Decimal(18, 4)
-  original_subtotal    Decimal?               @db.Decimal
-  original_tax         Decimal?               @db.Decimal
-  original_total       Decimal?               @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2617,15 +2625,15 @@ model quotation_items {
   created_at       DateTime       @default(now()) @db.Timestamptz(6)
   updated_at       DateTime       @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime?      @db.Timestamptz(6)
+  original_price   Decimal?       @db.Decimal
+  original_total   Decimal?       @db.Decimal
+  original_tax     Decimal?       @db.Decimal
   companies        companies      @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   items            items?         @relation(fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "quotation_items_item_id_fkey")
   quotations       quotations     @relation(fields: [company_id, quotation_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "quotation_items_quotation_id_fkey")
   tax_rates        tax_rates?     @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "quotation_items_tax_rate_id_fkey")
   units            units?         @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "quotation_items_unit_id_fkey")
   item_variants    item_variants? @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "quotation_items_variant_id_fkey")
-  original_price   Decimal?       @db.Decimal
-  original_total   Decimal?       @db.Decimal
-  original_tax     Decimal?       @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, quotation_id, line_no])
@@ -2667,6 +2675,9 @@ model quotations {
   created_at          DateTime          @default(now()) @db.Timestamptz(6)
   updated_at          DateTime          @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?         @db.Timestamptz(6)
+  original_subtotal   Decimal?          @db.Decimal
+  original_tax        Decimal?          @db.Decimal
+  original_total      Decimal?          @db.Decimal
   follow_ups          follow_ups[]
   invoices            invoices[]
   quotation_items     quotation_items[]
@@ -2679,9 +2690,6 @@ model quotations {
   other_quotations    quotations[]      @relation("quotationsToquotations")
   users               users?            @relation(fields: [company_id, salesman_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "quotations_salesman_id_fkey")
   sales_orders        sales_orders[]
-  original_subtotal   Decimal?          @db.Decimal
-  original_tax        Decimal?          @db.Decimal
-  original_total      Decimal?          @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2888,6 +2896,9 @@ model sales_order_items {
   created_at          DateTime              @default(now()) @db.Timestamptz(6)
   updated_at          DateTime              @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?             @db.Timestamptz(6)
+  original_price      Decimal?              @db.Decimal
+  original_total      Decimal?              @db.Decimal
+  original_tax        Decimal?              @db.Decimal
   delivery_note_items delivery_note_items[]
   invoice_items       invoice_items[]
   companies           companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -2897,9 +2908,6 @@ model sales_order_items {
   units               units?                @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "sales_order_items_unit_id_fkey")
   item_variants       item_variants?        @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "sales_order_items_variant_id_fkey")
   stock_reservations  stock_reservations[]
-  original_price      Decimal?              @db.Decimal
-  original_total      Decimal?              @db.Decimal
-  original_tax        Decimal?              @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, sales_order_id, line_no])
@@ -2941,6 +2949,9 @@ model sales_orders {
   created_at         DateTime            @default(now()) @db.Timestamptz(6)
   updated_at         DateTime            @default(now()) @db.Timestamptz(6)
   deleted_at         DateTime?           @db.Timestamptz(6)
+  original_subtotal  Decimal?            @db.Decimal
+  original_tax       Decimal?            @db.Decimal
+  original_total     Decimal?            @db.Decimal
   delivery_notes     delivery_notes[]
   invoices           invoices[]
   purchase_orders    purchase_orders[]
@@ -2952,9 +2963,6 @@ model sales_orders {
   quotations         quotations?         @relation(fields: [company_id, quotation_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "sales_orders_quotation_id_fkey")
   users              users?              @relation(fields: [company_id, salesman_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "sales_orders_salesman_id_fkey")
   warehouses         warehouses?         @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "sales_orders_warehouse_id_fkey")
-  original_subtotal  Decimal?            @db.Decimal
-  original_tax       Decimal?            @db.Decimal
-  original_total     Decimal?            @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -3002,6 +3010,7 @@ model sessions {
   users        users      @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([user_id], map: "sessions_user")
+  @@index([company_id, last_seen_at(sort: Desc)], map: "sessions_company_seen")
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
@@ -3260,6 +3269,12 @@ model supplier_credit_items {
   deleted_at         DateTime?        @db.Timestamptz(6)
   bill_item_id       String?          @db.Uuid
   account_id         String?          @db.Uuid
+  foreign_price      Decimal?         @db.Decimal(18, 4)
+  foreign_total      Decimal?         @db.Decimal(18, 4)
+  foreign_tax        Decimal?         @db.Decimal(18, 4)
+  original_price     Decimal?         @db.Decimal
+  original_total     Decimal?         @db.Decimal
+  original_tax       Decimal?         @db.Decimal
   accounts           accounts?        @relation(fields: [company_id, account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_account_fkey")
   batches            batches?         @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_batch_id_fkey")
   bill_items         bill_items?      @relation(fields: [company_id, bill_item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_bill_item_fkey")
@@ -3269,12 +3284,6 @@ model supplier_credit_items {
   tax_rates          tax_rates?       @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_tax_rate_id_fkey")
   units              units?           @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_unit_id_fkey")
   item_variants      item_variants?   @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_variant_id_fkey")
-  foreign_price      Decimal?         @db.Decimal(18, 4)
-  foreign_total      Decimal?         @db.Decimal(18, 4)
-  foreign_tax        Decimal?         @db.Decimal(18, 4)
-  original_price     Decimal?         @db.Decimal
-  original_total     Decimal?         @db.Decimal
-  original_tax       Decimal?         @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, supplier_credit_id, line_no])
@@ -3318,6 +3327,12 @@ model supplier_credits {
   updated_at            DateTime                @default(now()) @db.Timestamptz(6)
   deleted_at            DateTime?               @db.Timestamptz(6)
   goods_returned        Boolean                 @default(true)
+  foreign_subtotal      Decimal?                @db.Decimal(18, 4)
+  foreign_tax           Decimal?                @db.Decimal(18, 4)
+  foreign_total         Decimal?                @db.Decimal(18, 4)
+  original_subtotal     Decimal?                @db.Decimal
+  original_tax          Decimal?                @db.Decimal
+  original_total        Decimal?                @db.Decimal
   bill_allocations      bill_allocations[]
   refunds               refunds[]
   supplier_credit_items supplier_credit_items[]
@@ -3327,12 +3342,6 @@ model supplier_credits {
   currencies            currencies              @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
   suppliers             suppliers               @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credits_supplier_id_fkey")
   warehouses            warehouses?             @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credits_warehouse_id_fkey")
-  foreign_subtotal      Decimal?                @db.Decimal(18, 4)
-  foreign_tax           Decimal?                @db.Decimal(18, 4)
-  foreign_total         Decimal?                @db.Decimal(18, 4)
-  original_subtotal     Decimal?                @db.Decimal
-  original_tax          Decimal?                @db.Decimal
-  original_total        Decimal?                @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -3656,8 +3665,6 @@ model users {
   created_by                                                        String?             @db.Uuid
   created_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
   updated_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
-  password_resets                                                   password_resets[]
-  platform_logs                                                     platform_logs[]
   deleted_at                                                        DateTime?           @db.Timestamptz(6)
   agent_actions                                                     agent_actions[]
   ai_chats                                                          ai_chats[]
@@ -3673,15 +3680,19 @@ model users {
   drivers                                                           drivers[]
   enquiries                                                         enquiries[]
   invoices                                                          invoices[]
+  item_alternatives                                                 item_alternatives[]
   notifications                                                     notifications[]
+  password_resets                                                   password_resets[]
   payment_claims                                                    payment_claims[]
   payments_received                                                 payments_received[]
   payments_received_payments_received_company_id_salesman_idTousers payments_received[] @relation("payments_received_company_id_salesman_idTousers")
+  platform_logs                                                     platform_logs[]
   quotations                                                        quotations[]
   routes                                                            routes[]
   sales_orders                                                      sales_orders[]
   sales_targets                                                     sales_targets[]
   saved_requests                                                    saved_requests[]
+  saved_views                                                       saved_views[]
   sessions                                                          sessions[]
   sidebar_items                                                     sidebar_items[]
   tasks                                                             tasks[]
@@ -3996,6 +4007,8 @@ model refunds {
   created_at          DateTime           @default(now()) @db.Timestamptz(6)
   updated_at          DateTime           @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?          @db.Timestamptz(6)
+  foreign_amount      Decimal?           @db.Decimal(18, 4)
+  bank_amount         Decimal?           @db.Decimal
   bank_accounts       bank_accounts      @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   credit_notes        credit_notes?      @relation(fields: [company_id, credit_note_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   customers           customers?         @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
@@ -4004,8 +4017,6 @@ model refunds {
   payments_received   payments_received? @relation(fields: [company_id, payment_received_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   supplier_credits    supplier_credits?  @relation(fields: [company_id, supplier_credit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   suppliers           suppliers?         @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
-  foreign_amount      Decimal?           @db.Decimal(18, 4)
-  bank_amount         Decimal?           @db.Decimal
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -4185,4 +4196,37 @@ model password_resets {
   users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
 
   @@index([user_id], map: "password_resets_user")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model item_alternatives {
+  company_id                                         String    @db.Uuid
+  item_id                                            String    @db.Uuid
+  other_id                                           String    @db.Uuid
+  created_by                                         String?   @db.Uuid
+  created_at                                         DateTime  @default(now()) @db.Timestamptz(6)
+  companies                                          companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  items_item_alternatives_company_id_item_idToitems  items     @relation("item_alternatives_company_id_item_idToitems", fields: [company_id, item_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  items_item_alternatives_company_id_other_idToitems items     @relation("item_alternatives_company_id_other_idToitems", fields: [company_id, other_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  users                                              users?    @relation(fields: [created_by], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([company_id, item_id, other_id])
+  @@index([company_id, other_id], map: "item_alternatives_other")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model saved_views {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id String    @db.Uuid
+  user_id    String    @db.Uuid
+  module     String
+  name       String
+  query      String
+  is_shared  Boolean   @default(false)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  companies  companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users     @relation(fields: [user_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, user_id, module, name])
 }

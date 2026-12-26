@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { alternatives } from '../items/alternatives.js';
 import { z } from 'zod';
 import { activeRules } from '../approvals/approvals.controller.js';
 import { decide, mayApprove } from '../approvals/engine.js';
@@ -103,20 +104,22 @@ export class SalesDocuments {
   async full(tx: Tx, me: Ctx, type: SalesDoc, id: string) {
     const d = SALES[type];
     const doc = await this.load(tx, me, type, id);
-    const lines = await (tx as any)[d.items].findMany({ where: { [d.parent]: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { sku: true, name_ar: true, track_stock: true } } } });
+    const lines = await (tx as any)[d.items].findMany({ where: { [d.parent]: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { sku: true, name_ar: true, track_stock: true, part_number: true, warranty_months: true } } } });
     const customer = await tx.customers.findUniqueOrThrow({ where: { id: doc.customer_id }, include: { addresses: { where: { is_default: true }, take: 1 } } });
     const warehouse = doc.warehouse_id ? await tx.warehouses.findUnique({ where: { id: doc.warehouse_id }, select: { name: true } }) : null;
     // What an open order can be served from: everything in stock that other orders did not claim.
     const open = type === 'sales_order' && me.modules.has('stock') && ['approved', 'partially_delivered', 'invoiced'].includes(doc.status);
     const have = open ? await levels(tx, lines.flatMap((l: any) => l.item_id ?? [])) : null;
     const missing = (l: any) => { const h = have?.get(l.item_id); const need = l.quantity.minus(l.delivered_quantity).mul(l.unit_factor); return h && l.items?.track_stock ? Prisma.Decimal.max(0, Prisma.Decimal.min(need, h.reserved.minus(h.on_hand))) : null; };
+    const short = have ? lines.filter((l: any) => l.item_id && Number(missing(l)) > 0).map((l: any) => l.item_id as string) : [];
+    const instead = short.length ? await alternatives(tx, me, short) : null;
     const invoices = type === 'invoice' ? [id] : (await tx.invoices.findMany({ where: { deleted_at: null, status: 'posted', ...(type === 'quotation' ? { OR: [{ quotation_id: id }, { sales_orders: { quotation_id: id } }] } : { sales_order_id: id }) }, select: { id: true } })).map((i) => i.id);
     const approval = await tx.approvals.findFirst({ where: { document_type: type, document_id: id }, orderBy: { created_at: 'desc' }, include: { users_approvals_company_id_decided_byTousers: { select: { name: true } }, approval_rules: { select: { name: true } } } });
     let canDecide = approval?.status === 'pending' && me.permissions.has('approvals:approve');
     if (approval && canDecide) try { mayApprove(me, SALES[type].module, approval); } catch { canDecide = false; }
     return {
       ...doc, customer: { id: customer.id, name: customer.name, name_ar: customer.name_ar, phone: customer.phone, email: customer.email, tax_number: customer.tax_number, address: customer.addresses[0]?.line1 ?? null, document_language: customer.document_language },
-      lines: lines.map(({ units, items, ...l }: any) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null, ...(have && { missing: missing({ ...l, items }) }) })), warehouse: warehouse?.name ?? null, salesman: doc.salesman_id ? ((await tx.users.findUnique({ where: { id: doc.salesman_id }, select: { name: true } }))?.name ?? null) : null, to_confirm: await toConfirm(tx, me, invoices), ...(type === 'invoice' && { ...standing(doc as Parameters<typeof standing>[0], (await this.settings(tx)).today), settlements: await settlements(tx, me, 'customer', id) }), ...(type === 'sales_order' && { files: await orderFiles(tx, id) }), related: await related(tx, me, type, id), history: await history(tx, type, id),
+      lines: lines.map(({ units, items, ...l }: any) => ({ ...l, unit: units?.symbol ?? '', sku: items?.sku ?? '', name_ar: items?.name_ar ?? null, part_number: items?.part_number ?? null, warranty_months: items?.warranty_months ?? null, ...(have && { missing: missing({ ...l, items }), instead: instead?.get(l.item_id)?.filter((x) => x.is_active && Number(x.free) > 0) }) })), warehouse: warehouse?.name ?? null, salesman: doc.salesman_id ? ((await tx.users.findUnique({ where: { id: doc.salesman_id }, select: { name: true } }))?.name ?? null) : null, to_confirm: await toConfirm(tx, me, invoices), ...(type === 'invoice' && { ...standing(doc as Parameters<typeof standing>[0], (await this.settings(tx)).today), settlements: await settlements(tx, me, 'customer', id) }), ...(type === 'sales_order' && { files: await orderFiles(tx, id) }), related: await related(tx, me, type, id), history: await history(tx, type, id),
       approval: approval && { id: approval.id, can_decide: canDecide, status: approval.status, reason: approval.reason, note: approval.decision_note, decided_by: approval.users_approvals_company_id_decided_byTousers?.name ?? null, rule: approval.approval_rules?.name ?? null },
     };
   }

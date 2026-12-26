@@ -1,10 +1,12 @@
 'use client';
-import { ArrowLeft, Download, MoreHorizontal, Plus, X } from 'lucide-react';
+import { ArrowLeft, Columns3, Download, List as Rows, MoreHorizontal, Plus, X } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useState, type ReactNode } from 'react';
+import { api } from '@/lib/api';
 import { FilterButton, FilterChips, sorting, useList, type Filter, type SortKey } from './filters';
 import { useMe } from './me';
+import { SaveView, useViews, ViewLinks } from './views';
 import { Unsaved } from './unsaved';
 import { ariaSort, Button, Confirm, cx, Empty, ErrorNote, Loading, Menu, Pager, primaryLink, SortHead, Td, thead, useAction, useLoad } from './ui';
 
@@ -20,7 +22,7 @@ interface Props<T> {
   /** More ways to narrow the list, behind the Filter button. */
   filters?: Filter[];
   detail: (id: string, changed: () => void) => ReactNode; /** Left out for lists that nobody adds to by hand. */ form?: (id: string | null) => ReactNode;
-  extra?: Record<string, ReactNode>; menu?: ReactNode; /** Between the heading and the list, such as tabs. */ top?: ReactNode; empty: ReactNode; exportable?: boolean; bulk?: Bulk<T>[]; name: (r: T) => string;
+  extra?: Record<string, ReactNode>; menu?: ReactNode; /** Between the heading and the list, such as tabs. */ top?: ReactNode; /** The same records as columns, for those that move through steps. Gets the filters as the server takes them. */ board?: (args: string) => ReactNode; empty: ReactNode; exportable?: boolean; bulk?: Bulk<T>[]; name: (r: T) => string;
 }
 
 /** List, record beside the list, and form: the same behaviour for every kind of record. The address keeps search, view and page. */
@@ -37,16 +39,22 @@ export function Records<T extends { id: string }>(p: Props<T>) {
   const special = slug[0] ? p.extra?.[slug[0]] : undefined;
   const open = !isForm && !special ? slug[0] : undefined;
 
-  const { data, error, reload } = useLoad<{ total: number; rows: T[] }>(isForm || special ? null : `${p.path}?${list.args}`);
+  const views_ = useViews(p.module, list, !isForm && !special);
+  const [saving, setSaving] = useState(false);
+  const [drop, setDrop] = useState<{ id: string; name: string } | null>(null);
+  const board = !!p.board && !open && list.value('show') === 'board';
+  const { data, error, reload } = useLoad<{ total: number; rows: T[] }>(isForm || special || board ? null : `${p.path}?${list.args}`);
 
   if (isForm) return p.form!(slug[0] === 'new' ? null : slug[0]!);
   if (special) return special;
   const all = `All ${p.title.toLowerCase()}`;
+  const saved = <ViewLinks views={views_} go={(query) => { setPicked(new Set()); router.replace(`${open ? `${p.path}/${open}` : p.path}?${query}`, { scroll: false }); }} onSave={() => setSaving(true)} onRemove={setDrop} />;
+  const dialogs = <>{saving && <SaveView module={p.module} query={views_.query} onClose={() => setSaving(false)} onSaved={views_.reload} />}{drop && <Confirm t={t} danger title={`${t('Delete')} ${drop.name}?`} action={t('Delete')} onClose={() => setDrop(null)} onConfirm={async () => { await api('DELETE', `/views/${drop.id}`); await views_.reload(); setDrop(null); }}>{t('Only the saved view goes away. The records stay.')}</Confirm>}</>;
   const views = p.filter ? (
-    <Menu bare label={<h1 className="text-lg font-semibold">{view ? `${p.filter.options.find(([k]) => k === view)?.[1] ?? ''}${p.filter.whole ? '' : ` ${p.title.toLowerCase()}`}` : t(all)}</h1>}>
-      <button onClick={() => go({ [p.filter!.name]: '' })}>{all}</button>{p.filter.options.map(([k, l]) => <button key={k} onClick={() => go({ [p.filter!.name]: k })}>{l}</button>)}
+    <Menu bare label={<h1 className="text-lg font-semibold">{views_.open ? views_.open.name : view ? `${p.filter.options.find(([k]) => k === view)?.[1] ?? ''}${p.filter.whole ? '' : ` ${p.title.toLowerCase()}`}` : t(all)}</h1>}>
+      <button onClick={() => go({ [p.filter!.name]: '' })}>{all}</button>{p.filter.options.map(([k, l]) => <button key={k} onClick={() => go({ [p.filter!.name]: k })}>{l}</button>)}{saved}
     </Menu>
-  ) : <h1 className="text-lg font-semibold">{t(p.title)}</h1>;
+  ) : views_.rows.length || views_.query ? <Menu bare label={<h1 className="text-lg font-semibold">{views_.open?.name ?? t(p.title)}</h1>}><button onClick={() => router.replace(open ? `${p.path}/${open}` : p.path, { scroll: false })}>{t(all)}</button>{saved}</Menu> : <h1 className="text-lg font-semibold">{t(p.title)}</h1>;
   const canAdd = !!p.form && can(`${p.module}:create`);
   const add = canAdd && <Link href={`${p.path}/new`} className={primaryLink}><Plus size={16} /><span className="max-sm:sr-only">{t('New')}</span></Link>;
   const sorts = p.columns.flatMap((c): SortKey[] => (c.sort ? [[c.sort, c.head]] : []));
@@ -57,7 +65,7 @@ export function Records<T extends { id: string }>(p: Props<T>) {
   const toggle = (id: string) => setPicked((x) => { const n = new Set(x); if (!n.delete(id)) n.add(id); return n; });
 
   if (open) return (
-    <div className="flex h-full">
+    <div className="flex h-full">{dialogs}
       <aside aria-label={p.title} className="hidden w-76 shrink-0 flex-col border-e border-line lg:flex">
         <div className="flex h-15 shrink-0 items-center gap-2 border-b border-line px-4 [&_h1]:text-[15px]"><div className="me-auto">{views}</div>{canAdd && <Link href={`${p.path}/new`} aria-label={`New ${p.one}`} className={cx(primaryLink, 'px-2')}><Plus size={16} /></Link>}</div>
         {chips && <div className="border-b border-line px-4 py-2 empty:hidden">{chips}</div>}
@@ -76,14 +84,14 @@ export function Records<T extends { id: string }>(p: Props<T>) {
   const chosen = data?.rows.filter((r) => picked.has(r.id)) ?? [];
   const bulk = (p.bulk ?? []).filter((b) => can(b.need));
   return (
-    <>
+    <>{dialogs}
       {chosen.length ? <BulkBar rows={chosen} actions={bulk} name={p.name} onClear={() => setPicked(new Set())} onDone={reload} /> : (
-        <header className="sticky top-0 z-10 flex min-h-15 flex-wrap items-center gap-2.5 bg-white px-5 py-2.5"><div className="me-auto">{views}</div><FilterButton list={list} filters={filters} sorts={sorts} />{add}
+        <header className="sticky top-0 z-10 flex min-h-15 flex-wrap items-center gap-2.5 bg-white px-5 py-2.5"><div className="me-auto">{views}</div><FilterButton list={list} filters={filters} sorts={board ? [] : sorts} />{p.board && <Button aria-label={t(board ? 'Show as a list' : 'Show as a board')} title={t(board ? 'Show as a list' : 'Show as a board')} onClick={() => go({ show: board ? '' : 'board' })}>{board ? <Rows size={16} /> : <Columns3 size={16} />}</Button>}{add}
           {(p.menu || (p.exportable !== false && can(`${p.module}:export`))) && <Menu label={<MoreHorizontal size={17} aria-label="More" />}>{p.menu}{p.exportable !== false && can(`${p.module}:export`) && <a href={`/api/v1/exports/${p.module}`} download><Download size={15} className="me-2 inline" />Export {p.title.toLowerCase()}</a>}</Menu>}
           {chips && <div className="w-full empty:hidden">{chips}</div>}
         </header>)}
       {p.top}
-      {!data ? <Loading error={error} /> : <>
+      {board ? p.board!(list.args) : !data ? <Loading error={error} /> : <>
         {error && <div className="p-5"><ErrorNote error={error} /></div>}
         {data.rows.length ? <><ul className="divide-y divide-line border-y border-line md:hidden">{data.rows.map((r) => { const l = p.line(r); return (
           <li key={r.id}><Link href={`${p.path}/${r.id}${kept}`} className="block px-5 py-3 active:bg-side">
