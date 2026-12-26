@@ -73,6 +73,12 @@ EVOLUTION_API_KEY=... SMTP_PASSWORD=... node infra/n8n/make.mjs \
 
 It writes `infra/n8n/out` (never committed): import `credentials.json` and the two workflows into n8n, activate them, and add the lines of `app.env` to `.env`. Then open WhatsApp in the app, add a number and scan its QR code. Evolution API must run with `LOG_LEVEL` without `DEBUG` in production, because its debug log holds messages.
 
+### AI
+
+Set `ANTHROPIC_API_KEY` in `.env` (from https://platform.claude.com). The default model is `claude-opus-5-6`, which keeps requests for 30 days at Anthropic. The AI works through the same API as people do, with the rights of the person who asks, and it cannot approve, send, delete, void or record payments. The agents start switched off: each company turns them on under AI > Agents. A plan's `monthly_ai_budget` limits the cost of a company in US dollars.
+
+Voice in the Ask button uses the speech recognition of the browser (Chrome, Edge and Safari send the sound to their maker for that). With `SPEECH_URL`, a Whisper-compatible server does it instead, and voice messages from WhatsApp are written down too.
+
 One API server at least needs `WORKER=on`: it sends the queue and does the daily work (reminders, recurring documents, expiry).
 
 ## Phases
@@ -83,5 +89,5 @@ One API server at least needs `WORKER=on`: it sends the queue and does the daily
 4. **Accounts: done.** Payments in and out, credit notes and supplier credits, cheques with later dates, banking with statement import and matching, expenses with receipt photos, journals, chart of accounts, daily collections and cash handover, day and month closing, profit and loss, balance sheet, trial balance, cash flow, ledgers, receivables and payables by age, sales and stock reports, taxes, sales targets and performance per salesperson.
 5. **Van sales and fleet: done.** Vehicles, drivers, papers with expiry, fuel and repairs, van loading confirmed by both sides, selling from the van with signature and without a connection, credit within the limit, returns, collections, settlement with differences, routes, trips, driver page and driver app, live map, van reports.
 6. **WhatsApp and n8n: done.** Numbers with QR code, inbox, message log, rules for sending with approval, follow-ups and reminders, payment proofs marked for checking, daily report to the owner, recurring invoices and journals, notifications. Tried with a real n8n; not yet with a real WhatsApp number.
-7. AI agents
+7. **AI agents: done.** The Ask button on every page (text, voice, photos and PDFs) that finds figures and prepares drafts within the rights of who asks, agents that read customer chats and prepare enquiries, quotations, orders and answers for approval, morning checks of stock and books, a log of everything they did with its cost, and a monthly budget by plan. Tested against a stand-in for the AI service; not yet with a real key.
 8. Go live

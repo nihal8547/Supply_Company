@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { forget } from '@/lib/offline';
+import { AskBubble } from './ai/ask';
 import { useMe } from './me';
 import { Bell } from './notifications';
 import { cx, Dialog, Input, Sheet } from './ui';
@@ -113,6 +114,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
         {sheet === 'new' ? quick.map(([name, list]) => <SheetGroup key={name} name={t(name)}>{list.map((p) => <SheetLink key={p.key} href={newPath(p.key, p.path)} onClick={() => setSheet(null)}><Plus size={15} className="text-brand" />{t(ONE[p.key]!)}</SheetLink>)}</SheetGroup>)
           : groups.filter((g) => sheet === 'menu' || g.key === sheet).map((g) => <SheetGroup key={g.key} name={sheet === 'menu' ? t(g.name) : undefined}>{g.items.map((i) => <SheetLink key={i.key} href={i.path} on={path === i.path || path.startsWith(`${i.path}/`)} onClick={() => setSheet(null)}>{t(i.name)}</SheetLink>)}</SheetGroup>)}
       </Sheet>}
+      <AskBubble />
       {finder && <Finder onClose={() => setFinder(false)} pages={me.user.is_platform_admin ? PLATFORM.items : me.pages} />}
     </div>
   );

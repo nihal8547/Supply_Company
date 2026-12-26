@@ -1,9 +1,10 @@
 'use client';
-import { ArrowLeft, Check, CheckCheck, Download, FileText, Info, Mic, SendHorizontal, UserRound, X } from 'lucide-react';
+import { ArrowLeft, Check, CheckCheck, Download, FileText, Info, Mic, SendHorizontal, Sparkles, UserRound, X } from 'lucide-react';
 import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
+import { Decide } from '../ai/agents';
 import { useList } from '../filters';
 import { useMe } from '../me';
 import { Picker } from '../picker';
@@ -14,7 +15,7 @@ import { ClaimDialog, MessageStatus } from './send';
 interface Chat { id: string; name: string | null; contact_address: string; via: string; last_body: string | null; last_direction: string | null; last_message_at: string; unread_count: number; assignee: string | null }
 interface Message { id: string; direction: 'in' | 'out'; kind: string; body: string | null; status: string | null; file_name: string | null; mime_type: string | null; author_name: string | null; sent_at: string; claim: { id: string; status: string } | null; document: { module: string; id: string; number: string } | null }
 interface Doc { id: string; number: string; status: string; total: string; currency: string; amount_paid?: string }
-interface Full extends Chat { customer_id: string | null; supplier_id: string | null; assigned_to: string | null; is_archived: boolean; customer: { id: string; name: string; phone: string | null } | null; supplier: { id: string; name: string } | null; stopped: boolean; agreed: boolean; balance: string | null; documents: Record<'quotations' | 'sales_orders' | 'invoices', Doc[]> | null; more: boolean; messages: Message[]; waiting: { id: string; body: string; status: string; reason: string | null; purpose: string; created_at: string }[] }
+interface Full extends Chat { customer_id: string | null; supplier_id: string | null; assigned_to: string | null; is_archived: boolean; customer: { id: string; name: string; phone: string | null } | null; supplier: { id: string; name: string } | null; stopped: boolean; agreed: boolean; balance: string | null; documents: Record<'quotations' | 'sales_orders' | 'invoices', Doc[]> | null; more: boolean; messages: Message[]; waiting: { id: string; body: string; status: string; reason: string | null; purpose: string; created_at: string }[]; suggestions: { id: string; name: string | null; title: string | null; details: string[] }[] }
 const SHOW: [string, string][] = [['', 'All chats'], ['unread', 'Unread'], ['mine', 'Mine'], ['unassigned', 'Nobody’s'], ['archived', 'Put away']];
 const nameOf = (c: { name: string | null; via: string; contact_address: string }) => c.name ?? address(c.via, c.contact_address);
 
@@ -80,6 +81,7 @@ function ChatView({ id, back, changed }: { id: string; back: string; changed: ()
         {!all.length && !c.waiting.length && <p className="py-10 text-center text-muted">Nothing was written yet.</p>}
         {all.map((m) => { const d = date(m.sent_at); const head = d !== day; day = d; return <div key={m.id} className="space-y-2">{head && <p className="py-1 text-center text-xs text-muted">{d}</p>}<Bubble m={m} time={clock(m.sent_at)}>{m.direction === 'in' && c.customer && can('payments_received:create') && !m.claim && ['image', 'document'].includes(m.kind) && <button className="mt-1 text-xs font-medium text-brand hover:underline" onClick={() => setAsk({ claim: m })}>This is a payment proof</button>}</Bubble></div>; })}
         {c.waiting.map((w) => <div key={w.id} className="flex justify-end"><div className="max-w-[80%] rounded-lg border border-dashed border-control bg-white px-3 py-2"><p dir="auto" className="break-words whitespace-pre-wrap">{w.body}</p><p className="mt-1 text-end text-xs text-muted"><MessageStatus value={w.status} />{w.reason && ` ${w.reason}`}{can('message_log:view') && <> <Link className="text-brand hover:underline" href={`/message-log/${w.id}`}>Open</Link></>}</p></div></div>)}
+        {c.suggestions.map((s) => <div key={s.id} className="flex justify-end"><div className="max-w-[80%] rounded-lg border border-brand/40 bg-white px-3 py-2"><p className="flex items-center gap-1.5 text-xs text-muted"><Sparkles size={13} className="text-brand" />The AI suggests: {s.name}</p><p dir="auto" className="mt-0.5 font-medium">{s.title}</p>{s.details.filter((d) => d !== s.title).map((d, i) => <p key={i} dir="auto" className="break-words whitespace-pre-wrap">{d}</p>)}<Decide id={s.id} onDone={refresh} /></div></div>)}
       </div></div>
       {failed && <div className="p-3"><ErrorNote error={failed} /></div>}
       {c.stopped ? <p className="border-t border-line px-4 py-3 text-muted">This person asked not to get messages.</p> : send && (c.via === 'whatsapp' && !c.agreed ? <div className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3"><p className="me-auto text-muted">You can write once they have written to you or agreed to messages.</p>{can('whatsapp:edit') && <Button onClick={() => setAsk('agreed')}>They agreed</Button>}</div> : <Reply id={id} onSent={async () => { low.current = true; await refresh(); }} />)}

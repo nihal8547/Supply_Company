@@ -163,6 +163,7 @@ describe('asking', () => {
     const both = await Promise.all([a.owner('POST', `/ai/actions/${c.id}`, { accept: true }), a.owner('POST', `/ai/actions/${c.id}`, { accept: true })]);
     expect(both.map((x) => x.status).sort()).toEqual([200, 409]);
     expect((await get('/expenses')).rows[0]).toMatchObject({ amount: '120', description: 'Fuel' });
+    expect(both.find((x) => x.status === 200)!.body.title).toMatch(/^Expense \S+: 120\.00$/);
     ai.on(steps(use('record_expense', { ...fuel, description: 'No' }), say('Check')));
     const no = (await ask(a.owner, 'again')).lines.find((l) => l.type === 'confirm');
     await ok(a.owner('POST', `/ai/actions/${no.id}`, { accept: false }));
