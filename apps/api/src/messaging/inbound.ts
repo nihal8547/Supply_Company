@@ -153,7 +153,7 @@ export class Inbound {
 
   /** Who a number belongs to. Two owners of one number: nobody is chosen, and staff link the chat. */
   private async party(tx: Tx, address: string, currency: string): Promise<{ customer_id?: string; supplier_id?: string }> {
-    const tail = address.slice(-8);
+    const tail = address.replace(/\D/g, '').slice(-8); // digits only: it becomes part of the query below
     const digits = (c: string) => Prisma.raw(`regexp_replace(coalesce(${c}, ''), '\\D', '', 'g') LIKE '%${tail}'`);
     const find = (table: 'customers' | 'suppliers', key: 'customer_id' | 'supplier_id') => tx.$queryRaw<{ id: string; a: string | null; b: string | null }[]>`
       SELECT id, whatsapp AS a, phone AS b FROM ${Prisma.raw(table)} WHERE deleted_at IS NULL AND (${digits('whatsapp')} OR ${digits('phone')})

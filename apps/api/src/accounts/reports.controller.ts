@@ -115,11 +115,16 @@ export class FinancialReportsController {
   cash(@Me() me: Ctx, @Res() res: Response, @Query(new Zod(span)) q: z.infer<typeof span>) {
     return this.send(me, res, 'Cash Flow', q.format, async (tx) => {
       const { from, to } = await this.span(tx, q);
-      const at = async (d: Date) => (await tx.$queryRaw<{ v: Dec }[]>`SELECT coalesce(sum(l.debit - l.credit), 0) AS v FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE j.status = 'posted' AND j.journal_date <= ${d}::date AND l.account_id IN (SELECT account_id FROM bank_accounts)`)[0]!.v;
+      const cash = (await tx.$queryRaw<{ id: string }[]>`SELECT DISTINCT account_id AS id FROM bank_accounts WHERE account_id IS NOT NULL`).map((r) => r.id);
+      const at = async (d: Date) => (await tx.$queryRaw<{ v: Dec }[]>`SELECT coalesce(sum(l.debit - l.credit), 0) AS v FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE j.status = 'posted' AND j.journal_date <= ${d}::date AND l.account_id = ANY (${cash}::uuid[])`)[0]!.v;
+      // One pass over the entries. Looking up the cash side of each entry with a subquery could take the database minutes when it guessed the sizes wrong.
       const rows = await tx.$queryRaw<{ id: string; code: string; name: string; amount: Dec }[]>`
-        SELECT a.id, a.code, a.name, sum(l.credit - l.debit) AS amount FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id
-        WHERE j.status = 'posted' AND j.journal_date BETWEEN ${from}::date AND ${to}::date AND l.account_id NOT IN (SELECT account_id FROM bank_accounts)
-          AND EXISTS (SELECT 1 FROM journal_lines c WHERE c.journal_id = j.id AND c.account_id IN (SELECT account_id FROM bank_accounts)) GROUP BY a.id HAVING sum(l.credit - l.debit) <> 0 ORDER BY a.code`;
+        SELECT a.id, a.code, a.name, x.amount FROM (
+          SELECT account_id, sum(amount) AS amount FROM (
+            SELECT l.account_id, l.credit - l.debit AS amount, bool_or(l.account_id = ANY (${cash}::uuid[])) OVER (PARTITION BY l.journal_id) AS moved_cash
+            FROM journal_lines l JOIN journals j ON j.id = l.journal_id WHERE j.status = 'posted' AND j.journal_date BETWEEN ${from}::date AND ${to}::date
+          ) e WHERE moved_cash AND NOT account_id = ANY (${cash}::uuid[]) GROUP BY account_id HAVING sum(amount) <> 0
+        ) x JOIN accounts a ON a.id = x.account_id ORDER BY a.code`;
       return { from, to, opening: await at(addDays(from, -1)), closing: await at(to), money_in: rows.filter((r) => r.amount.gt(0)), money_out: rows.filter((r) => r.amount.lt(0)).map((r) => ({ ...r, amount: r.amount.neg() })), change: total(rows) };
     }, (r) => [{ section: 'Opening balance', code: '', account: '', amount: r.opening }, ...flat('Money in', r.money_in), ...flat('Money out', r.money_out), { section: 'Closing balance', code: '', account: '', amount: r.closing }]);
   }

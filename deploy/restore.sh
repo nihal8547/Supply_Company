@@ -18,6 +18,7 @@ load supply_restore || { sql postgres 'DROP DATABASE supply_restore'; echo 'This
 echo "In the backup: $(sql supply_restore "$count")"
 if [ -n "$test" ]; then sql postgres 'DROP DATABASE supply_restore'; echo 'The backup is good.'; exit; fi
 
+sql supply_restore ANALYZE # without this, reports are slow until PostgreSQL has measured the tables itself
 echo "In use now:    $(sql supply "$count")"
 read -r -p "Everything entered after this backup will be out of use. Type RESTORE to go on: " answer
 [ "$answer" = RESTORE ] || { sql postgres 'DROP DATABASE supply_restore'; echo 'Nothing was changed.'; exit 1; }

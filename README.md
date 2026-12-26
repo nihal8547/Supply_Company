@@ -42,6 +42,8 @@ pnpm typecheck
 pnpm test                  # creates and drops its own database, supply_test
 ```
 
+`test/model.test.ts` works out three months of business on its own, in six currencies, and compares every report with it. `test/security.test.ts` calls every address of the API as a stranger, as a user without rights and as another company; a new address without a rule fails it.
+
 ## How it fits together
 
 - **Modules.** `apps/api/src/modules.registry.ts` is the only list of pages, permissions and cross-page buttons. Disabling a module removes it from the sidebar, from other pages and from the API.
