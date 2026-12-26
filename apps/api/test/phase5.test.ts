@@ -294,7 +294,7 @@ describe('selling from a van', () => {
 
 describe('trips', () => {
   const note = async (c: any, i: any, q = '2') => ok(a.owner('POST', '/delivery-notes', { customer_id: c.id, warehouse_id: main, lines: [line(i, q)] }));
-  const png = `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0]).toString('base64')}`;
+  const png = `data:image/png;base64,${Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010806000000 1f15c4890000000d49444154789c6360606060000000050001a5f645400000000049454e44ae426082'.replace(' ', ''), 'hex').toString('base64')}`;
   it('takes deliveries from plan to signature, with the position only while it runs', async () => {
     const x = await item(); await stockUp(x.id, '20', '4');
     const c1 = await customer(); const c2 = await customer();
