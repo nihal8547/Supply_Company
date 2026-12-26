@@ -9,6 +9,8 @@ import { sheet } from '../items/import-columns.js';
 import { XLSX } from '../items/imports.controller.js';
 import { inBranch, visible, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
+import { seenMessages } from '../messaging/send.controller.js';
+import { PURPOSES, type Purpose } from '../messaging/text.js';
 import { stockRows } from '../inventory/stock.controller.js';
 
 const LIMIT = 20_000;
@@ -48,6 +50,9 @@ Object.assign(KINDS, {
   cheques: async (tx) => (await tx.cheques.findMany({ where: { OR: [{ payments_received: { some: { status: { not: 'draft' } } } }, { payments_made: { some: { status: { not: 'draft' } } } }] }, orderBy: { due_on: 'asc' }, take: LIMIT, include: { customers: { select: { name: true } }, suppliers: { select: { name: true } } } })).map((c) => ({ cheque_number: c.cheque_number, bank: c.bank_name, direction: c.direction, party: c.customers?.name ?? c.suppliers?.name, date: c.due_on, amount: c.amount, status: c.status, cleared_on: c.cleared_on })),
   journals: async (tx) => (await tx.journal_lines.findMany({ where: { journals: { status: 'posted', deleted_at: null } }, orderBy: [{ journals: { journal_date: 'desc' } }, { journal_id: 'asc' }], take: LIMIT, include: { journals: true, accounts: true } })).map((l) => ({ number: l.journals.number, date: l.journals.journal_date, memo: l.journals.memo, code: l.accounts.code, account: l.accounts.name, description: l.description, debit: l.debit, credit: l.credit })),
   chart_of_accounts: async (tx) => (await tx.accounts.findMany({ where: { deleted_at: null }, orderBy: { code: 'asc' } })).map((a) => ({ code: a.code, name: a.name, name_ar: a.name_ar, type: a.type, active: a.is_active ? 'yes' : 'no' })),
+  message_log: async (tx, me) => (await tx.message_queue.findMany({ where: seenMessages(me), orderBy: { created_at: 'desc' }, take: LIMIT })).map((m) => ({ created_at: m.created_at.toISOString(), to: m.party_name, address: m.recipient, via: m.via, kind: PURPOSES[m.purpose as Purpose].name, document: m.document_number, status: m.status, reason: m.blocked_reason, sent_at: m.sent_at?.toISOString(), text: m.body })),
+  recurring_invoices: async (tx, me) => (await tx.recurring_invoices.findMany({ where: { deleted_at: null, invoices: { AND: visible(me) as Prisma.invoicesWhereInput[] } }, orderBy: { next_run_on: 'asc' }, take: LIMIT, include: { invoices: { include: { customers: { select: { name: true } } } } } })).map((r) => ({ name: r.name, customer: r.invoices.customers.name, copy_of: r.invoices.number, amount: r.invoices.total, every: `${r.every_n} ${r.period}`, starts_on: r.starts_on, next_on: r.next_run_on, ends_on: r.ends_on, active: r.is_active ? 'yes' : 'no', problem: r.last_error })),
+  recurring_journals: async (tx) => (await tx.recurring_journals.findMany({ where: { deleted_at: null }, orderBy: { next_run_on: 'asc' }, take: LIMIT, include: { journals: true } })).map((r) => ({ name: r.name, copy_of: r.journals.number, memo: r.journals.memo, every: `${r.every_n} ${r.period}`, starts_on: r.starts_on, next_on: r.next_run_on, ends_on: r.ends_on, active: r.is_active ? 'yes' : 'no', problem: r.last_error })),
 } satisfies typeof KINDS);
 async function payments(tx: Tx, me: Ctx, side: Side) {
   const x = SIDES[side];

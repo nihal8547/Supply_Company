@@ -138,6 +138,12 @@ export function useLoad<T>(path: string | null) {
   useEffect(() => { void reload(); }, [reload]);
   return { data, error, reload };
 }
+/** Asks again every few seconds while the page is on screen. */
+export function useEvery(ms: number, fn: () => unknown) {
+  const last = useRef(fn);
+  useEffect(() => { last.current = fn; });
+  useEffect(() => { const h = setInterval(() => { if (!document.hidden) void last.current(); }, ms); return () => clearInterval(h); }, [ms]);
+}
 export function useDebounced<T>(value: T, ms = 250) {
   const [v, set] = useState(value);
   useEffect(() => { const h = setTimeout(() => set(value), ms); return () => clearTimeout(h); }, [value, ms]);

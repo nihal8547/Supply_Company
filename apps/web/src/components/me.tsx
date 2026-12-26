@@ -13,6 +13,8 @@ export interface Me {
   company: { id: string; name: string; logo_url: string | null; timezone: string; paper_size: string; currency: { code: string; symbol: string; decimals: number } } | null;
   sidebar: { key: string; name: string; items: NavItem[] }[];
   pages: NavItem[];
+  /** Everything that is switched on, also when this person may not open it. */
+  modules: string[];
   permissions: string[];
   can_see_cost?: boolean;
   links: Record<string, Link[]>;
@@ -25,6 +27,8 @@ interface Value extends Me {
   /** Today's date where the company is, not where this device is. */
   today: string;
   date: (d: string | Date | null | undefined, time?: boolean) => string;
+  /** Hours and minutes where the company is. */
+  clock: (d: string) => string;
 }
 const Context = createContext<Value | null>(null);
 export const useMe = () => {
@@ -67,6 +71,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
       ...me, reload, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
       today: new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date()),
       money: (v, withCode) => v == null ? '–' : whole(`${(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${withCode ? ` ${code}` : ''}`),
+      clock: (d) => whole(new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: zone }).format(new Date(d))),
       date: (d, time) => d ? whole(new Intl.DateTimeFormat(me.user.language === 'ar' ? 'ar-QA-u-nu-latn' : 'en-GB', { dateStyle: 'medium', ...(time && { timeStyle: 'short' }), timeZone: zone }).format(new Date(d))) : '–',
     };
   }, [me, reload]);

@@ -34,9 +34,11 @@ export interface Ctx extends Identity {
 export type AuthedRequest = Request & { identity?: Identity; ctx?: Ctx };
 
 export const ACCESS = 'access';
-export type Access = { kind: 'public' } | { kind: 'signed-in' } | { kind: 'platform' } | { kind: 'member' } | { kind: 'perm'; module: string; action: Action };
+export type Access = { kind: 'public' } | { kind: 'machine' } | { kind: 'signed-in' } | { kind: 'platform' } | { kind: 'member' } | { kind: 'perm'; module: string; action: Action };
 /** Every route must carry one of these; the guard refuses routes without one. */
 export const Public = () => SetMetadata(ACCESS, { kind: 'public' } satisfies Access);
+/** Only for n8n. Its key is checked before the request body is read (see hook.controller.ts). */
+export const Machine = () => SetMetadata(ACCESS, { kind: 'machine' } satisfies Access);
 /** Any signed-in account, even before its first password change. */
 export const SignedIn = () => SetMetadata(ACCESS, { kind: 'signed-in' } satisfies Access);
 export const PlatformAdmin = () => SetMetadata(ACCESS, { kind: 'platform' } satisfies Access);

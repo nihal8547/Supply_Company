@@ -181,8 +181,8 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   return done;
 }
 
-/** Loads a document inside its company, draws it and sends it. The one way every PDF leaves the system. */
-export async function sendPdf(db: Db, me: Ctx, res: Response, type: PdfType, lang: 'en' | 'ar' | undefined, load: (tx: Tx) => Promise<any>) {
+/** Loads a document inside its company and draws it. The one way every PDF is made. */
+export async function drawPdf(db: Db, me: Ctx, type: PdfType, lang: 'en' | 'ar' | undefined, load: (tx: Tx) => Promise<any>) {
   const branding = await db.platform((tx) => tx.platform_settings.findUniqueOrThrow({ where: { id: 1 } }));
   const input = await db.tenant(me.companyId, async (tx): Promise<PdfInput> => {
     const doc = await load(tx);
@@ -191,6 +191,9 @@ export async function sendPdf(db: Db, me: Ctx, res: Response, type: PdfType, lan
     const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: currency } });
     return { type, timezone: s.timezone, paper: s.paper_size as Paper, lang: lang ?? ((doc.customer.document_language ?? s.document_language) as 'en' | 'ar'), decimals, doc, currency, footer: s.document_footer, color: branding.primary_color, company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId } }) };
   });
-  const file = await documentPdf(input);
-  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${input.doc.number.replace(/[^\w.-]/g, '_')}.pdf"` }).send(file);
+  return { file: await documentPdf(input), name: `${input.doc.number.replace(/[^\w.-]/g, '_')}.pdf` };
+}
+export async function sendPdf(db: Db, me: Ctx, res: Response, type: PdfType, lang: 'en' | 'ar' | undefined, load: (tx: Tx) => Promise<any>) {
+  const { file, name } = await drawPdf(db, me, type, lang, load);
+  res.set({ 'Content-Type': 'application/pdf', 'Content-Disposition': `inline; filename="${name}"` }).send(file);
 }

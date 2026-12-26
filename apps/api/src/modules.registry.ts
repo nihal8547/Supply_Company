@@ -57,6 +57,7 @@ export const MODULES: ModuleDef[] = [
   m('sales', 2, 'sales_orders', 'Sales Orders', DOC),
   m('sales', 3, 'delivery_notes', 'Delivery Notes', DOC, { dependsOn: ['stock'] }),
   m('sales', 2, 'invoices', 'Invoices', DOC),
+  m('sales', 6, 'recurring_invoices', 'Recurring Invoices', MASTER, { dependsOn: ['invoices'] }),
   m('sales', 4, 'payments_received', 'Payments Received', DOC, { dependsOn: ['invoices'] }),
   m('sales', 4, 'credit_notes', 'Credit Notes & Returns', DOC, { dependsOn: ['invoices'] }),
 
@@ -88,6 +89,7 @@ export const MODULES: ModuleDef[] = [
   m('accounts', 4, 'cheques', 'Cheques (PDC)', MASTER, { dependsOn: ['banking'] }),
   m('accounts', 4, 'expenses', 'Expenses', DOC),
   m('accounts', 4, 'journals', 'Journals', DOC),
+  m('accounts', 6, 'recurring_journals', 'Recurring Journals', MASTER, { dependsOn: ['journals'] }),
   m('accounts', 4, 'period_closing', 'Period Closing', ['view', 'approve']),
   m('accounts', 4, 'day_closing', 'Day Closing', ['view', 'create', 'approve']),
 
@@ -104,7 +106,7 @@ export const MODULES: ModuleDef[] = [
   m('ai', 7, 'agent_activity', 'Agent Activity', PAGE, { dependsOn: ['agents'] }),
 
   m('automation', 6, 'whatsapp', 'WhatsApp', MASTER),
-  m('automation', 6, 'message_log', 'Message Log', PAGE),
+  m('automation', 6, 'message_log', 'Message Log', ['view', 'approve', 'export']),
   m('automation', 6, 'automation_rules', 'Rules', CONFIG),
 
   m('settings', 1, 'company', 'Company', CONFIG, { core: true }),
@@ -137,6 +139,8 @@ export const LINKS: LinkDef[] = [
   { page: 'sales_orders', key: 'to_invoice', label: 'Create invoice', kind: 'button', needs: ['invoices', 'create'] },
   { page: 'delivery_notes', key: 'to_invoice', label: 'Create invoice', kind: 'button', needs: ['invoices', 'create'] },
   { page: 'invoices', key: 'record_payment', label: 'Record payment', kind: 'button', needs: ['payments_received', 'create'] },
+  { page: 'invoices', key: 'repeat', label: 'Make recurring', kind: 'button', needs: ['recurring_invoices', 'create'] },
+  { page: 'journals', key: 'repeat', label: 'Make recurring', kind: 'button', needs: ['recurring_journals', 'create'] },
   { page: 'invoices', key: 'credit_note', label: 'Create credit note', kind: 'button', needs: ['credit_notes', 'create'] },
   { page: 'purchase_orders', key: 'to_receipt', label: 'Receive goods', kind: 'button', needs: ['goods_receipts', 'create'] },
   { page: 'purchase_orders', key: 'to_bill', label: 'Create bill', kind: 'button', needs: ['bills', 'create'] },

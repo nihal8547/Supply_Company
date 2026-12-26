@@ -6,6 +6,7 @@ import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { forget } from '@/lib/offline';
 import { useMe } from './me';
+import { Bell } from './notifications';
 import { cx, Dialog, Input, Sheet } from './ui';
 
 const ICONS: Record<string, LucideIcon> = { home: Home, crm: Users, sales: ShoppingBag, purchases: ShoppingCart, inventory: Package, van: Truck, accounts: Landmark, reports: BarChart3, ai: Bot, automation: Zap, settings: Settings, platform: Building2 };
@@ -13,11 +14,11 @@ const PLATFORM_ICONS: Record<string, LucideIcon> = { Companies: Building2, Plans
 const PLATFORM = { key: 'platform', name: 'Platform', items: ['Companies', 'Plans', 'Usage', 'Branding'].map((name) => ({ key: name, name, path: `/platform/${name.toLowerCase()}`, phase: 1 })) };
 
 /** Lists that the search box in the top bar can search. */
-const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'vehicles', 'van_loading', 'van_sales', 'van_settlement', 'routes', 'trips', 'van_reports', 'journals', 'chart_of_accounts', 'ageing_reports', 'sales_reports', 'inventory_reports'];
+const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'vehicles', 'van_loading', 'van_sales', 'van_settlement', 'routes', 'trips', 'van_reports', 'journals', 'chart_of_accounts', 'ageing_reports', 'sales_reports', 'inventory_reports', 'inbox', 'message_log', 'recurring_invoices', 'recurring_journals'];
 /** Pages whose new record opens as a dialog instead of a page of its own. */
 const IN_DIALOG = new Set(['follow_ups', 'tasks']);
-const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'payments_received', 'credit_notes']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'payments_made', 'supplier_credits']], ['Accounts', ['expenses', 'journals']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['Van & Fleet', ['van_sales', 'van_settlement', 'van_loading', 'trips', 'routes', 'vehicles']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];
-const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list', delivery_notes: 'Delivery note', suppliers: 'Supplier', purchase_orders: 'Purchase order', goods_receipts: 'Goods receipt', bills: 'Bill', transfers: 'Transfer', stock_counts: 'Stock count', payments_received: 'Payment received', credit_notes: 'Credit note', payments_made: 'Payment made', supplier_credits: 'Supplier credit', expenses: 'Expense', journals: 'Journal', van_sales: 'Van sale', van_settlement: 'Settlement', van_loading: 'Van load', trips: 'Trip', routes: 'Route', vehicles: 'Vehicle' };
+const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'payments_received', 'credit_notes', 'recurring_invoices']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'payments_made', 'supplier_credits']], ['Accounts', ['expenses', 'journals', 'recurring_journals']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['Van & Fleet', ['van_sales', 'van_settlement', 'van_loading', 'trips', 'routes', 'vehicles']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];
+const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list', delivery_notes: 'Delivery note', suppliers: 'Supplier', purchase_orders: 'Purchase order', goods_receipts: 'Goods receipt', bills: 'Bill', transfers: 'Transfer', stock_counts: 'Stock count', payments_received: 'Payment received', credit_notes: 'Credit note', payments_made: 'Payment made', supplier_credits: 'Supplier credit', expenses: 'Expense', journals: 'Journal', van_sales: 'Van sale', van_settlement: 'Settlement', van_loading: 'Van load', trips: 'Trip', routes: 'Route', vehicles: 'Vehicle', recurring_invoices: 'Recurring invoice', recurring_journals: 'Recurring journal' };
 
 /** Pages that belong to a page of the sidebar but have their own address. */
 const PART_OF: Record<string, string> = { '/drivers': '/vehicles', '/vehicle-expenses': '/vehicles' };
@@ -86,6 +87,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
             <summary aria-label={t('Create new')} title={t('Create new')} className="mx-1.5 grid size-7.5 place-items-center rounded-md bg-brand text-white hover:bg-brand-dark"><Plus size={18} /></summary>
             <div className="absolute end-0 z-40 mt-2 flex w-max max-w-[92vw] flex-wrap gap-x-8 gap-y-4 rounded-md border border-line bg-white p-5 shadow-lg">{quick.map(([name, list]) => <div key={name} className="min-w-32"><p className="mb-1.5 text-[11px] font-semibold tracking-wide text-muted uppercase">{t(name)}</p>{list.map((p) => <Link key={p.key} href={newPath(p.key, p.path)} className="flex items-center gap-2 rounded px-2 py-1.5 hover:bg-brand hover:text-white"><Plus size={13} />{t(ONE[p.key]!)}</Link>)}</div>)}</div>
           </details>}
+          {me.company && <Bell />}
           {me.can('company:view') && <Link href="/company" aria-label={t('Settings')} title={t('Settings')} className="rounded-md max-sm:hidden p-1.5 text-muted hover:bg-line/70 hover:text-ink"><Settings size={18} /></Link>}
           <button aria-label={t('Go to page')} title={`${t('Go to page')} (Ctrl K)`} onClick={() => setFinder(true)} className="rounded-md max-sm:hidden p-1.5 text-muted hover:bg-line/70 hover:text-ink"><LayoutGrid size={18} /></button>
           <details className="relative shrink-0" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
@@ -133,7 +135,7 @@ function TopSearch() {
   const path = PART_OF[`/${address.split('/')[1]}`] ?? address;
   const lists = me.pages.filter((p) => SEARCHABLE.includes(p.key));
   const here = lists.find((p) => path === p.path || path.startsWith(`${p.path}/`));
-  const [key, setKey] = useState(here?.key ?? lists[0]?.key);
+  const [key, setKey] = useState(here?.key ?? (lists.find((p) => p.key === 'customers') ?? lists[0])?.key);
   const asked = useSearchParams().get('q') ?? '';
   const [q, setQ] = useState(asked);
   const input = useRef<HTMLInputElement>(null);

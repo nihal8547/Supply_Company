@@ -41,6 +41,11 @@ export class Db implements OnModuleDestroy {
     });
   }
 
+  /** Companies whose events or messages are waiting for the worker. */
+  async withWork(): Promise<string[]> {
+    return (await this.client.$queryRaw<{ id: string }[]>`SELECT id FROM companies_with_work() AS id`).map((r) => r.id);
+  }
+
   /** Moves an open platform transaction into a company, for creating one with its first data. */
   async enterCompany(tx: Tx, companyId: string) {
     await tx.$executeRaw`SELECT set_config('app.company_id', ${companyId}, true)`;

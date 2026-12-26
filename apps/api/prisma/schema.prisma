@@ -248,20 +248,21 @@ model approvals {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model attachments {
-  id          String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id  String    @db.Uuid
+  id          String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id  String     @db.Uuid
   entity_type String
-  entity_id   String?   @db.Uuid
+  entity_id   String?    @db.Uuid
   file_name   String
   mime_type   String
   size_bytes  Int
-  storage_key String    @unique
-  created_by  String?   @db.Uuid
-  created_at  DateTime  @default(now()) @db.Timestamptz(6)
-  updated_at  DateTime  @default(now()) @db.Timestamptz(6)
-  deleted_at  DateTime? @db.Timestamptz(6)
+  storage_key String     @unique
+  created_by  String?    @db.Uuid
+  created_at  DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at  DateTime   @default(now()) @db.Timestamptz(6)
+  deleted_at  DateTime?  @db.Timestamptz(6)
   content     Bytes?
-  companies   companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  companies   companies  @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  messages    messages[]
 
   @@unique([company_id, id])
   @@index([company_id, entity_type, entity_id], map: "attachments_entity")
@@ -747,18 +748,21 @@ model companies {
   item_unit_prices         item_unit_prices[]
   item_variants            item_variants[]
   items                    items[]
+  job_runs                 job_runs[]
   journal_lines            journal_lines[]
   journals                 journals[]
   message_deliveries       message_deliveries[]
   message_queue            message_queue[]
   message_templates        message_templates[]
   messages                 messages[]
+  notifications            notifications[]
   number_assignments       number_assignments[]
   number_events            number_events[]
   number_sequences         number_sequences[]
   opt_outs                 opt_outs[]
   outbox_events            outbox_events[]
   payment_allocations      payment_allocations[]
+  payment_claims           payment_claims[]
   payments_made            payments_made[]
   payments_received        payments_received[]
   price_list_items         price_list_items[]
@@ -878,6 +882,7 @@ model contact_consents {
   created_at   DateTime  @default(now()) @db.Timestamptz(6)
   updated_at   DateTime  @default(now()) @db.Timestamptz(6)
   deleted_at   DateTime? @db.Timestamptz(6)
+  withdrawn_at DateTime? @db.Timestamptz(6)
   companies    companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([company_id, address])
@@ -927,12 +932,17 @@ model conversations {
   created_at       DateTime          @default(now()) @db.Timestamptz(6)
   updated_at       DateTime          @default(now()) @db.Timestamptz(6)
   deleted_at       DateTime?         @db.Timestamptz(6)
+  last_body        String?
+  last_direction   String?
+  last_inbound_at  DateTime?         @db.Timestamptz(6)
+  is_archived      Boolean           @default(false)
   users            users?            @relation(fields: [company_id, assigned_to], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_assigned_to_fkey")
   channels         channels          @relation(fields: [company_id, channel_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_channel_id_fkey")
   companies        companies         @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   customers        customers?        @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_customer_id_fkey")
   whatsapp_numbers whatsapp_numbers? @relation(fields: [company_id, number_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_number_id_fkey")
   suppliers        suppliers?        @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_supplier_id_fkey")
+  message_queue    message_queue[]
   messages         messages[]
 
   @@unique([company_id, channel_id, contact_address])
@@ -942,6 +952,8 @@ model conversations {
   @@index([company_id, customer_id])
   @@index([company_id, number_id])
   @@index([company_id, supplier_id])
+  @@index([company_id, customer_id], map: "conversations_customer")
+  @@index([company_id, is_archived, last_message_at(sort: Desc)], map: "conversations_list")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1147,6 +1159,7 @@ model customers {
   invoices           invoices[]
   journal_lines      journal_lines[]
   message_queue      message_queue[]
+  payment_claims     payment_claims[]
   payments_received  payments_received[]
   quotations         quotations[]
   refunds            refunds[]
@@ -1455,29 +1468,32 @@ model expenses {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model follow_ups {
-  id           String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id   String      @db.Uuid
-  quotation_id String?     @db.Uuid
-  invoice_id   String?     @db.Uuid
-  customer_id  String      @db.Uuid
-  due_at       DateTime    @db.Timestamptz(6)
-  attempt      Int         @default(1)
-  status       String      @default("scheduled")
-  promised_on  DateTime?   @db.Date
-  notes        String?
-  created_by   String?     @db.Uuid
-  created_at   DateTime    @default(now()) @db.Timestamptz(6)
-  updated_at   DateTime    @default(now()) @db.Timestamptz(6)
-  deleted_at   DateTime?   @db.Timestamptz(6)
-  companies    companies   @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  customers    customers   @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "follow_ups_customer_id_fkey")
-  invoices     invoices?   @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "follow_ups_invoice_id_fkey")
-  quotations   quotations? @relation(fields: [company_id, quotation_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "follow_ups_quotation_id_fkey")
+  id            String          @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id    String          @db.Uuid
+  quotation_id  String?         @db.Uuid
+  invoice_id    String?         @db.Uuid
+  customer_id   String          @db.Uuid
+  due_at        DateTime        @db.Timestamptz(6)
+  attempt       Int             @default(1)
+  status        String          @default("scheduled")
+  promised_on   DateTime?       @db.Date
+  notes         String?
+  created_by    String?         @db.Uuid
+  created_at    DateTime        @default(now()) @db.Timestamptz(6)
+  updated_at    DateTime        @default(now()) @db.Timestamptz(6)
+  deleted_at    DateTime?       @db.Timestamptz(6)
+  is_auto       Boolean         @default(false)
+  companies     companies       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  customers     customers       @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "follow_ups_customer_id_fkey")
+  invoices      invoices?       @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "follow_ups_invoice_id_fkey")
+  quotations    quotations?     @relation(fields: [company_id, quotation_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "follow_ups_quotation_id_fkey")
+  message_queue message_queue[]
 
   @@unique([company_id, id])
   @@index([company_id, customer_id])
   @@index([company_id, invoice_id])
   @@index([company_id, quotation_id])
+  @@index([company_id, due_at], map: "follow_ups_due", where: raw("((status = 'scheduled'::text) AND is_auto)"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -1644,59 +1660,61 @@ model invoice_items {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model invoices {
-  id                  String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id          String                @db.Uuid
-  number              String
-  branch_id           String?               @db.Uuid
-  doc_date            DateTime              @default(dbgenerated("CURRENT_DATE")) @db.Date
-  status              String                @default("draft")
-  currency            String                @db.Char(3)
-  exchange_rate       Decimal               @default(1) @db.Decimal(18, 8)
-  subtotal            Decimal               @default(0) @db.Decimal(18, 4)
-  discount_total      Decimal               @default(0) @db.Decimal(18, 4)
-  tax_total           Decimal               @default(0) @db.Decimal(18, 4)
-  total               Decimal               @default(0) @db.Decimal(18, 4)
-  notes               String?
-  terms               String?
-  ai_generated        Boolean               @default(false)
-  void_reason         String?
-  voided_at           DateTime?             @db.Timestamptz(6)
-  customer_id         String                @db.Uuid
-  quotation_id        String?               @db.Uuid
-  sales_order_id      String?               @db.Uuid
-  delivery_note_id    String?               @db.Uuid
-  salesman_id         String?               @db.Uuid
-  warehouse_id        String?               @db.Uuid
-  trip_id             String?               @db.Uuid
-  is_van_sale         Boolean               @default(false)
-  client_ref          String?
-  due_date            DateTime              @db.Date
-  amount_paid         Decimal               @default(0) @db.Decimal(18, 4)
-  posted_at           DateTime?             @db.Timestamptz(6)
-  is_disputed         Boolean               @default(false)
-  e_invoice_status    String?
-  e_invoice_uuid      String?
-  e_invoice_qr        String?
-  created_by          String?               @db.Uuid
-  created_at          DateTime              @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime              @default(now()) @db.Timestamptz(6)
-  deleted_at          DateTime?             @db.Timestamptz(6)
-  received_by         String?
-  credit_notes        credit_notes[]
-  follow_ups          follow_ups[]
-  invoice_items       invoice_items[]
-  branches            branches?             @relation(fields: [company_id, branch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_branch_id_fkey")
-  companies           companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  currencies          currencies            @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
-  customers           customers             @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_customer_id_fkey")
-  delivery_notes      delivery_notes?       @relation(fields: [company_id, delivery_note_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_delivery_note_id_fkey")
-  quotations          quotations?           @relation(fields: [company_id, quotation_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_quotation_id_fkey")
-  sales_orders        sales_orders?         @relation(fields: [company_id, sales_order_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_sales_order_id_fkey")
-  users               users?                @relation(fields: [company_id, salesman_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_salesman_id_fkey")
-  trips               trips?                @relation(fields: [company_id, trip_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_trip_id_fkey")
-  warehouses          warehouses?           @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_warehouse_id_fkey")
-  payment_allocations payment_allocations[]
-  recurring_invoices  recurring_invoices[]
+  id                                                                         String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                                 String                @db.Uuid
+  number                                                                     String
+  branch_id                                                                  String?               @db.Uuid
+  doc_date                                                                   DateTime              @default(dbgenerated("CURRENT_DATE")) @db.Date
+  status                                                                     String                @default("draft")
+  currency                                                                   String                @db.Char(3)
+  exchange_rate                                                              Decimal               @default(1) @db.Decimal(18, 8)
+  subtotal                                                                   Decimal               @default(0) @db.Decimal(18, 4)
+  discount_total                                                             Decimal               @default(0) @db.Decimal(18, 4)
+  tax_total                                                                  Decimal               @default(0) @db.Decimal(18, 4)
+  total                                                                      Decimal               @default(0) @db.Decimal(18, 4)
+  notes                                                                      String?
+  terms                                                                      String?
+  ai_generated                                                               Boolean               @default(false)
+  void_reason                                                                String?
+  voided_at                                                                  DateTime?             @db.Timestamptz(6)
+  customer_id                                                                String                @db.Uuid
+  quotation_id                                                               String?               @db.Uuid
+  sales_order_id                                                             String?               @db.Uuid
+  delivery_note_id                                                           String?               @db.Uuid
+  salesman_id                                                                String?               @db.Uuid
+  warehouse_id                                                               String?               @db.Uuid
+  trip_id                                                                    String?               @db.Uuid
+  is_van_sale                                                                Boolean               @default(false)
+  client_ref                                                                 String?
+  due_date                                                                   DateTime              @db.Date
+  amount_paid                                                                Decimal               @default(0) @db.Decimal(18, 4)
+  posted_at                                                                  DateTime?             @db.Timestamptz(6)
+  is_disputed                                                                Boolean               @default(false)
+  e_invoice_status                                                           String?
+  e_invoice_uuid                                                             String?
+  e_invoice_qr                                                               String?
+  created_by                                                                 String?               @db.Uuid
+  created_at                                                                 DateTime              @default(now()) @db.Timestamptz(6)
+  updated_at                                                                 DateTime              @default(now()) @db.Timestamptz(6)
+  deleted_at                                                                 DateTime?             @db.Timestamptz(6)
+  received_by                                                                String?
+  credit_notes                                                               credit_notes[]
+  follow_ups                                                                 follow_ups[]
+  invoice_items                                                              invoice_items[]
+  branches                                                                   branches?             @relation(fields: [company_id, branch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_branch_id_fkey")
+  companies                                                                  companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  currencies                                                                 currencies            @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
+  customers                                                                  customers             @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_customer_id_fkey")
+  delivery_notes                                                             delivery_notes?       @relation(fields: [company_id, delivery_note_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_delivery_note_id_fkey")
+  quotations                                                                 quotations?           @relation(fields: [company_id, quotation_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_quotation_id_fkey")
+  sales_orders                                                               sales_orders?         @relation(fields: [company_id, sales_order_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_sales_order_id_fkey")
+  users                                                                      users?                @relation(fields: [company_id, salesman_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_salesman_id_fkey")
+  trips                                                                      trips?                @relation(fields: [company_id, trip_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_trip_id_fkey")
+  warehouses                                                                 warehouses?           @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "invoices_warehouse_id_fkey")
+  payment_allocations                                                        payment_allocations[]
+  payment_claims                                                             payment_claims[]
+  recurring_invoices_recurring_invoices_company_id_last_invoice_idToinvoices recurring_invoices[]  @relation("recurring_invoices_company_id_last_invoice_idToinvoices")
+  recurring_invoices                                                         recurring_invoices[]
 
   @@unique([company_id, client_ref])
   @@unique([company_id, id])
@@ -1929,24 +1947,25 @@ model journal_lines {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model journals {
-  id                 String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id         String               @db.Uuid
-  number             String
-  journal_date       DateTime             @db.Date
-  memo               String
-  source_type        String               @default("manual")
-  source_id          String?              @db.Uuid
-  status             String               @default("posted")
-  reverses_id        String?              @db.Uuid
-  created_by         String?              @db.Uuid
-  created_at         DateTime             @default(now()) @db.Timestamptz(6)
-  updated_at         DateTime             @default(now()) @db.Timestamptz(6)
-  deleted_at         DateTime?            @db.Timestamptz(6)
-  journal_lines      journal_lines[]
-  companies          companies            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  journals           journals?            @relation("journalsTojournals", fields: [company_id, reverses_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "journals_reverses_id_fkey")
-  other_journals     journals[]           @relation("journalsTojournals")
-  recurring_journals recurring_journals[]
+  id                                                                         String               @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                                 String               @db.Uuid
+  number                                                                     String
+  journal_date                                                               DateTime             @db.Date
+  memo                                                                       String
+  source_type                                                                String               @default("manual")
+  source_id                                                                  String?              @db.Uuid
+  status                                                                     String               @default("posted")
+  reverses_id                                                                String?              @db.Uuid
+  created_by                                                                 String?              @db.Uuid
+  created_at                                                                 DateTime             @default(now()) @db.Timestamptz(6)
+  updated_at                                                                 DateTime             @default(now()) @db.Timestamptz(6)
+  deleted_at                                                                 DateTime?            @db.Timestamptz(6)
+  journal_lines                                                              journal_lines[]
+  companies                                                                  companies            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  journals                                                                   journals?            @relation("journalsTojournals", fields: [company_id, reverses_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "journals_reverses_id_fkey")
+  other_journals                                                             journals[]           @relation("journalsTojournals")
+  recurring_journals_recurring_journals_company_id_last_journal_idTojournals recurring_journals[] @relation("recurring_journals_company_id_last_journal_idTojournals")
+  recurring_journals                                                         recurring_journals[]
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2001,18 +2020,39 @@ model message_queue {
   created_at         DateTime             @default(now()) @db.Timestamptz(6)
   updated_at         DateTime             @default(now()) @db.Timestamptz(6)
   deleted_at         DateTime?            @db.Timestamptz(6)
+  via                String               @default("whatsapp")
+  subject            String?
+  with_pdf           Boolean              @default(false)
+  language           String               @default("en")
+  supplier_id        String?              @db.Uuid
+  conversation_id    String?              @db.Uuid
+  follow_up_id       String?              @db.Uuid
+  party_name         String?
+  document_number    String?
+  external_id        String?
+  sending_at         DateTime?            @db.Timestamptz(6)
+  sent_at            DateTime?            @db.Timestamptz(6)
+  note               String?
   message_deliveries message_deliveries[]
   channels           channels?            @relation(fields: [company_id, channel_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "message_queue_channel_id_fkey")
   companies          companies            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  conversations      conversations?       @relation(fields: [company_id, conversation_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "message_queue_conversation_fkey")
   customers          customers?           @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "message_queue_customer_id_fkey")
+  follow_ups         follow_ups?          @relation(fields: [company_id, follow_up_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "message_queue_follow_up_fkey")
   whatsapp_numbers   whatsapp_numbers?    @relation(fields: [company_id, number_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "message_queue_number_id_fkey")
+  suppliers          suppliers?           @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "message_queue_supplier_fkey")
+  messages           messages[]
 
   @@unique([company_id, id])
   @@unique([company_id, idempotency_key])
+  @@unique([company_id, external_id], map: "message_queue_external", where: raw("(external_id IS NOT NULL)"))
   @@index([company_id, channel_id])
   @@index([company_id, customer_id])
   @@index([company_id, number_id])
   @@index([send_after], map: "message_queue_due", where: raw("(status = 'queued'::text)"))
+  @@index([company_id, document_type, document_id], map: "message_queue_document")
+  @@index([company_id, created_at(sort: Desc)], map: "message_queue_list")
+  @@index([company_id, number_id, sent_at], map: "message_queue_number_day", where: raw("(sent_at IS NOT NULL)"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2049,13 +2089,23 @@ model messages {
   created_at         DateTime             @default(now()) @db.Timestamptz(6)
   updated_at         DateTime             @default(now()) @db.Timestamptz(6)
   deleted_at         DateTime?            @db.Timestamptz(6)
+  attachment_id      String?              @db.Uuid
+  queue_id           String?              @db.Uuid
+  status             String?
+  file_name          String?
+  mime_type          String?
+  author_name        String?
   message_deliveries message_deliveries[]
+  attachments        attachments?         @relation(fields: [company_id, attachment_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "messages_attachment_fkey")
   companies          companies            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   conversations      conversations        @relation(fields: [company_id, conversation_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "messages_conversation_id_fkey")
+  message_queue      message_queue?       @relation(fields: [company_id, queue_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "messages_queue_fkey")
+  payment_claims     payment_claims?
 
   @@unique([company_id, external_id])
   @@unique([company_id, id])
   @@index([company_id, conversation_id])
+  @@index([company_id, conversation_id, sent_at(sort: Desc), id], map: "messages_conversation")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2269,6 +2319,7 @@ model payments_received {
   vehicle_id                                            String?               @db.Uuid
   van_settlement_id                                     String?               @db.Uuid
   payment_allocations                                   payment_allocations[]
+  payment_claims                                        payment_claims[]
   bank_accounts                                         bank_accounts?        @relation(fields: [company_id, bank_account_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_bank_account_id_fkey")
   cheques                                               cheques?              @relation(fields: [company_id, cheque_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_cheque_id_fkey")
   users                                                 users?                @relation(fields: [company_id, collected_by], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_received_collected_by_fkey")
@@ -2564,43 +2615,61 @@ model quotations {
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model recurring_invoices {
-  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id          String    @db.Uuid
-  template_invoice_id String    @db.Uuid
-  every_n             Int       @default(1)
-  period              String
-  next_run_on         DateTime  @db.Date
-  ends_on             DateTime? @db.Date
-  is_active           Boolean   @default(true)
-  created_by          String?   @db.Uuid
-  created_at          DateTime  @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime  @default(now()) @db.Timestamptz(6)
-  deleted_at          DateTime? @db.Timestamptz(6)
-  companies           companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  invoices            invoices  @relation(fields: [company_id, template_invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "recurring_invoices_template_invoice_id_fkey")
+  id                                                               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                       String    @db.Uuid
+  template_invoice_id                                              String    @db.Uuid
+  every_n                                                          Int       @default(1)
+  period                                                           String
+  next_run_on                                                      DateTime  @db.Date
+  ends_on                                                          DateTime? @db.Date
+  is_active                                                        Boolean   @default(true)
+  created_by                                                       String?   @db.Uuid
+  created_at                                                       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                                                       DateTime  @default(now()) @db.Timestamptz(6)
+  deleted_at                                                       DateTime? @db.Timestamptz(6)
+  name                                                             String?
+  auto_submit                                                      Boolean   @default(true)
+  last_run_on                                                      DateTime? @db.Date
+  last_invoice_id                                                  String?   @db.Uuid
+  last_error                                                       String?
+  starts_on                                                        DateTime  @db.Date
+  companies                                                        companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoices_recurring_invoices_company_id_last_invoice_idToinvoices invoices? @relation("recurring_invoices_company_id_last_invoice_idToinvoices", fields: [company_id, last_invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "recurring_invoices_last_fkey")
+  invoices                                                         invoices  @relation(fields: [company_id, template_invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "recurring_invoices_template_invoice_id_fkey")
 
   @@unique([company_id, id])
   @@index([company_id, template_invoice_id])
+  @@index([company_id, next_run_on], map: "recurring_invoices_due", where: raw("(is_active AND (deleted_at IS NULL))"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model recurring_journals {
-  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  company_id          String    @db.Uuid
-  template_journal_id String    @db.Uuid
-  period              String
-  next_run_on         DateTime  @db.Date
-  is_active           Boolean   @default(true)
-  created_by          String?   @db.Uuid
-  created_at          DateTime  @default(now()) @db.Timestamptz(6)
-  updated_at          DateTime  @default(now()) @db.Timestamptz(6)
-  deleted_at          DateTime? @db.Timestamptz(6)
-  companies           companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
-  journals            journals  @relation(fields: [company_id, template_journal_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "recurring_journals_template_journal_id_fkey")
+  id                                                               String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id                                                       String    @db.Uuid
+  template_journal_id                                              String    @db.Uuid
+  period                                                           String
+  next_run_on                                                      DateTime  @db.Date
+  is_active                                                        Boolean   @default(true)
+  created_by                                                       String?   @db.Uuid
+  created_at                                                       DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at                                                       DateTime  @default(now()) @db.Timestamptz(6)
+  deleted_at                                                       DateTime? @db.Timestamptz(6)
+  name                                                             String?
+  every_n                                                          Int       @default(1)
+  ends_on                                                          DateTime? @db.Date
+  auto_submit                                                      Boolean   @default(false)
+  last_run_on                                                      DateTime? @db.Date
+  last_journal_id                                                  String?   @db.Uuid
+  last_error                                                       String?
+  starts_on                                                        DateTime  @db.Date
+  companies                                                        companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  journals_recurring_journals_company_id_last_journal_idTojournals journals? @relation("recurring_journals_company_id_last_journal_idTojournals", fields: [company_id, last_journal_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "recurring_journals_last_fkey")
+  journals                                                         journals  @relation(fields: [company_id, template_journal_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "recurring_journals_template_journal_id_fkey")
 
   @@unique([company_id, id])
   @@index([company_id, template_journal_id])
+  @@index([company_id, next_run_on], map: "recurring_journals_due", where: raw("(is_active AND (deleted_at IS NULL))"))
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
@@ -2825,6 +2894,7 @@ model sending_rules {
   created_at              DateTime  @default(now()) @db.Timestamptz(6)
   updated_at              DateTime  @default(now()) @db.Timestamptz(6)
   deleted_at              DateTime? @db.Timestamptz(6)
+  email_backup            Boolean   @default(true)
   companies               companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([company_id, id])
@@ -3229,6 +3299,7 @@ model suppliers {
   expenses           expenses[]
   goods_receipts     goods_receipts[]
   journal_lines      journal_lines[]
+  message_queue      message_queue[]
   payments_made      payments_made[]
   purchase_orders    purchase_orders[]
   refunds            refunds[]
@@ -3500,6 +3571,8 @@ model users {
   drivers                                                           drivers[]
   enquiries                                                         enquiries[]
   invoices                                                          invoices[]
+  notifications                                                     notifications[]
+  payment_claims                                                    payment_claims[]
   payments_received                                                 payments_received[]
   payments_received_payments_received_company_id_salesman_idTousers payments_received[] @relation("payments_received_company_id_salesman_idTousers")
   quotations                                                        quotations[]
@@ -3779,6 +3852,9 @@ model whatsapp_numbers {
   created_at             DateTime             @default(now()) @db.Timestamptz(6)
   updated_at             DateTime             @default(now()) @db.Timestamptz(6)
   deleted_at             DateTime?            @db.Timestamptz(6)
+  label                  String?
+  last_error             String?
+  connected_at           DateTime?            @db.Timestamptz(6)
   conversations          conversations[]
   message_queue          message_queue[]
   number_assignments     number_assignments[]
@@ -3789,7 +3865,7 @@ model whatsapp_numbers {
   companies              companies            @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
 
   @@unique([company_id, id])
-  @@unique([company_id, phone])
+  @@unique([company_id, phone], map: "whatsapp_numbers_phone", where: raw("(deleted_at IS NULL)"))
   @@index([company_id, backup_number_id])
   @@index([company_id, channel_id])
 }
@@ -3854,4 +3930,71 @@ model sales_targets {
   @@unique([company_id, id])
   @@unique([company_id, user_id, month])
   @@index([company_id, month], map: "sales_targets_month")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model job_runs {
+  company_id String    @db.Uuid
+  job        String
+  ran_on     DateTime  @db.Date
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  companies  companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([company_id, job, ran_on])
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model notifications {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id String    @db.Uuid
+  user_id    String    @db.Uuid
+  kind       String
+  title      String
+  body       String?
+  link       String?
+  read_at    DateTime? @db.Timestamptz(6)
+  created_by String?   @db.Uuid
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  updated_at DateTime  @default(now()) @db.Timestamptz(6)
+  companies  companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users     @relation(fields: [company_id, user_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@index([company_id, user_id], map: "notifications_unread", where: raw("(read_at IS NULL)"))
+  @@index([company_id, user_id, created_at(sort: Desc)], map: "notifications_user")
+}
+
+/// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model payment_claims {
+  id                String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id        String             @db.Uuid
+  customer_id       String             @db.Uuid
+  invoice_id        String?            @db.Uuid
+  message_id        String?            @db.Uuid
+  payment_id        String?            @db.Uuid
+  amount            Decimal?           @db.Decimal(18, 4)
+  paid_on           DateTime?          @db.Date
+  method            String?
+  reference         String?
+  notes             String?
+  source            String             @default("staff")
+  status            String             @default("open")
+  decided_by        String?            @db.Uuid
+  decided_at        DateTime?          @db.Timestamptz(6)
+  decision_note     String?
+  created_by        String?            @db.Uuid
+  created_at        DateTime           @default(now()) @db.Timestamptz(6)
+  updated_at        DateTime           @default(now()) @db.Timestamptz(6)
+  deleted_at        DateTime?          @db.Timestamptz(6)
+  customers         customers          @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  users             users?             @relation(fields: [company_id, decided_by], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  companies         companies          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoices          invoices?          @relation(fields: [company_id, invoice_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  messages          messages?          @relation(fields: [company_id, message_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  payments_received payments_received? @relation(fields: [company_id, payment_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@unique([company_id, message_id], map: "payment_claims_message", where: raw("((message_id IS NOT NULL) AND (status <> 'dismissed'::text))"))
+  @@index([company_id, customer_id], map: "payment_claims_open", where: raw("(status = 'open'::text)"))
 }

@@ -25,6 +25,8 @@ export const paymentInput = z.strictObject({
   draft: z.boolean().default(false),
   /** Made by the app that sends it, so a repeated send is not a second payment. */
   client_ref: z.string().max(60).nullish(),
+  /** The "customer says it is paid" mark that this payment answers. */
+  claim_id: z.uuid().nullish(),
 });
 export const spreadInput = z.strictObject({ party_id: z.uuid(), amount, allocations: z.union([z.literal('oldest'), z.array(share).max(500)]), of: z.uuid().optional() });
 export type SpreadInput = z.infer<typeof spreadInput>;
@@ -125,6 +127,10 @@ export class Payments {
       const paid = await tx.payment_allocations.findFirst({ where: { payment_id: p.id, invoices: { salesman_id: { not: null } } }, orderBy: { invoices: { doc_date: 'asc' } }, select: { invoices: { select: { salesman_id: true } } } });
       if (paid?.invoices) p = await tx.payments_received.update({ where: { id: p.id }, data: { salesman_id: paid.invoices.salesman_id } });
     }
+    if (side === 'customer' && b.claim_id) {
+      const { count } = await tx.payment_claims.updateMany({ where: { id: b.claim_id, customer_id: party.id, status: 'open' }, data: { payment_id: p.id } });
+      if (!count) throw new ConflictException('Someone already handled this payment message. Reload the page.');
+    }
     await audit(tx, me, before ? 'update' : 'create', x.paymentType, p.id, `${before ? 'Changed' : 'Entered'} payment ${p.number}`, { before, after: p });
     if (!b.draft) await this.postIn(tx, me, side, p);
     return { id: p.id, number: p.number };
@@ -146,6 +152,7 @@ export class Payments {
     await allocate(tx, me, side, this.source(side, done), list.map((a) => ({ id: a[x.doc], amount: a.amount.toString() })));
     const money = p.method === 'cheque' ? x.pdc : (await tx.bank_accounts.findUniqueOrThrow({ where: { id: p.bank_account_id! } })).account_id;
     await post(tx, me, { date: p.payment_date, memo: `Payment ${p.number}`, type: x.paymentType, id: p.id }, [{ account: money, debit: p.amount.mul(x.sign) }, { account: x.account, credit: p.amount.mul(x.sign), [x.party]: p[x.party] }]);
+    if (side === 'customer') await tx.payment_claims.updateMany({ where: { payment_id: p.id, status: 'open' }, data: { status: 'confirmed', decided_by: me.userId, decided_at: new Date() } });
     await audit(tx, me, 'post', x.paymentType, p.id, `Recorded payment ${p.number}`);
     await tx.outbox_events.create({ data: { company_id: me.companyId, created_by: me.userId, event_type: `${x.paymentType}.posted`, payload: { id: p.id, number: p.number }, idempotency_key: `${x.paymentType}:${p.id}:posted` } });
   }
@@ -193,6 +200,8 @@ export class Payments {
     await notReconciled(tx, x.paymentType, p.id);
     await release(tx, side, this.source(side, p));
     await model(tx, x.payments).update({ where: { id: p.id }, data: { status: 'void', void_reason: reason } });
+    // The message of the customer is open again, because nobody has the money.
+    if (side === 'customer') await tx.payment_claims.updateMany({ where: { payment_id: p.id }, data: { payment_id: null, status: 'open', decided_by: null, decided_at: null } });
     await reverse(tx, me, x.paymentType, p.id, p.payment_date, `Void payment ${p.number}`);
   }
   remove(me: Ctx, side: Side, id: string) {
@@ -200,6 +209,7 @@ export class Payments {
       const p = await this.load(tx, me, side, id, true);
       if (p.status !== 'draft') throw new ConflictException('Only a draft can be deleted. Void it instead.');
       await release(tx, side, { kind: 'payment', id, posted: false });
+      if (side === 'customer') await tx.payment_claims.updateMany({ where: { payment_id: id }, data: { payment_id: null, status: 'open', decided_by: null, decided_at: null } });
       await model(tx, SIDES[side].payments).update({ where: { id }, data: { deleted_at: new Date() } });
       await audit(tx, me, 'delete', SIDES[side].paymentType, id, `Deleted draft payment ${p.number}`);
       return { ok: true };

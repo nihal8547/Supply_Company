@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import pg from 'pg';
 import { hashPassword, newPassword } from './auth/passwords.js';
 import { ALL_PERMISSIONS, MODULES } from './modules.registry.js';
+import { ROLE_SEEDS, seedKeys } from './platform/provision.js';
 
 if (existsSync('../../.env')) process.loadEnvFile('../../.env');
 const admin = process.env.DATABASE_ADMIN_URL;
@@ -29,8 +30,15 @@ try {
   await db.query('DELETE FROM modules WHERE key <> ALL ($1)', [MODULES.map((m) => m.key)]);
   await db.query('DELETE FROM module_dependencies');
   for (const m of MODULES) for (const d of m.dependsOn ?? []) await db.query('INSERT INTO module_dependencies VALUES ($1,$2)', [m.key, d]);
-  await db.query("INSERT INTO permissions SELECT split_part(p,':',1), split_part(p,':',2) FROM unnest($1::text[]) p ON CONFLICT DO NOTHING", [ALL_PERMISSIONS]);
+  const added = await db.query("INSERT INTO permissions SELECT split_part(p,':',1), split_part(p,':',2) FROM unnest($1::text[]) p ON CONFLICT DO NOTHING RETURNING module_key || ':' || action AS key", [ALL_PERMISSIONS]);
   await db.query("DELETE FROM permissions WHERE module_key || ':' || action <> ALL ($1)", [ALL_PERMISSIONS]);
+
+  // Rights that did not exist before are given to the roles that would start with them today. Rights a company took away stay away.
+  const fresh = new Set(added.rows.map((r) => r.key as string));
+  for (const r of ROLE_SEEDS) {
+    const keys = seedKeys(r).filter((k) => fresh.has(k));
+    if (keys.length) await db.query("INSERT INTO role_permissions (company_id, role_id, module_key, action) SELECT r.company_id, r.id, split_part(p,':',1), split_part(p,':',2) FROM roles r, unnest($2::text[]) p WHERE r.system_key = $1 AND r.deleted_at IS NULL ON CONFLICT DO NOTHING", [r.key, keys]);
+  }
 
   await db.query('INSERT INTO platform_settings (id) VALUES (1) ON CONFLICT DO NOTHING');
   if (!(await db.query('SELECT 1 FROM plans LIMIT 1')).rowCount) {

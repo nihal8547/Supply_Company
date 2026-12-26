@@ -5,8 +5,8 @@ import { useMe } from './me';
 import { Button, cx, Input, useDebounced, useLoad } from './ui';
 
 /** Search-as-you-type choice from a long list on the server. */
-export function Picker<T extends { id: string; name: string }>({ path, value, onChange, detail, onCreate, clearable, ...p }: {
-  path: string; value: { id: string; name: string } | null; onChange: (v: T | null) => void; detail?: (v: T) => ReactNode; onCreate?: (typed: string) => void; clearable?: boolean;
+export function Picker<T extends { id: string; name: string }>({ path, value, onChange, detail, read, onCreate, clearable, ...p }: {
+  path: string; value: { id: string; name: string } | null; onChange: (v: T | null) => void; detail?: (v: T) => ReactNode; /** Makes a choice from a row that has no `name`, such as a document. */ read?: (row: never) => T; onCreate?: (typed: string) => void; clearable?: boolean;
   id?: string; placeholder?: string; autoFocus?: boolean; 'aria-label'?: string; 'aria-invalid'?: boolean; 'aria-describedby'?: string;
 }) {
   const { t } = useMe();
@@ -16,7 +16,7 @@ export function Picker<T extends { id: string; name: string }>({ path, value, on
   const [at, setAt] = useState(0);
   const search = useDebounced(q.trim(), 200);
   const { data, error } = useLoad<{ rows: T[] }>(open ? `${path}${path.includes('?') ? '&' : '?'}size=20&q=${encodeURIComponent(search)}` : null);
-  const rows = data?.rows ?? [];
+  const rows = (data?.rows ?? []).map((r) => (read ? read(r as never) : r));
   const pick = (r?: T) => { if (r) { onChange(r); setOpen(false); setQ(''); } };
   return (
     <div className="relative" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) { setOpen(false); setQ(''); } }}>

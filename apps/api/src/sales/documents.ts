@@ -15,6 +15,8 @@ import { base, issue, levels, undo, warehouseFor } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
 import { openDay, post, reverse, type Entry } from '../ledger/ledger.js';
 import { decideSettlement } from '../fleet/settlements.js';
+import { decideMessage } from '../messaging/decide.js';
+import { PURPOSES, type Purpose } from '../messaging/text.js';
 import { PurchaseOrders } from '../purchases/orders.js';
 import { priceLines, type LineInput, type Priced } from './pricing.js';
 
@@ -340,6 +342,10 @@ export class SalesDocuments {
         await audit(tx, me, approve ? 'approve' : 'reject', 'purchase_order', a.document_id, `${approve ? 'Approved' : 'Sent back'} purchase order ${number}${note ? `: ${note}` : ''}`);
         return { ok: true };
       }
+      if (a.document_type === 'message') {
+        await decideMessage(tx, me, a, approve, note);
+        return { ok: true };
+      }
       if (a.document_type === 'van_settlement') {
         await decideSettlement(tx, me, a.document_id, approve, note);
         return { ok: true };
@@ -369,6 +375,11 @@ export class SalesDocuments {
           for (const s of await tx.van_settlements.findMany({ where: { id: { in: waiting.filter((a) => a.document_type === type).map((a) => a.document_id) }, deleted_at: null, ...(me.ownRecordsOnly && { salesman_id: me.userId }), ...(q.q && { OR: [{ number: contains(q.q) }, { vehicles: { name: contains(q.q) } }] }) }, include: { vehicles: { select: { name: true } } } })) docs.set(s.id, { doc: s as unknown as Doc, module: 'van_settlement', party: s.vehicles.name });
           continue;
         }
+        if (type === 'message') {
+          if (!me.permissions.has('message_log:view')) continue;
+          for (const m of await tx.message_queue.findMany({ where: { id: { in: waiting.filter((a) => a.document_type === type).map((a) => a.document_id) }, status: 'draft', deleted_at: null, ...(me.ownRecordsOnly && { customers: { AND: visibleCustomers(me) } }), ...(q.q && { OR: [{ party_name: contains(q.q) }, { document_number: contains(q.q) }, { recipient: contains(q.q) }] }) } })) docs.set(m.id, { doc: { ...m, number: PURPOSES[m.purpose as Purpose].name + (m.document_number ? ` ${m.document_number}` : '') } as unknown as Doc, module: 'message_log', party: m.party_name ?? m.recipient });
+          continue;
+        }
         const purchase = type === 'purchase_order';
         const module = purchase ? 'purchase_orders' : SALES[type as SalesDoc]?.module;
         if (!module || !me.permissions.has(`${module}:view`)) continue;
@@ -386,7 +397,7 @@ export class SalesDocuments {
         if (q.mine && !can) return [];
         return [{
           id: a.id, type: a.document_type, module: d.module, document_id: d.doc.id, number: d.doc.number, party: d.party, amount: a.amount, margin_percent: d.doc.margin_percent ?? null,
-          reason: a.reason, requested_at: a.created_at, requested_by: people.get(d.doc.created_by ?? '') ?? null, by_ai: a.requested_by_kind === 'agent', approver: a.users_approvals_company_id_approver_idTousers?.name ?? null, can_decide: can,
+          reason: a.reason, ...(a.document_type === 'message' && { message: String((d.doc as any).body) }), requested_at: a.created_at, requested_by: people.get(d.doc.created_by ?? '') ?? null, by_ai: a.requested_by_kind === 'agent', approver: a.users_approvals_company_id_approver_idTousers?.name ?? null, can_decide: can,
         }];
       });
       return hideCost(me, arrange(rows, q.sort, { number: 'number', party: 'party', amount: 'amount', requested_at: 'requested_at', ...(me.canSeeCost && { margin: 'margin_percent' as const }) }));

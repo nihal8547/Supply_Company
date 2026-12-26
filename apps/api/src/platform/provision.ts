@@ -12,20 +12,23 @@ const HOME = ['dashboard', 'tasks'];
 export const ROLE_SEEDS: RoleSeed[] = [
   { key: 'admin', name: 'Admin', description: 'Everything except changing the owner', cost: true, grants: [[MODULES.map((m) => m.key), ALL]] },
   { key: 'sales_manager', name: 'Sales Manager', description: 'CRM, sales, price lists and team approvals', cost: true,
-    grants: [[[...HOME, 'approvals'], ALL], [group('crm', 'sales'), ALL], [['price_lists', 'sales_performance'], ALL], [['routes', 'trips'], [...WORK, 'delete']], [['items', 'stock', 'sales_reports', 'ageing_reports', 'van_sales', 'van_loading', 'van_settlement', 'live_tracking', 'van_reports', 'vehicles'], ['view', 'export']]] },
+    grants: [[[...HOME, 'approvals'], ALL], [group('crm', 'sales'), ALL], [['price_lists', 'sales_performance'], ALL], [['routes', 'trips'], [...WORK, 'delete']], [['items', 'stock', 'sales_reports', 'ageing_reports', 'van_sales', 'van_loading', 'van_settlement', 'live_tracking', 'van_reports', 'vehicles'], ['view', 'export']], [['whatsapp', 'message_log', 'automation_rules'], ['view', 'approve', 'export']]] },
   { key: 'salesman', name: 'Salesman', description: 'Own customers, enquiries and quotations; no cost prices', own: true,
     grants: [[HOME, WORK], [['inbox', 'customers', 'enquiries', 'follow_ups', 'quotations', 'sales_orders'], [...WORK, 'send']], [['invoices', 'items', 'stock', 'price_lists', 'sales_performance'], ['view']]] },
   { key: 'van_salesman', name: 'Van Salesman', description: 'Own route, van stock, van invoices and settlement; no cost prices', own: true,
     grants: [[['dashboard', 'customers', 'items', 'routes', 'price_lists', 'sales_performance'], ['view']], [['van_loading', 'van_sales', 'van_settlement', 'payments_received'], [...WORK, 'send']]] },
   { key: 'purchase', name: 'Purchase', description: 'Suppliers, purchase orders, goods receipt and bills', cost: true,
-    grants: [[HOME, WORK], [['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'supplier_credits'], [...WORK, 'send', 'export']], [['items', 'stock', 'batches'], ['view', 'export']]] },
+    grants: [[HOME, WORK], [['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'supplier_credits'], [...WORK, 'send', 'export']], [['items', 'stock', 'batches'], ['view', 'export']], [['inbox'], ['view', 'send']]] },
   { key: 'storekeeper', name: 'Storekeeper', description: 'Inventory, goods receipt and delivery; no prices',
     grants: [[HOME, WORK], [['goods_receipts', 'delivery_notes', 'batches', 'transfers', 'stock_counts', 'van_loading'], WORK], [['items', 'stock'], ['view']]] },
   { key: 'accountant', name: 'Accountant', description: 'Accounts, invoices, payments and reports', cost: true,
-    grants: [[HOME, WORK], [group('accounts', 'reports'), ALL], [['invoices', 'payments_received', 'credit_notes', 'bills', 'payments_made', 'supplier_credits'], ALL], [['approvals', 'van_settlement'], ALL], [['vehicles'], WORK], [['customers', 'suppliers', 'sales_orders', 'purchase_orders', 'van_sales', 'van_loading'], ['view', 'export']]] },
+    grants: [[HOME, WORK], [group('accounts', 'reports'), ALL], [['invoices', 'payments_received', 'credit_notes', 'bills', 'payments_made', 'supplier_credits'], ALL], [['approvals', 'van_settlement'], ALL], [['vehicles'], WORK], [['customers', 'suppliers', 'sales_orders', 'purchase_orders', 'van_sales', 'van_loading'], ['view', 'export']], [['inbox', 'whatsapp', 'message_log', 'automation_rules', 'recurring_invoices'], ['view', 'create', 'edit', 'delete', 'approve', 'send', 'export']]] },
   { key: 'driver', name: 'Driver', description: 'Own trips and deliveries', own: true, grants: [[['trips', 'delivery_notes'], ['view', 'edit']]] },
   { key: 'viewer', name: 'Viewer / Auditor', description: 'Can look, cannot change', cost: true, grants: [[MODULES.filter((m) => m.group !== 'settings' || m.key === 'audit_log').map((m) => m.key), ['view', 'export']]] },
 ];
+
+/** The rights a role starts with, as "module:action". */
+export const seedKeys = (r: RoleSeed) => [...new Set(r.grants.flatMap(([mods, actions]) => mods.flatMap((k) => (MODULE_BY_KEY.get(k)?.actions ?? []).filter((a) => actions.includes(a)).map((a) => `${k}:${a}`))))];
 
 /** code, English name, Arabic name, type, system key */
 const ACCOUNTS: [string, string, string, string, string][] = [
@@ -89,7 +92,7 @@ export async function provisionCompany(tx: Tx, company: { id: string; name: stri
     const role = await tx.roles.create({
       data: { company_id, name: r.name, description: r.description, system_key: r.key, own_records_only: !!r.own, can_see_cost: !!r.cost, approve_limit: r.grants.some(([, a]) => a.includes('approve')) ? null : 0 },
     });
-    const keys = new Set(r.grants.flatMap(([mods, actions]) => mods.flatMap((k) => (MODULE_BY_KEY.get(k)?.actions ?? []).filter((a) => actions.includes(a)).map((a) => `${k}:${a}`))));
-    await tx.role_permissions.createMany({ data: [...keys].map((k) => ({ company_id, role_id: role.id, module_key: k.split(':')[0]!, action: k.split(':')[1]! })) });
+    const keys = seedKeys(r);
+    await tx.role_permissions.createMany({ data: keys.map((k) => ({ company_id, role_id: role.id, module_key: k.split(':')[0]!, action: k.split(':')[1]! })) });
   }
 }

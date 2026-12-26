@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { useMe } from '../me';
+import { SendButton, SentLine, useSending } from '../messaging/send';
 import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
 import { Settlements } from '../accounts/settle';
 import { DocStatus, Reason } from '../sales/detail';
@@ -21,10 +22,11 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
   const [ask, setAsk] = useState<'delete' | 'cancel' | 'void' | 'reject' | 'revise' | 'accept' | 'edit' | null>(null);
   const [message, setMessage] = useState('');
   const { run, busy, error: failed } = useAction();
+  const sending = useSending('purchase_order', id, kind === 'bill' ? undefined : d?.status);
   if (!d) return <Loading error={error} />;
   const url = `${k.path}/${id}`;
   const may = (a: string) => can(`${k.module}:${a}`);
-  const refresh = async () => { await reload(); changed(); };
+  const refresh = async () => { await Promise.all([reload(), sending.reload()]); changed(); };
   const mark = (status: string, reason?: string) => api('POST', `${url}/status`, { status, ...(reason && { reason }) }).then(refresh);
   const submit = () => run(async () => { const r = await api<{ status: string; reason: string }>('POST', `${url}/submit`); setMessage(r.status === 'pending_approval' ? `Waiting for approval: ${r.reason}` : ''); await refresh(); });
   const post = (accept_differences: boolean) => api('POST', `${url}/post`, { accept_differences }).then(refresh);
@@ -56,6 +58,7 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
     <>
       <RecordHeader title={d.number} sub={words(k.one)} onClose={() => router.push(k.path)}>
         {may('edit') && (d.status === 'draft' ? <Link href={`${url}/edit`} className={linkButton}><Pencil size={14} />{t('Edit')}</Link> : change && <Button busy={busy} onClick={change}><Pencil size={14} />{t('Edit')}</Button>)}
+        {!bill && <SendButton type="purchase_order" id={id} data={sending.data} onDone={refresh} />}
         {!bill && <PdfMenu url={url} />}
         {!!more.length && <Menu label="More">{more}</Menu>}
       </RecordHeader>
@@ -65,6 +68,7 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
         {!!d.problems?.length && <ul className="mx-5 mt-4 space-y-1 rounded-md bg-amber-50 px-4 py-3 text-amber-900">{d.problems.map((x) => <li key={x.line_no + x.message}>{x.message}</li>)}</ul>}
         {d.status === 'draft' && d.approval?.status === 'rejected' && <Stopped>Sent back by {d.approval.decided_by}: {d.approval.note}</Stopped>}
         {['cancelled', 'void'].includes(d.status) && d.void_reason && <Stopped>{words(d.status)}: {d.void_reason}</Stopped>}
+        <SentLine data={sending.data} />
         <DocFacts related={d.related}><Fact label={t('Status')}>{bill ? <DocStatus r={d} /> : <Status value={late ? 'overdue' : d.status}>{late || undefined}</Status>}</Fact>{bill && d.status === 'posted' && <Fact label="Balance due"><b>{money(d.balance, true)}</b></Fact>}</DocFacts>
         <Paper company={d.company ?? null} one={k.one} number={d.number} status={d.status} late={late} party={d.supplier} partyLabel={bill ? 'From' : 'To'} partyPath="/suppliers" notes={d.notes} terms={d.terms} total={<Totals d={d} />}
           facts={[['Date', date(d.doc_date)], ['Supplier’s invoice', d.supplier_invoice_number], ['Due date', d.due_date && date(d.due_date)], ['Expected on', d.expected_on && date(d.expected_on)], ['Deliver to', d.warehouse]]}

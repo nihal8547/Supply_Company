@@ -9,3 +9,4 @@ apps/api/src/generated
 apps/api/storage
 coverage
 dump.rdb
+infra/n8n/out/

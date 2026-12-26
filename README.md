@@ -52,6 +52,7 @@ pnpm test                  # creates and drops its own database, supply_test
 - **Interface.** The page structure follows Zoho Books, with our own colours: view menu and table, record beside its list, action strip, “What’s next”, paper preview, labels left of inputs, save bar at the bottom. Build new pages from `components/records.tsx` and `components/ui.tsx` so they match.
 - **Van sales.** `apps/api/src/fleet/van-sales.ts`. Every van has its own warehouse and cash account. Sales made without a connection wait on the phone (`apps/web/src/lib/offline.ts`), carry their own id so they are never booked twice, and are checked again by the server when they arrive.
 - **Live location.** The phone sends points with a key that belongs to one running trip and can do nothing else. Points are kept as long as the company's settings say.
+- **Messages.** `apps/api/src/messaging`. Everything that goes out is a row in `message_queue`, with a key that stops it from going out twice. Rules decide what is written by itself; approval, consent, hours and daily limits are checked again right before sending.
 - **Schema.** Edit the database with a new SQL file in `apps/api/prisma/migrations`, then run `prisma db pull` and `prisma generate`.
 
 ## In production
@@ -60,6 +61,20 @@ Live Tracking uses the public OpenStreetMap tiles unless `NEXT_PUBLIC_MAP_TILES`
 
 Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and replaces `X-Forwarded-For`, and set `TRUST_PROXY=1`. Without one, keep `TRUST_PROXY=0`; otherwise callers can fake their address and avoid the sign-in limits. After every update run `pnpm db:setup` before starting the API; it applies new migrations and registers new modules. Set `NODE_ENV=production` so cookies are sent over HTTPS only.
 
+### WhatsApp and email
+
+Messages leave through n8n, which holds the keys of Evolution API and of the mail server. The app knows neither.
+
+```sh
+EVOLUTION_API_KEY=... SMTP_PASSWORD=... node infra/n8n/make.mjs \
+  --n8n https://n8n.example.com --app https://erp.example.com --evolution http://evolution:8080 \
+  --smtp-host mail.example.com --smtp-user user --mail-from sales@example.com
+```
+
+It writes `infra/n8n/out` (never committed): import `credentials.json` and the two workflows into n8n, activate them, and add the lines of `app.env` to `.env`. Then open WhatsApp in the app, add a number and scan its QR code. Evolution API must run with `LOG_LEVEL` without `DEBUG` in production, because its debug log holds messages.
+
+One API server at least needs `WORKER=on`: it sends the queue and does the daily work (reminders, recurring documents, expiry).
+
 ## Phases
 
 1. **Foundation: done.** Schema, companies, platform admin, users and roles, modules, approval rules, currency.
@@ -67,6 +82,6 @@ Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and
 3. **Inventory and purchases: done.** Suppliers, purchase orders, goods receipts, bills, stock with moving average cost, batches and expiry, transfers, stock counts, delivery notes with signature that make the invoice, paper sizes, Excel templates and exports, filters and sorting on every list, phone layout.
 4. **Accounts: done.** Payments in and out, credit notes and supplier credits, cheques with later dates, banking with statement import and matching, expenses with receipt photos, journals, chart of accounts, daily collections and cash handover, day and month closing, profit and loss, balance sheet, trial balance, cash flow, ledgers, receivables and payables by age, sales and stock reports, taxes, sales targets and performance per salesperson.
 5. **Van sales and fleet: done.** Vehicles, drivers, papers with expiry, fuel and repairs, van loading confirmed by both sides, selling from the van with signature and without a connection, credit within the limit, returns, collections, settlement with differences, routes, trips, driver page and driver app, live map, van reports.
-6. WhatsApp and n8n
+6. **WhatsApp and n8n: done.** Numbers with QR code, inbox, message log, rules for sending with approval, follow-ups and reminders, payment proofs marked for checking, daily report to the owner, recurring invoices and journals, notifications. Tried with a real n8n; not yet with a real WhatsApp number.
 7. AI agents
 8. Go live

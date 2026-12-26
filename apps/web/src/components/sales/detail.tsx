@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import { useMe } from '../me';
 import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
 import { OrderFromSales } from '../purchases/from-sales';
+import { ClaimDialog, Claims, SendButton, SentLine, useSending } from '../messaging/send';
 import { useWarehouses } from '../stock/parts';
 import { Button, Checkbox, Confirm, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, NextStep, primaryLink, RecordHeader, Status, Textarea, useAction, useLoad, words } from '../ui';
 import { Settlements, WaitingPayments } from '../accounts/settle';
@@ -14,18 +15,19 @@ import { SalespersonField } from './salesperson';
 import { KINDS, type Doc, type Kind } from './kinds';
 
 export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; changed: () => void }) {
-  const { t, can, money, date } = useMe();
+  const { t, can, money, date, modules } = useMe();
   const router = useRouter();
   const k = KINDS[kind];
   const several = useWarehouses().length > 1;
   const { data: d, error, reload } = useLoad<Doc>(`${k.path}/${id}`);
-  const [ask, setAsk] = useState<'delete' | 'void' | 'cancel' | 'reject' | 'rejected' | 'edit' | 'po' | 'revise' | 'reopen' | null>(null);
+  const [ask, setAsk] = useState<'delete' | 'void' | 'cancel' | 'reject' | 'rejected' | 'edit' | 'po' | 'revise' | 'reopen' | 'claim' | null>(null);
   const [message, setMessage] = useState('');
   const { run, busy, error: failed } = useAction();
+  const sending = useSending(kind, id, d?.status);
   if (!d) return <Loading error={error} />;
   const may = (a: string) => can(`${k.module}:${a}`);
   const url = `${k.path}/${id}`;
-  const refresh = async () => { await reload(); changed(); };
+  const refresh = async () => { await Promise.all([reload(), sending.reload()]); changed(); };
   const act = (path: string, body: unknown = {}) => run(async () => { setMessage(''); await api('POST', path, body); await refresh(); });
   const mark = (status: string, reason?: string) => api('POST', `${url}/status`, { status, ...(reason && { reason }) }).then(refresh);
   const make = (path: string, to: string) => run(async () => { const r = await api<{ id: string }>('POST', path); router.push(`${to}/${r.id}`); });
@@ -49,6 +51,8 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
     may('edit') && d.status === 'pending_approval' && <button key="d" onClick={() => run(() => mark('draft'))}>Take back to draft</button>,
     kind !== 'invoice' && may('edit') && ['draft', 'approved', 'sent', 'pending_approval'].includes(d.status) && <button key="c" onClick={() => setAsk('cancel')}>{`Cancel this ${k.one}`}</button>,
     kind === 'invoice' && d.status === 'posted' && can('credit_notes:create') && <Link key="cn" href={`/credit-notes/new?invoice=${id}`}>Create credit note</Link>,
+    kind === 'invoice' && d.status === 'posted' && Number(d.balance) > 0 && modules.includes('payments_received') && !sending.data?.claims.length && <button key="cl" onClick={() => setAsk('claim')}>Customer says it is paid</button>,
+    kind === 'invoice' && d.status === 'posted' && can('recurring_invoices:create') && <Link key="rp" href={`/recurring-invoices/new?invoice=${id}`}>Make recurring</Link>,
     kind === 'invoice' && may('delete') && d.status === 'posted' && <button key="v" className="text-red-700" onClick={() => setAsk('void')}>Void this invoice</button>,
     d.status === 'draft' && may('delete') && <button key="x" className="text-red-700" onClick={() => setAsk('delete')}>{t('Delete')}</button>,
   ].filter(Boolean);
@@ -63,15 +67,18 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
     <>
       <RecordHeader title={d.number} sub={words(k.one)} onClose={() => router.push(k.path)}>
         {may('edit') && (d.status === 'draft' ? <Link href={`${url}/edit`} className={linkButton}><Pencil size={14} />{t('Edit')}</Link> : change && <Button busy={busy} onClick={change}><Pencil size={14} />{t('Edit')}</Button>)}
+        <SendButton type={kind} id={id} data={sending.data} onDone={refresh} />
         <PdfMenu url={url} />
         {!!more.length && <Menu label="More">{more}</Menu>}
       </RecordHeader>
       <div className="min-h-dvh bg-side/60 pb-10">
         {(failed || message) && <div className="px-5 pt-4">{failed ? <ErrorNote error={failed} /> : <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">{message}</p>}</div>}
         <WaitingPayments rows={d.to_confirm} onDone={refresh} />
+        <Claims data={sending.data} onDone={refresh} />
         {step && <NextStep action={primary}>{step}</NextStep>}
         {d.status === 'draft' && d.approval?.status === 'rejected' && <Stopped>Sent back by {d.approval.decided_by}: {d.approval.note}</Stopped>}
         {['cancelled', 'void'].includes(d.status) && d.void_reason && <Stopped>{words(d.status)}: {d.void_reason}</Stopped>}
+        <SentLine data={sending.data} />
         <DocFacts related={d.related}><Fact label={t('Status')}><DocStatus r={d} />{d.is_disputed && <span className="ms-2 text-red-700">Disputed</span>}</Fact><Fact label="Margin">{d.margin_percent != null && `${Number(d.margin_percent).toFixed(1)}%`}</Fact>{kind === 'invoice' && d.status === 'posted' && <Fact label="Balance due"><b>{money(d.balance, true)}</b></Fact>}</DocFacts>
         <Paper company={d.company} one={k.one} number={d.number} status={d.status} late={d.state === 'overdue' && 'Overdue'} party={d.customer} partyLabel={kind === 'invoice' ? 'Bill to' : 'To'} partyPath="/customers" notes={d.notes} terms={d.terms} total={<Totals d={d} />}
           facts={[['Date', date(d.doc_date)], ['Valid until', d.valid_until && date(d.valid_until)], ['Due date', d.due_date && date(d.due_date)], ['Delivery date', d.delivery_date && date(d.delivery_date)], ['Reference', d.customer_reference], ['Salesperson', d.salesman], ['Warehouse', several && d.warehouse]]}
@@ -88,6 +95,7 @@ export function DocumentDetail({ kind, id, changed }: { kind: Kind; id: string; 
       {ask === 'reject' && d.approval && <Reason title={`Send ${d.number} back?`} text="It becomes a draft again, with your reason shown to the person who made it." action="Send back" onClose={() => setAsk(null)} onSave={async (note) => { await api('POST', `/approvals/${d.approval!.id}`, { approve: false, note }); await refresh(); }} />}
       {ask === 'reopen' && <Confirm t={t} title={`Change ${d.number}?`} action={t('Edit')} onClose={() => setAsk(null)} onConfirm={async () => { await mark('draft'); router.push(`${url}/edit`); }}>The order goes back to draft and needs approval again after your changes.</Confirm>}
       {ask === 'revise' && <Confirm t={t} title={`Change ${d.number}?`} action="Make a new version" onClose={() => setAsk(null)} onConfirm={async () => { const r = await api<{ id: string }>('POST', `${url}/revise`); router.push(`${k.path}/${r.id}/edit`); }}>The customer may already have this one, so your changes go into a new version. This one is kept as it is.</Confirm>}
+      {ask === 'claim' && <ClaimDialog customer={d.customer.id} invoice={id} amount={d.balance ?? ''} onClose={() => setAsk(null)} onDone={refresh} />}
       {ask === 'po' && <OrderFromSales path={kind === 'quotation' ? `/purchase-orders/from-quotation/${id}` : `/purchase-orders/from-order/${id}`} onClose={() => setAsk(null)} />}
       {ask === 'edit' && <EditPosted d={d} url={url} onClose={() => setAsk(null)} onDone={refresh} />}
     </>

@@ -27,6 +27,17 @@ import { VanReportsController } from './fleet/van-reports.controller.js';
 import { VanSalesController } from './fleet/van-sales.controller.js';
 import { VanSales } from './fleet/van-sales.js';
 import { DriversController, VehicleExpensesController, VehiclesController } from './fleet/vehicles.controller.js';
+import { PaymentClaimsController } from './messaging/claims.controller.js';
+import { Gateway } from './messaging/gateway.js';
+import { HookController, hookKey } from './messaging/hook.controller.js';
+import { Inbound } from './messaging/inbound.js';
+import { InboxController } from './messaging/inbox.controller.js';
+import { Messages } from './messaging/messages.js';
+import { RecurringControllers } from './messaging/recurring.controller.js';
+import { AutomationRulesController, DailyReportController, NotificationsController } from './messaging/rules.controller.js';
+import { MessageLogController, SendController } from './messaging/send.controller.js';
+import { WhatsAppController } from './messaging/whatsapp.controller.js';
+import { Worker } from './messaging/worker.js';
 import { ItemsController, PriceListsController } from './items/items.controller.js';
 import { ImportsController } from './items/imports.controller.js';
 import { SalesDocuments } from './sales/documents.js';
@@ -65,8 +76,9 @@ class HealthController {
     ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
+    WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController],
-  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, Gateway, Messages, Inbound, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 
@@ -82,6 +94,7 @@ export async function createApp(options: { quiet?: boolean } = {}) {
   app.use('/api/v1/delivery-notes', json({ limit: '1mb' }));
   app.use('/api/v1/expenses', json({ limit: '1mb' }));
   app.use('/api/v1/banking', json({ limit: '1mb' }));
+  app.use('/api/v1/hooks', hookKey, json({ limit: '2mb' }));
   app.useBodyParser('json', { limit: '200kb' });
   app.use(cookieParser());
   app.enableShutdownHooks();

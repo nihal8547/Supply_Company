@@ -11,7 +11,7 @@ export default async function setup() {
   const to = (url: string | undefined, name: string) => { const u = new URL(url!); u.pathname = `/${name}`; return u.toString(); };
   const env = {
     DATABASE_ADMIN_URL: to(process.env.DATABASE_ADMIN_URL, name), DATABASE_URL: to(process.env.DATABASE_URL, name),
-    PLATFORM_ADMIN_EMAIL: 'root@test.local', PLATFORM_ADMIN_PASSWORD: 'first-Secret-77', WEB_ORIGIN: 'http://web.test', REDIS_URL: '', TRUST_PROXY: '1',
+    PLATFORM_ADMIN_EMAIL: 'root@test.local', PLATFORM_ADMIN_PASSWORD: 'first-Secret-77', WEB_ORIGIN: 'http://web.test', REDIS_URL: '', TRUST_PROXY: '1', WORKER: 'off',
   };
   const db = new pg.Client({ connectionString: to(process.env.DATABASE_ADMIN_URL, 'postgres') });
   await db.connect();

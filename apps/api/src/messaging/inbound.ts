@@ -1,0 +1,189 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { Ctx } from '../auth/context.js';
+import { settings } from '../common/links.js';
+import { Db, Prisma, type Tx } from '../db.js';
+import { Gateway, GatewayError } from './gateway.js';
+import { conversation, pause } from './messages.js';
+import { notify } from './notify.js';
+import { phoneDigits } from './text.js';
+
+export const hookInput = z.object({ event: z.string().max(60), instance: z.string().max(100), data: z.unknown() });
+/** The name of a number at Evolution API carries its company, so an event finds its way without a search across companies. */
+export const instanceName = (companyId: string) => `wb-${companyId}-${randomUUID().slice(0, 8)}`;
+const NAME = /^wb-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})-[0-9a-f]{8}$/;
+const STOP = /^\s*(stop|unsubscribe|stop messages|توقف|الغاء الاشتراك|إلغاء الاشتراك)\s*[.!]*\s*$/i;
+const FILES = new Map([['image/jpeg', 'jpg'], ['image/png', 'png'], ['image/webp', 'webp'], ['application/pdf', 'pdf'], ['audio/ogg', 'ogg'], ['audio/mpeg', 'mp3'], ['audio/mp4', 'm4a'], ['video/mp4', 'mp4'],
+  ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'xlsx'], ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', 'docx'], ['text/csv', 'csv'], ['text/plain', 'txt']]);
+const MOST = 16 * 1024 * 1024;
+const RANK: Record<string, number> = { sent: 1, delivered: 2, read: 3 };
+
+interface Content { kind: string; body: string | null; mime: string | null; file: string | null }
+/** The parts of a WhatsApp message that people read. Everything is text from outside and is only ever stored and shown. */
+function read(message: Record<string, any> | undefined): Content | null {
+  const m = message ?? {};
+  const str = (v: unknown, n = 4000) => (typeof v === 'string' && v ? v.slice(0, n) : null);
+  const mime = (v: unknown) => str(v, 100)?.split(';')[0]!.trim().toLowerCase() ?? null;
+  if (m.conversation) return { kind: 'text', body: str(m.conversation), mime: null, file: null };
+  if (m.extendedTextMessage) return { kind: 'text', body: str(m.extendedTextMessage.text), mime: null, file: null };
+  if (m.imageMessage) return { kind: 'image', body: str(m.imageMessage.caption), mime: mime(m.imageMessage.mimetype), file: null };
+  if (m.documentMessage) return { kind: 'document', body: str(m.documentMessage.caption), mime: mime(m.documentMessage.mimetype), file: str(m.documentMessage.fileName, 200) };
+  if (m.audioMessage) return { kind: 'audio', body: null, mime: mime(m.audioMessage.mimetype), file: null };
+  if (m.videoMessage) return { kind: 'video', body: str(m.videoMessage.caption), mime: mime(m.videoMessage.mimetype), file: null };
+  if (m.locationMessage) return { kind: 'location', body: `${Number(m.locationMessage.degreesLatitude)}, ${Number(m.locationMessage.degreesLongitude)}${m.locationMessage.name ? ` ${str(m.locationMessage.name, 200)}` : ''}`, mime: null, file: null };
+  if (m.contactMessage) return { kind: 'contact', body: str(m.contactMessage.displayName, 200), mime: null, file: null };
+  return null;
+}
+const PREVIEW: Record<string, string> = { image: 'Photo', document: 'Document', audio: 'Voice message', video: 'Video', location: 'Location', contact: 'Contact' };
+
+@Injectable()
+export class Inbound {
+  constructor(private readonly db: Db, private readonly gateway: Gateway) {}
+
+  async receive(b: z.infer<typeof hookInput>) {
+    const companyId = NAME.exec(b.instance)?.[1];
+    if (!companyId) return { ok: true, ignored: true };
+    const event = b.event.toLowerCase().replaceAll('_', '.');
+    const stored = await this.db.tenant(companyId, async (tx) => {
+      const number = await tx.whatsapp_numbers.findFirst({ where: { instance_name: b.instance, deleted_at: null } });
+      if (!number) return null;
+      const items = (Array.isArray(b.data) ? b.data : [b.data]).slice(0, 100) as Record<string, any>[];
+      if (event === 'connection.update') await this.connection(tx, companyId, number, items[0] ?? {});
+      if (event === 'messages.update') for (const x of items) await this.status(tx, x);
+      if (event !== 'messages.upsert') return null;
+      const files: string[] = [];
+      for (const x of items) { const id = await this.message(tx, companyId, number, x); if (id) files.push(id); }
+      return files;
+    });
+    // Fetched afterwards, so a slow file never delays the message itself. The chat can ask for it again.
+    for (const id of stored ?? []) void this.file(companyId, id).catch(() => undefined);
+    return { ok: true };
+  }
+
+  private async connection(tx: Tx, companyId: string, n: { id: string; phone: string; label: string | null; status: string; instance_name: string }, d: Record<string, any>) {
+    const code = Number(d.statusReason ?? 0);
+    const wuid = String(d.wuid ?? '').split('@')[0]!.replace(/\D/g, '');
+    const s = await settings(tx);
+    const name = n.label ?? n.phone;
+    const event = (kind: string, detail?: string) => tx.number_events.create({ data: { company_id: companyId, number_id: n.id, kind, detail: detail ?? null } });
+    if (d.state === 'open') {
+      if (wuid && wuid !== phoneDigits(n.phone, s.currency)) {
+        await tx.whatsapp_numbers.update({ where: { id: n.id }, data: { status: 'disconnected', last_error: `The phone that scanned the code uses +${wuid}, not ${n.phone}. Disconnect it and scan with the right phone.` } });
+        await event('wrong_phone', wuid);
+        return;
+      }
+      await tx.whatsapp_numbers.update({ where: { id: n.id }, data: { status: 'connected', last_error: null, last_seen_at: new Date(), ...(n.status !== 'connected' && { connected_at: new Date() }) } });
+      if (n.status !== 'connected') await event('connected');
+      return;
+    }
+    if (d.state === 'connecting') { if (n.status === 'disconnected') await tx.whatsapp_numbers.update({ where: { id: n.id }, data: { status: 'connecting' } }); return; }
+    if (d.state !== 'close' && d.state !== 'refused') return;
+    if (code === 403) {
+      await tx.whatsapp_numbers.update({ where: { id: n.id }, data: { status: 'banned', last_error: 'WhatsApp has blocked this number' } });
+      await event('banned');
+      await pause(tx, companyId, `WhatsApp has blocked ${name}`);
+      return;
+    }
+    if (n.status === 'banned' || n.status === 'restricted') return;
+    const out = code === 401;
+    if (n.status === 'connected' && (out || d.reconnectStopped)) {
+      await event(out ? 'logged_out' : 'disconnected', String(code));
+      await notify(tx, companyId, { kind: 'number_offline', title: `${name} is no longer connected to WhatsApp`, body: out ? 'It was logged out on the phone. Scan the QR code again.' : 'The connection was lost. Check the phone and scan the QR code again.', link: '/whatsapp', needs: 'whatsapp:view' });
+    }
+    // Short breaks repair themselves; only a real end changes what the page shows.
+    if (out || d.reconnectStopped || n.status !== 'connected') await tx.whatsapp_numbers.update({ where: { id: n.id }, data: { status: 'disconnected', ...(out && { last_error: 'Logged out on the phone' }) } });
+  }
+
+  private async status(tx: Tx, d: Record<string, any>) {
+    const id = String(d.keyId ?? d.key?.id ?? '');
+    const next = ({ DELIVERY_ACK: 'delivered', READ: 'read', PLAYED: 'read' } as Record<string, string>)[String(d.status)];
+    if (!id || !next) return;
+    const m = await tx.messages.findFirst({ where: { external_id: id, direction: 'out' } });
+    if (!m || (RANK[m.status ?? 'sent'] ?? 0) >= RANK[next]!) return;
+    await tx.messages.update({ where: { id: m.id }, data: { status: next } });
+    if (m.queue_id) await tx.message_deliveries.create({ data: { company_id: m.company_id, queue_id: m.queue_id, message_id: m.id, status: next } });
+  }
+
+  /** Stores one message. Returns its id when it has a file to fetch. */
+  private async message(tx: Tx, companyId: string, number: { id: string }, d: Record<string, any>): Promise<string | null> {
+    const key = d.key ?? {};
+    const jid = [key.remoteJid, key.remoteJidAlt].map(String).find((j) => j.endsWith('@s.whatsapp.net'));
+    const external = String(key.id ?? '');
+    const address = jid?.split('@')[0]!.replace(/:.*$/, '');
+    if (!address || !/^\d{7,15}$/.test(address) || !external) return null; // groups, status updates and channels
+    const c = read(d.message);
+    if (!c) return null;
+    if (await tx.messages.count({ where: { external_id: external } })) return null;
+    const s = await settings(tx);
+    const mine = key.fromMe === true;
+    const at = new Date(Math.min(Date.now(), Number(d.messageTimestamp) > 0 ? Number(d.messageTimestamp) * 1000 : Date.now()));
+    const known = await tx.conversations.findFirst({ where: { contact_address: address, channels: { kind: 'whatsapp' }, OR: [{ customer_id: { not: null } }, { supplier_id: { not: null } }] }, select: { customer_id: true } });
+    const who = known ? {} : await this.party(tx, address, s.currency);
+    const chat = await conversation(tx, companyId, 'whatsapp', address, { number_id: number.id, ...who, contact_name: !mine && typeof d.pushName === 'string' ? d.pushName.slice(0, 120) : null });
+    const m = await tx.messages.create({ data: { company_id: companyId, conversation_id: chat.id, direction: mine ? 'out' : 'in', kind: c.kind, body: c.body, mime_type: c.mime, file_name: c.file, external_id: external.slice(0, 200), sent_at: at, ...(mine && { status: 'sent', author_name: 'From the phone' }) } });
+    const newest = !chat.last_message_at || at >= chat.last_message_at;
+    await tx.conversations.update({ where: { id: chat.id }, data: {
+      ...(newest && { last_message_at: at, last_body: (c.body ?? PREVIEW[c.kind] ?? '').slice(0, 200), last_direction: mine ? 'out' : 'in' }), is_archived: false,
+      ...(mine ? { unread_count: 0 } : { unread_count: { increment: 1 }, last_inbound_at: at }),
+    } });
+    if (!mine) {
+      const stop = c.kind === 'text' && STOP.test(c.body ?? '');
+      if (stop) await this.optOut(tx, companyId, address);
+      else {
+        // Writing first is consent to an answer. It does not bring back someone who said stop: staff do that when asked.
+        await tx.contact_consents.upsert({ where: { company_id_address: { company_id: companyId, address } }, update: {}, create: { company_id: companyId, address, kind: 'inbound_message', evidence: `Wrote to us on ${at.toISOString().slice(0, 10)}`, consented_at: at } });
+      }
+      if (chat.customer_id) await tx.follow_ups.updateMany({ where: { customer_id: chat.customer_id, is_auto: true, status: 'scheduled' }, data: { status: 'stopped', notes: 'The customer answered' } });
+      const customer = chat.customer_id ? await tx.customers.findUnique({ where: { id: chat.customer_id }, select: { name: true, salesman_id: true } }) : null;
+      if (chat.unread_count === 0) await notify(tx, companyId, { kind: 'message_in', title: `${customer?.name ?? chat.contact_name ?? `+${address}`} wrote on WhatsApp`, body: c.body ?? PREVIEW[c.kind] ?? null, link: `/inbox/${chat.id}`, needs: 'inbox:view', users: [chat.assigned_to, customer?.salesman_id] });
+    }
+    return c.mime && ['image', 'document', 'audio'].includes(c.kind) ? m.id : null;
+  }
+
+  private async optOut(tx: Tx, companyId: string, address: string) {
+    await tx.opt_outs.upsert({ where: { company_id_address: { company_id: companyId, address } }, update: { deleted_at: null, reason: 'Wrote STOP' }, create: { company_id: companyId, address, reason: 'Wrote STOP' } });
+    await tx.message_queue.updateMany({ where: { recipient: address, status: { in: ['queued', 'draft'] } }, data: { status: 'cancelled', blocked_reason: 'This person asked not to get messages' } });
+    await tx.$executeRaw`UPDATE approvals SET status = 'cancelled' WHERE document_type = 'message' AND status = 'pending' AND document_id IN (SELECT id FROM message_queue WHERE recipient = ${address} AND status = 'cancelled')`;
+    if ((await tx.opt_outs.count({ where: { updated_at: { gt: new Date(Date.now() - 86_400_000) }, deleted_at: null } })) >= 3) await pause(tx, companyId, 'Three people asked to stop within a day');
+  }
+
+  /** Who a number belongs to. Two owners of one number: nobody is chosen, and staff link the chat. */
+  private async party(tx: Tx, address: string, currency: string): Promise<{ customer_id?: string; supplier_id?: string }> {
+    const tail = address.slice(-8);
+    const digits = (c: string) => Prisma.raw(`regexp_replace(coalesce(${c}, ''), '\\D', '', 'g') LIKE '%${tail}'`);
+    const find = (table: 'customers' | 'suppliers', key: 'customer_id' | 'supplier_id') => tx.$queryRaw<{ id: string; a: string | null; b: string | null }[]>`
+      SELECT id, whatsapp AS a, phone AS b FROM ${Prisma.raw(table)} WHERE deleted_at IS NULL AND (${digits('whatsapp')} OR ${digits('phone')})
+      UNION SELECT ${Prisma.raw(key)}, whatsapp, phone FROM contacts WHERE deleted_at IS NULL AND ${Prisma.raw(key)} IS NOT NULL AND (${digits('whatsapp')} OR ${digits('phone')}) LIMIT 20`;
+    const same = (r: { a: string | null; b: string | null }) => [r.a, r.b].some((p) => phoneDigits(p, currency) === address);
+    const only = (rows: { id: string; a: string | null; b: string | null }[]) => { const ids = [...new Set(rows.filter(same).map((r) => r.id))]; return ids.length === 1 ? ids[0] : undefined; };
+    const customer_id = only(await find('customers', 'customer_id'));
+    return customer_id ? { customer_id } : { supplier_id: only(await find('suppliers', 'supplier_id')) };
+  }
+
+  /** The file of a message, from our own store or, the first time, from WhatsApp. */
+  async file(companyId: string, messageId: string): Promise<{ content: Uint8Array; mime: string; name: string }> {
+    const { m, instance, own } = await this.db.tenant(companyId, async (tx) => {
+      const m = await tx.messages.findFirst({ where: { id: messageId }, include: { conversations: { include: { whatsapp_numbers: true } } } });
+      return { m, instance: m?.conversations.whatsapp_numbers?.instance_name, own: m?.attachment_id ? await tx.attachments.findUnique({ where: { id: m.attachment_id } }) : null };
+    });
+    if (own?.content) return { content: own.content, mime: own.mime_type, name: own.file_name };
+    if (!m?.external_id || !m.mime_type || !instance || m.queue_id) throw new NotFoundException('This message has no file');
+    if (!FILES.has(m.mime_type)) throw new NotFoundException('Files of this kind can only be opened on the phone');
+    const reply = await this.gateway.call('media', { instance, id: m.external_id }).catch((e) => { throw e instanceof GatewayError ? new NotFoundException('The file could not be fetched from WhatsApp. Open it on the phone.') : e; });
+    const content = Buffer.from(String(reply?.base64 ?? ''), 'base64');
+    if (!content.length || content.length > MOST) throw new NotFoundException('The file is empty or too large');
+    const name = (m.file_name ?? `${m.kind}-${m.sent_at.toISOString().slice(0, 10)}.${FILES.get(m.mime_type)}`).replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(0, 120);
+    await this.db.tenant(companyId, async (tx) => {
+      const a = await tx.attachments.create({ data: { company_id: companyId, entity_type: 'message', entity_id: m.id, file_name: name, mime_type: m.mime_type!, size_bytes: content.length, storage_key: `db:${randomUUID()}`, content: new Uint8Array(content) } });
+      await tx.messages.update({ where: { id: m.id }, data: { attachment_id: a.id } });
+    });
+    return { content, mime: m.mime_type, name };
+  }
+}
+/** People limited to their own records see their own customers' chats and those given to them. */
+export const visibleChats = (me: Ctx): Prisma.conversationsWhereInput => ({
+  deleted_at: null,
+  ...(me.ownRecordsOnly ? { OR: [{ assigned_to: me.userId }, { customers: { OR: [{ salesman_id: me.userId }, { created_by: me.userId }] } }] } : {}),
+  ...(!me.permissions.has('suppliers:view') && { supplier_id: null }),
+});

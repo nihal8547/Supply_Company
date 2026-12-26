@@ -184,7 +184,7 @@ export class JournalsController {
       await tx.journal_lines.deleteMany({ where: { journal_id: j.id } });
       await tx.journal_lines.createMany({ data: b.lines.map((l) => ({ ...l, company_id: me.companyId, journal_id: j.id })) });
       await audit(tx, me, before ? 'update' : 'create', 'journal', j.id, `${before ? 'Changed' : 'Entered'} journal ${j.number}`);
-      if (!b.draft) await this.postIn(tx, me, j.id);
+      if (!b.draft) await postJournal(tx, me, j.id);
       return { id: j.id, number: j.number };
     });
   }
@@ -196,18 +196,7 @@ export class JournalsController {
     return j;
   }
   @Allow('journals', 'edit') @Post(':id/post') @HttpCode(200)
-  post(@Me() me: Ctx, @Param('id', Id) id: string) { return this.db.tenant(me.companyId, async (tx) => { await this.draft(tx, id); await this.postIn(tx, me, id); return { ok: true }; }); }
-  private async postIn(tx: Tx, me: Ctx, id: string) {
-    if (!me.permissions.has('journals:approve')) throw new ForbiddenException('Posting a journal needs permission to approve journals');
-    const j = await tx.journals.findUniqueOrThrow({ where: { id }, include: { journal_lines: { include: { accounts: { include: { bank_accounts: true } } } } } });
-    const total = j.journal_lines.reduce((n, l) => n.plus(l.debit), new D(0));
-    if (!total.eq(j.journal_lines.reduce((n, l) => n.plus(l.credit), new D(0)))) throw new BadRequestException('Debit and credit differ');
-    if (me.approveLimit !== null && total.gt(me.approveLimit)) throw new ForbiddenException(`You can approve up to ${me.approveLimit}`);
-    // Cash was counted when the day was closed, so nothing may change it afterwards.
-    if (j.journal_lines.some((l) => l.accounts.bank_accounts.some((a) => a.kind !== 'bank'))) await cashDay(tx, j.journal_date);
-    await tx.journals.update({ where: { id }, data: { status: 'posted' } });
-    await audit(tx, me, 'post', 'journal', id, `Posted journal ${j.number}`);
-  }
+  post(@Me() me: Ctx, @Param('id', Id) id: string) { return this.db.tenant(me.companyId, async (tx) => { await this.draft(tx, id); await postJournal(tx, me, id); return { ok: true }; }); }
   @Allow('journals', 'approve') @Post(':id/void') @HttpCode(200)
   void(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(reason)) b: { reason: string }) {
     return this.db.tenant(me.companyId, async (tx) => {
@@ -342,4 +331,15 @@ export class CollectionsController {
       return { ok: true };
     });
   }
+}
+export async function postJournal(tx: Tx, me: Ctx, id: string) {
+  if (!me.permissions.has('journals:approve')) throw new ForbiddenException('Posting a journal needs permission to approve journals');
+  const j = await tx.journals.findUniqueOrThrow({ where: { id }, include: { journal_lines: { include: { accounts: { include: { bank_accounts: true } } } } } });
+  const total = j.journal_lines.reduce((n, l) => n.plus(l.debit), new D(0));
+  if (!total.eq(j.journal_lines.reduce((n, l) => n.plus(l.credit), new D(0)))) throw new BadRequestException('Debit and credit differ');
+  if (me.approveLimit !== null && total.gt(me.approveLimit)) throw new ForbiddenException(`You can approve up to ${me.approveLimit}`);
+  // Cash was counted when the day was closed, so nothing may change it afterwards.
+  if (j.journal_lines.some((l) => l.accounts.bank_accounts.some((a) => a.kind !== 'bank'))) await cashDay(tx, j.journal_date);
+  await tx.journals.update({ where: { id }, data: { status: 'posted' } });
+  await audit(tx, me, 'post', 'journal', id, `Posted journal ${j.number}`);
 }

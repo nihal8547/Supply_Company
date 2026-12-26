@@ -1,5 +1,5 @@
 'use client';
-import { MapPin, Plus, Trash2 } from 'lucide-react';
+import { MapPin, MessageCircle, Plus, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -22,15 +22,18 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
   const { data: c, error } = useLoad<Full>(`/customers/${id}`);
   const [tab, setTab] = useState<'overview' | 'statement'>('overview');
   const [remove, setRemove] = useState(false);
+  const { run, busy, error: failed } = useAction();
   if (!c) return <Loading error={error} />;
   const make = [['quotations', 'Quotation'], ['sales_orders', 'Sales order'], ['delivery_notes', 'Delivery note'], ['invoices', 'Invoice'], ['payments_received', 'Payment'], ['credit_notes', 'Credit note'], ['enquiries', 'Enquiry']].filter(([m]) => can(`${m}:create`));
   return (
     <>
       <RecordHeader title={c.name} onClose={() => router.push('/customers')}>
         {c.is_active && !!make.length && <Menu label={<><Plus size={16} />{t('New')}</>}>{make.map(([m, name]) => <Link key={m} href={`/${m!.replace('_', '-')}/new?customer=${id}`}>{name}</Link>)}</Menu>}
+        {(c.whatsapp || c.phone) && can('inbox:send') && <Button busy={busy} onClick={() => run(async () => { const r = await api<{ id: string }>('POST', '/inbox', { customer_id: id }); router.push(`/inbox/${r.id}`); })}><MessageCircle size={15} />Chat</Button>}
         {can('customers:edit') && <Link href={`/customers/${id}/edit`} className={linkButton}>{t('Edit')}</Link>}
         {can('customers:delete') && <Button variant="danger" onClick={() => setRemove(true)}>{t('Delete')}</Button>}
       </RecordHeader>
+      {failed && <div className="p-5"><ErrorNote error={failed} /></div>}
       <dl className="grid grid-cols-2 gap-5 border-b border-line px-5 py-5 sm:grid-cols-4 [&_dd]:text-base [&_dd]:font-semibold">
         <Fact label="Owes now">{money(c.credit.net, true)}</Fact><Fact label="Overdue"><span className={cx(Number(c.credit.overdue) > 0 && 'text-red-700')}>{money(c.credit.overdue, true)}</span></Fact><Fact label="Approved orders not invoiced">{money(c.credit.ordered, true)}</Fact>
         <Fact label="Credit left">{c.credit.left != null ? <span className={cx(Number(c.credit.left) < 0 && 'text-red-700')}>{money(c.credit.left, true)}</span> : 'No credit given'}</Fact>

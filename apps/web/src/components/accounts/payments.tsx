@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { api } from '@/lib/api';
 import type { Named } from '@/lib/types';
 import { useMe } from '../me';
+import { SendButton, SentLine, useSending, type Claim } from '../messaging/send';
 import { DocFacts, History, Paper, PdfMenu, Stopped } from '../paper';
 import { Picker } from '../picker';
 import { FormPage, Records } from '../records';
@@ -45,10 +46,11 @@ function PaymentDetail({ side, id, changed }: { side: Side; id: string; changed:
   const url = `${k.path}/${id}`;
   const { data: d, error, reload } = useLoad<Payment>(url);
   const { run, busy, error: failed } = useAction();
+  const sending = useSending('payment_received', id, side === 'customer' ? d?.status : undefined);
   const [ask, setAsk] = useState<'use' | 'refund' | 'void' | 'delete' | 'notes' | null>(null);
   if (!d) return <Loading error={error} />;
   const may = (a: string) => can(`${k.module}:${a}`);
-  const refresh = async () => { await reload(); changed(); };
+  const refresh = async () => { await Promise.all([reload(), sending.reload()]); changed(); };
   const spare = d.status === 'posted' && Number(d.unused) > 0;
   const more = [
     d.status === 'posted' && may('edit') && <button key="u" onClick={() => setAsk('use')}>Use for other {x.doc}s</button>,
@@ -59,13 +61,14 @@ function PaymentDetail({ side, id, changed }: { side: Side; id: string; changed:
   return <>
     <RecordHeader title={d.number} sub={k.title} onClose={() => router.push(k.path)}>
       {may('edit') && (d.status === 'draft' ? <Link href={`${url}/edit`} className={linkButton}><Pencil size={14} />{t('Edit')}</Link> : d.status === 'posted' && <Button onClick={() => setAsk('notes')}><Pencil size={14} />{t('Edit')}</Button>)}
-      <PdfMenu url={url} />{!!more.length && <Menu label="More">{more}</Menu>}
+      <SendButton type="payment_received" id={id} data={sending.data} onDone={refresh} /><PdfMenu url={url} />{!!more.length && <Menu label="More">{more}</Menu>}
     </RecordHeader>
     <div className="min-h-dvh bg-side/60 pb-10">
       {failed && <div className="px-5 pt-4"><ErrorNote error={failed} /></div>}
       {d.status === 'draft' && <NextStep action={may('edit') && <Button variant="primary" busy={busy} onClick={() => run(async () => { await api('POST', `${url}/post`); await refresh(); })}>{side === 'customer' ? 'Money received' : 'Record payment'}</Button>}>{side === 'customer' ? 'Check that the money really came. The invoices stay open until then.' : 'Record this payment once it is made.'}</NextStep>}
       {spare && may('edit') && <NextStep action={<Button onClick={() => setAsk('use')}>Use it now</Button>}>{money(d.unused, true)} of this payment is not used yet.</NextStep>}
       {d.status === 'void' && d.void_reason && <Stopped>Void: {d.void_reason}</Stopped>}
+      <SentLine data={sending.data} />
       <DocFacts related={[]}><Fact label={t('Status')}><Status value={d.status}>{d.status === 'draft' ? 'To check' : d.status === 'posted' ? 'Recorded' : undefined}</Status></Fact>{d.status === 'posted' && <Fact label="Not used"><b>{money(d.unused, true)}</b></Fact>}<Fact label="Salesperson">{d.salesman}</Fact><Fact label="Entered by">{d.collector}</Fact></DocFacts>
       <Paper company={d.company} one={side === 'customer' ? 'Receipt' : 'Payment'} number={d.number} status={d.status} party={d.party} partyLabel={side === 'customer' ? 'Received from' : 'Paid to'} partyPath={x.parties} notes={d.notes}
         facts={[['Date', date(d.payment_date)], ['How', method(d.method)], [side === 'customer' ? 'Received in' : 'Paid from', d.account], ['Cheque number', d.cheque?.cheque_number], ['Bank of the cheque', d.cheque?.bank_name], ['Date on the cheque', d.cheque && date(d.cheque.due_on)], ['Cheque', d.cheque && <Status key="s" value={d.cheque.status} />], ['Reference', d.reference]]}
@@ -89,23 +92,24 @@ function NotesDialog({ d, url, onClose, onDone }: { d: Payment; url: string; onC
   return <Dialog title={`Change ${d.number}`} onClose={onClose}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', `${url}/notes`, v); await onDone(); onClose(); }); }}><p className="text-muted">The amount of a recorded payment cannot change. Void it and enter it again instead.</p><Field label="Reference">{(p) => <Input {...p} maxLength={100} value={v.reference} onChange={(e) => setV({ ...v, reference: e.target.value })} />}</Field><Field label="Notes">{(p) => <Textarea {...p} maxLength={2000} value={v.notes} onChange={(e) => setV({ ...v, notes: e.target.value })} />}</Field><ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button></div></form></Dialog>;
 }
 
-interface Start { d: Payment | null; party: Named | null; amount: string; shares: Shares }
+interface Start { d: Payment | null; party: Named | null; amount: string; shares: Shares; claim?: Claim | null }
 /** Starts from the draft, from an invoice or bill that is being paid, or from a customer or supplier. */
 function PaymentForm({ side, id }: { side: Side; id: string | null }) {
   const x = SIDES[side];
   const query = useSearchParams();
-  const [doc, party] = [query.get(x.doc), query.get(side)];
+  const [doc, party, claim] = [query.get(x.doc), query.get(side), side === 'customer' ? query.get('claim') : null];
   const [start, setStart] = useState<Start | null>(null);
   const [error, setError] = useState<Error | null>(null);
   useEffect(() => {
     let gone = false;
     void (async (): Promise<Start> => {
+      const c = claim ? await api<Claim>('GET', `/payment-claims/${claim}`) : null;
       if (id) { const d = await api<Payment>('GET', `${x.payments.path}/${id}`); return { d, party: d.party, amount: plain(d.amount), shares: { oldest: false, typed: Object.fromEntries(d.allocations.map((a) => [a.id, plain(a.amount)])) } }; }
-      if (doc) { const i = await api<{ balance: string | null; customer?: Named; supplier?: Named }>('GET', `${x.docs}/${doc}`); return { d: null, party: (i.customer ?? i.supplier)!, amount: plain(i.balance), shares: { oldest: false, typed: { [doc]: plain(i.balance) } } }; }
-      return { d: null, party: party ? await api<Named>('GET', `${x.parties}/${party}`) : null, amount: '', shares: { oldest: true, typed: {} } };
+      if (doc) { const i = await api<{ balance: string | null; customer?: Named; supplier?: Named }>('GET', `${x.docs}/${doc}`); return { d: null, party: (i.customer ?? i.supplier)!, amount: c?.amount ? plain(c.amount) : plain(i.balance), shares: c?.amount && Number(c.amount) > Number(i.balance) ? { oldest: true, typed: {} } : { oldest: false, typed: { [doc]: c?.amount ? plain(c.amount) : plain(i.balance) } }, claim: c }; }
+      return { d: null, party: party ? await api<Named>('GET', `${x.parties}/${party}`) : null, amount: c?.amount ? plain(c.amount) : '', shares: { oldest: true, typed: {} }, claim: c };
     })().then((s) => { if (!gone) setStart(s); }, (e) => { if (!gone) setError(e as Error); });
     return () => { gone = true; };
-  }, [id, doc, party, x]);
+  }, [id, doc, party, claim, x]);
   return start ? <Editor side={side} id={id} start={start} /> : <Loading error={error} />;
 }
 function Editor({ side, id, start }: { side: Side; id: string | null; start: Start }) {
@@ -116,7 +120,7 @@ function Editor({ side, id, start }: { side: Side; id: string | null; start: Sta
   const d = start.d;
   const [party, setParty] = useState(start.party);
   const [shares, setShares] = useState(start.shares);
-  const [v, setV] = useState({ payment_date: dateOnly(d?.payment_date) || today, method: d?.method ?? 'cash', amount: start.amount, bank_account_id: d?.bank_account_id ?? '', reference: d?.reference ?? '', notes: d?.notes ?? '', salesman_id: d?.salesman_id ?? '', number: d?.cheque?.cheque_number ?? '', bank_name: d?.cheque?.bank_name ?? '', due_on: dateOnly(d?.cheque?.due_on) });
+  const [v, setV] = useState({ payment_date: dateOnly(d?.payment_date) || dateOnly(start.claim?.paid_on) || today, method: d?.method ?? start.claim?.method ?? 'cash', amount: start.amount, bank_account_id: d?.bank_account_id ?? '', reference: d?.reference ?? start.claim?.reference ?? '', notes: d?.notes ?? '', salesman_id: d?.salesman_id ?? '', number: d?.cheque?.cheque_number ?? '', bank_name: d?.cheque?.bank_name ?? '', due_on: dateOnly(d?.cheque?.due_on) });
   const set = (c: Partial<typeof v>) => setV((o) => ({ ...o, ...c }));
   /** Coming from one invoice, a part payment goes to that invoice until someone changes the list. */
   const [first] = Object.entries(start.shares.typed);
@@ -131,7 +135,7 @@ function Editor({ side, id, start }: { side: Side; id: string | null; start: Sta
     if (!isNumber(v.amount)) throw new Error('Enter an amount above 0');
     const bad = !shares.oldest && Object.values(shares.typed).some((a) => a && !isNumber(a, true));
     if (bad) throw new Error('An amount in the list is not a number');
-    const r = await api<{ id: string }>(id ? 'PATCH' : 'POST', id ? `${k.path}/${id}` : k.path, { party_id: party.id, payment_date: v.payment_date || undefined, method: v.method, amount: v.amount, bank_account_id: v.bank_account_id || null, reference: v.reference, notes: v.notes, ...(side === 'customer' && { salesman_id: v.salesman_id || null }), ...(cheque && { cheque: { number: v.number, bank_name: v.bank_name, due_on: v.due_on } }), allocations: sharesOf(shares), draft });
+    const r = await api<{ id: string }>(id ? 'PATCH' : 'POST', id ? `${k.path}/${id}` : k.path, { party_id: party.id, payment_date: v.payment_date || undefined, method: v.method, amount: v.amount, bank_account_id: v.bank_account_id || null, reference: v.reference, notes: v.notes, ...(side === 'customer' && { salesman_id: v.salesman_id || null }), ...(cheque && { cheque: { number: v.number, bank_name: v.bank_name, due_on: v.due_on } }), allocations: sharesOf(shares), ...(start.claim && { claim_id: start.claim.id }), draft });
     router.push(`${k.path}/${r.id}`);
   });
   return <FormPage title={id ? `Edit ${d!.number}` : side === 'customer' ? 'Record a payment received' : 'Record a payment made'} back={id ? `${k.path}/${id}` : k.path}>

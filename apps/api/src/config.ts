@@ -9,5 +9,12 @@ export const config = {
   port: Number(process.env.API_PORT ?? 4000),
   webOrigin: process.env.WEB_ORIGIN ?? 'http://localhost:3000',
   trustProxy: Number(process.env.TRUST_PROXY ?? 0),
+  /** The n8n webhook that passes messages on to Evolution API and mail. Empty: messages wait in the queue. */
+  gatewayUrl: process.env.MESSAGE_GATEWAY_URL ?? '',
+  gatewayKey: process.env.MESSAGE_GATEWAY_KEY ?? '',
+  /** What n8n must show when it hands over incoming messages. */
+  hookKey: process.env.MESSAGE_HOOK_KEY ?? '',
+  /** Set to "off" on servers that should only answer requests. */
+  worker: process.env.WORKER !== 'off',
   production: process.env.NODE_ENV === 'production',
 };

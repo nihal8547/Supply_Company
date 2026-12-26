@@ -24,6 +24,7 @@ export class AccessGuard implements CanActivate {
 
     const unsafe = UNSAFE.has(req.method);
     const ip = req.ip ?? 'unknown';
+    if (access.kind === 'machine') { await this.limiter.hit('machine', 6000, 60); return true; }
     await this.limiter.hit(`ip:${ip}`, 600, 60);
     if (unsafe) this.checkOrigin(req);
     if (access.kind === 'public') return true;

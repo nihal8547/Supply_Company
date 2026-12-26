@@ -106,7 +106,7 @@ export class AuthController {
     const branding = await this.db.platform((tx) => tx.platform_settings.findUniqueOrThrow({ where: { id: 1 } }));
     const user = { id: who.userId, name: who.userName, email: who.email, language: who.language, is_platform_admin: who.isPlatformAdmin, is_owner: ctx?.isOwner ?? false, must_change_password: who.mustChangePassword };
     const base = { user, branding: { product_name: branding.product_name, logo_url: branding.logo_url, primary_color: branding.primary_color } };
-    if (!ctx || who.mustChangePassword) return { ...base, company: null, sidebar: [], pages: [], permissions: [], links: {} };
+    if (!ctx || who.mustChangePassword) return { ...base, company: null, sidebar: [], pages: [], modules: [], permissions: [], links: {} };
     const company = await this.db.tenant(ctx.companyId, async (tx) => {
       const c = await tx.companies.findUniqueOrThrow({ where: { id: ctx.companyId } });
       const s = await tx.company_settings.findFirstOrThrow({ include: { currencies: true } });
@@ -128,6 +128,7 @@ export function navigation(ctx: Ctx) {
     sidebar: GROUPS.map((g) => ({ ...g, items: visible.filter(({ x }) => x.group === g.key).map(({ x }) => ({ key: x.key, name: x.name, path: x.path, phase: x.phase })) })).filter((g) => g.items.length),
     // Includes hidden pages: they leave the sidebar but still open from a direct link.
     pages: MODULES.filter((x) => ctx.permissions.has(perm(x.key, 'view'))).map((x) => ({ key: x.key, name: x.name, path: x.path, phase: x.phase })),
+    modules: [...ctx.modules],
     permissions: [...ctx.permissions],
     links,
   };
