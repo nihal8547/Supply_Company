@@ -36,7 +36,7 @@ export interface Ctx extends Identity {
 export type AuthedRequest = Request & { identity?: Identity; ctx?: Ctx };
 
 export const ACCESS = 'access';
-export type Access = { kind: 'public' } | { kind: 'machine' } | { kind: 'signed-in' } | { kind: 'platform' } | { kind: 'member' } | { kind: 'perm'; module: string; action: Action };
+export type Access = { kind: 'public' } | { kind: 'machine' } | { kind: 'signed-in' } | { kind: 'platform' } | { kind: 'member' } | { kind: 'perm'; module: string; action: Action; or?: readonly string[] };
 /** Every route must carry one of these; the guard refuses routes without one. */
 export const Public = () => SetMetadata(ACCESS, { kind: 'public' } satisfies Access);
 /** Only for n8n. Its key is checked before the request body is read (see hook.controller.ts). */
@@ -45,7 +45,17 @@ export const Machine = () => SetMetadata(ACCESS, { kind: 'machine' } satisfies A
 export const SignedIn = () => SetMetadata(ACCESS, { kind: 'signed-in' } satisfies Access);
 export const PlatformAdmin = () => SetMetadata(ACCESS, { kind: 'platform' } satisfies Access);
 export const Member = () => SetMetadata(ACCESS, { kind: 'member' } satisfies Access);
-export const Allow = (module: string, action: Action) => SetMetadata(ACCESS, { kind: 'perm', module, action } satisfies Access);
+export const Allow = (module: string, action: Action, or?: readonly string[]) => SetMetadata(ACCESS, { kind: 'perm', module, action, or } satisfies Access);
+/**
+ * Whoever makes one of these documents has to choose a customer, supplier or item, also without the right to open those pages.
+ * They then get the names to choose from, and nothing else about them.
+ */
+const makes = (...modules: string[]) => modules.flatMap((m) => [`${m}:create`, `${m}:edit`]);
+export const CHOOSES = {
+  customer: makes('enquiries', 'quotations', 'sales_orders', 'invoices', 'credit_notes', 'payments_received', 'van_sales', 'routes', 'follow_ups').concat('delivery_notes:create', 'trips:create'),
+  supplier: makes('purchase_orders', 'goods_receipts', 'bills', 'supplier_credits', 'payments_made', 'expenses'),
+  item: makes('enquiries', 'quotations', 'sales_orders', 'invoices', 'credit_notes', 'purchase_orders', 'goods_receipts', 'bills', 'supplier_credits', 'price_lists', 'suppliers', 'transfers', 'stock_counts', 'van_loading', 'van_sales').concat('delivery_notes:create'),
+};
 
 /** A POST that saves nothing, such as working out prices while someone types. It counts as a read. */
 export const SAVES_NOTHING = 'saves-nothing';

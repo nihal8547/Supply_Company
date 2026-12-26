@@ -80,7 +80,7 @@ export class AccessGuard implements CanActivate {
     if (!ctx.modules.has(access.module)) {
       throw new NotFoundException({ message: `${MODULE_BY_KEY.get(access.module)?.name ?? 'This page'} is switched off`, code: 'MODULE_OFF' });
     }
-    if (!ctx.permissions.has(perm(access.module, access.action))) throw new ForbiddenException('You do not have permission to do this');
+    if (!ctx.permissions.has(perm(access.module, access.action)) && !access.or?.some((p) => ctx.permissions.has(p) && ctx.modules.has(p.split(':')[0]!))) throw new ForbiddenException('You do not have permission to do this');
     return true;
   }
 

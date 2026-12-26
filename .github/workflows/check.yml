@@ -48,4 +48,4 @@ jobs:
       - run: deploy/setup.sh localhost admin@example.com
       - run: deploy/update.sh
       - run: curl --fail --silent --insecure --retry 5 --retry-all-errors https://localhost/api/v1/health
-      - run: deploy/restore.sh --test "$(sudo ls deploy/backups | tail -1)"
+      - run: deploy/restore.sh --test "$(docker compose -f deploy/compose.yaml exec -T backup ls /backups | tail -1)"

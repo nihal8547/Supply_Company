@@ -154,3 +154,19 @@ describe('moving here from another program', () => {
     expect((await get('/invoices?q=OLD-77')).total).toBe(0);
   });
 });
+
+describe('roles that make documents', () => {
+  it('get the names to choose from, and nothing else', async () => {
+    const store = (await addUser(a.owner, 'Storekeeper', 'store@movingco.test')).call;
+    for (const [path, keys] of [['/customers', ['code', 'id', 'name', 'name_ar']], ['/suppliers', ['code', 'id', 'name']]] as const) {
+      const r = await ok(store('GET', path));
+      expect(r.rows.length).toBeGreaterThan(0);
+      expect(Object.keys(r.rows[0]).sort()).toEqual(keys);
+      await fail(store('GET', `${path}/${r.rows[0].id}`), 403);
+    }
+    const books = (await addUser(a.owner, 'Accountant', 'acc@movingco.test')).call;
+    expect((await ok(books('GET', '/items'))).rows.length).toBeGreaterThan(0);
+    const driver = (await addUser(a.owner, 'Driver', 'driver@movingco.test')).call;
+    for (const path of ['/customers', '/suppliers']) await fail(driver('GET', path), 403);
+  });
+});

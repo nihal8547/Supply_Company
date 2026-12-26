@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { Allow, Me, type Ctx } from '../auth/context.js';
+import { Allow, CHOOSES, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
@@ -44,13 +44,14 @@ export async function supplierUsed(tx: Tx, id: string) {
 @Controller('suppliers')
 export class SuppliersController {
   constructor(private readonly db: Db) {}
-  @Allow('suppliers', 'view') @Get()
+  @Allow('suppliers', 'view', CHOOSES.supplier) @Get()
   list(@Me() me: Ctx, @Query(new Zod(listQuery)) q: z.infer<typeof listQuery>) {
     const where: Prisma.suppliersWhereInput = {
       deleted_at: null, is_active: q.active ? q.active === 'true' : undefined, ...(q.item_id && { supplier_items: { some: { item_id: q.item_id } } }),
-      ...(q.q && { OR: [{ name: contains(q.q) }, { code: contains(q.q) }, { phone: contains(q.q) }, { email: contains(q.q) }] }),
+      ...(q.q && { OR: [{ name: contains(q.q) }, { code: contains(q.q) }, ...(me.permissions.has('suppliers:view') ? [{ phone: contains(q.q) }, { email: contains(q.q) }] : [])] }),
     };
     return this.db.tenant(me.companyId, async (tx) => {
+      if (!me.permissions.has('suppliers:view')) return { total: await tx.suppliers.count({ where }), rows: await tx.suppliers.findMany({ where, orderBy: [{ name: 'asc' }, { id: 'asc' }], skip: (q.page - 1) * q.size, take: q.size, select: { id: true, code: true, name: true } }) };
       const rows = await tx.suppliers.findMany({ where, orderBy: sorted<Prisma.suppliersOrderByWithRelationInput>(q.sort, columns('name', 'code', 'group_name', 'lead_time_days', 'payment_terms_days'), [{ name: 'asc' }]), skip: (q.page - 1) * q.size, take: q.size });
       const owed = await tx.bills.groupBy({ by: ['supplier_id'], where: { supplier_id: { in: rows.map((r) => r.id) }, status: 'posted' }, _sum: { total: true, amount_paid: true } });
       const balance = new Map(owed.map((o) => [o.supplier_id, (o._sum.total ?? new Prisma.Decimal(0)).minus(o._sum.amount_paid ?? 0)]));

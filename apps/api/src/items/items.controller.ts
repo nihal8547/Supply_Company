@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { Allow, Me, type Ctx } from '../auth/context.js';
+import { Allow, CHOOSES, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
@@ -66,7 +66,7 @@ export async function itemUsed(tx: Tx, id: string) {
 export class ItemsController {
   constructor(private readonly db: Db) {}
 
-  @Allow('items', 'view') @Get()
+  @Allow('items', 'view', CHOOSES.item) @Get()
   list(@Me() me: Ctx, @Query(new Zod(listQuery)) q: z.infer<typeof listQuery>) {
     const where: Prisma.itemsWhereInput = {
       deleted_at: null, category_id: q.category_id, brand_id: q.brand_id, track_expiry: q.expiry ? q.expiry === 'true' : undefined, is_active: q.active ? q.active === 'true' : undefined,
@@ -90,7 +90,7 @@ export class ItemsController {
   }
 
   /** What a scanner reads: the item and which pack the barcode is on. 404 means a new barcode. */
-  @Allow('items', 'view') @Get('barcode/:code')
+  @Allow('items', 'view', CHOOSES.item) @Get('barcode/:code')
   scan(@Me() me: Ctx, @Param('code') code: string) {
     return this.db.tenant(me.companyId, async (tx) => {
       const gs1 = parseGs1(code.slice(0, 200));
@@ -103,7 +103,7 @@ export class ItemsController {
     });
   }
 
-  @Allow('items', 'view') @Get(':id')
+  @Allow('items', 'view', CHOOSES.item) @Get(':id')
   one(@Me() me: Ctx, @Param('id', Id) id: string) {
     return this.db.tenant(me.companyId, async (tx) => {
       const i = await tx.items.findFirst({ where: { id, deleted_at: null }, include });

@@ -5,9 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 test=; [ "${1:-}" = --test ] && { test=1; shift; }
 file=$(basename "${1:-}")
-[ -n "$file" ] && [ -f "backups/$file" ] || { echo 'Usage: deploy/restore.sh [--test] <file in deploy/backups>' >&2; ls backups >&2; exit 1; }
+# Backups can be read by root only, so everything goes through the containers and this script needs no sudo.
+inside() { docker compose run --rm --no-deps -T --entrypoint "$1" backup "${@:2}" </dev/null; }
+[ -n "$file" ] && inside test -f "/backups/$file" || { echo 'Usage: deploy/restore.sh [--test] <file in deploy/backups>' >&2; inside ls /backups >&2; exit 1; }
 sql() { docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -qAt -U supply_owner -d "$1" -c "$2" </dev/null; }
-load() { docker compose exec -T postgres pg_restore -U supply_owner --exit-on-error --single-transaction -d "$1" < "backups/$file"; }
+load() { inside pg_restore --exit-on-error --single-transaction -d "$1" "/backups/$file"; }
 count="SELECT 'companies ' || (SELECT count(*) FROM companies) || ', invoices ' || (SELECT count(*) FROM invoices) || ', journals ' || (SELECT count(*) FROM journals) || ', debit minus credit ' || (SELECT coalesce(sum(debit - credit), 0) FROM journal_lines)"
 
 sql postgres 'DROP DATABASE IF EXISTS supply_restore' 2>/dev/null

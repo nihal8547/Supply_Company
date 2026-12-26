@@ -1,6 +1,6 @@
 import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
 import { z } from 'zod';
-import { Allow, Me, type Ctx } from '../auth/context.js';
+import { Allow, CHOOSES, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
@@ -65,15 +65,16 @@ const customerList = page.extend({ active: z.enum(['true', 'false']).optional(),
 export class CustomersController {
   constructor(private readonly db: Db) {}
 
-  @Allow('customers', 'view') @Get()
+  @Allow('customers', 'view', CHOOSES.customer) @Get()
   list(@Me() me: Ctx, @Query(new Zod(customerList)) q: z.infer<typeof customerList>) {
     const filter = (tx: Tx): Prisma.customersWhereInput => ({
       AND: visibleCustomers(me), is_active: q.active ? q.active === 'true' : undefined, group_id: q.group_id, salesman_id: q.salesman_id,
-      ...(q.q && { OR: [{ name: contains(q.q) }, { name_ar: contains(q.q) }, { code: contains(q.q) }, { phone: contains(q.q) }, { email: contains(q.q) }] }),
+      ...(q.q && { OR: [{ name: contains(q.q) }, { name_ar: contains(q.q) }, { code: contains(q.q) }, ...(me.permissions.has('customers:view') ? [{ phone: contains(q.q) }, { email: contains(q.q) }] : [])] }),
       ...(q.owing && { invoices: { some: { status: 'posted', amount_paid: { lt: tx.invoices.fields.total } } } }),
     });
     return this.db.tenant(me.companyId, async (tx) => {
       const where = filter(tx);
+      if (!me.permissions.has('customers:view')) return { total: await tx.customers.count({ where }), rows: await tx.customers.findMany({ where, orderBy: [{ name: 'asc' }, { id: 'asc' }], skip: (q.page - 1) * q.size, take: q.size, select: { id: true, code: true, name: true, name_ar: true } }) };
       const rows = await tx.customers.findMany({ where, orderBy: sorted<Prisma.customersOrderByWithRelationInput>(q.sort, { ...columns('name', 'code', 'credit_limit', 'created_at'), salesman: (d) => ({ users: { name: d } }) }, [{ name: 'asc' }]), skip: (q.page - 1) * q.size, take: q.size, include: { users: { select: { name: true } } } });
       const owed = await tx.invoices.groupBy({ by: ['customer_id'], where: { customer_id: { in: rows.map((r) => r.id) }, status: 'posted' }, _sum: { total: true, amount_paid: true } });
       const balance = new Map(owed.map((o) => [o.customer_id, (o._sum.total ?? new Prisma.Decimal(0)).minus(o._sum.amount_paid ?? 0)]));
@@ -82,7 +83,7 @@ export class CustomersController {
     });
   }
 
-  @Allow('customers', 'view') @Get('options')
+  @Allow('customers', 'view', CHOOSES.customer) @Get('options')
   options(@Me() me: Ctx) {
     return this.db.tenant(me.companyId, async (tx) => ({
       groups: await tx.customer_groups.findMany({ where: { deleted_at: null }, orderBy: { name: 'asc' }, select: { id: true, name: true, price_list_id: true } }),
