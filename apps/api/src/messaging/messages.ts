@@ -7,6 +7,7 @@ import { audit } from '../common/audit.js';
 import { settings } from '../common/links.js';
 import { addDays, day, today, visibleCustomers } from '../common/scope.js';
 import { systemCtx } from '../common/system.js';
+import { withPortal } from '../crm/portal-link.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { PurchaseOrders } from '../purchases/orders.js';
 import { SalesDocuments } from '../sales/documents.js';
@@ -122,7 +123,7 @@ export async function enqueueDocument(tx: Tx, companyId: string, type: SendDoc, 
   const f = await facts(tx, type, id, o.period);
   if (!f?.ready) return null;
   const purpose = o.purpose ?? type;
-  const body = o.body ?? fill(await template(tx, purpose, f.party.language), { ...f.values } as unknown as Record<string, string>);
+  const body = o.body ?? (await withPortal(tx, purpose, f.party, fill(await template(tx, purpose, f.party.language), { ...f.values } as unknown as Record<string, string>)));
   const to = o.via === 'email' ? f.party.email : o.via === 'whatsapp' ? f.party.phone : undefined;
   return enqueue(tx, companyId, { key: o.key, purpose, party: f.party, via: o.via, to, body, subject: `${PURPOSES[type].name} ${f.number} - ${f.values.company}`, document: { type, id, number: f.number, pdf: purpose === type, period: o.period }, ask: o.ask, created_by: o.created_by, follow_up_id: o.follow_up_id });
 }

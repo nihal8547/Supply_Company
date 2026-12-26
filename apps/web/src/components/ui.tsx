@@ -115,7 +115,7 @@ export function Confirm({ title, action, onConfirm, onClose, children, danger, t
 }
 export function Secret({ value }: { value: string }) {
   const [done, setDone] = useState(false);
-  return <div className="flex items-center gap-2 rounded-md border border-line bg-side py-1.5 ps-3 pe-1.5"><code dir="ltr" className="me-auto text-base select-all">{value}</code><Button variant="quiet" aria-label="Copy" onClick={async () => { await navigator.clipboard.writeText(value); setDone(true); }}>{done ? <Check size={16} /> : <Copy size={16} />}</Button></div>;
+  return <div className="flex items-center gap-2 rounded-md border border-line bg-side py-1.5 ps-3 pe-1.5"><code dir="ltr" className="me-auto min-w-0 text-base break-all select-all">{value}</code><Button variant="quiet" aria-label="Copy" onClick={async () => { await navigator.clipboard.writeText(value); setDone(true); }}>{done ? <Check size={16} /> : <Copy size={16} />}</Button></div>;
 }
 
 export function useAction() {

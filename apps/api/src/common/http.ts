@@ -65,7 +65,7 @@ export class ErrorFilter implements ExceptionFilter {
     if (status && status >= 400 && status < 500) return void res.status(status).json({ message: 'The request could not be read' });
     // The details stay in the server log; the client only gets a reference to quote.
     const reference = randomUUID();
-    this.log.error(`${reference} ${req.method} ${req.path}`, error instanceof Error ? error.stack : String(error));
+    this.log.error(`${reference} ${req.method} ${req.path.replace(/[0-9a-f]{40,}/g, '…')}`, error instanceof Error ? error.stack : String(error));
     res.status(500).json({ message: 'Something went wrong on our side', reference });
   }
 

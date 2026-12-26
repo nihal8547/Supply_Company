@@ -52,6 +52,7 @@ export const MODULES: ModuleDef[] = [
   m('crm', 2, 'enquiries', 'Enquiries', MASTER),
   m('crm', 2, 'follow_ups', 'Follow-ups', DOC, { dependsOn: ['quotations'] }),
   m('crm', 2, 'customers', 'Customers', MASTER, { core: true }),
+  m('crm', 9, 'customer_portal', 'Customer Portal', ['view', 'create', 'edit']),
 
   m('sales', 2, 'quotations', 'Quotations', DOC),
   m('sales', 2, 'sales_orders', 'Sales Orders', DOC),

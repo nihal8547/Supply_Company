@@ -15,7 +15,7 @@ export const ROLE_SEEDS: RoleSeed[] = [
   { key: 'sales_manager', name: 'Sales Manager', description: 'CRM, sales, price lists and team approvals', cost: true,
     grants: [[[...HOME, 'approvals'], ALL], [group('crm', 'sales'), ALL], [['price_lists', 'sales_performance'], ALL], [['routes', 'trips'], [...WORK, 'delete']], [['agent_activity', 'items', 'stock', 'sales_reports', 'ageing_reports', 'van_sales', 'van_loading', 'van_settlement', 'live_tracking', 'van_reports', 'vehicles'], ['view', 'export']], [['whatsapp', 'message_log', 'automation_rules'], ['view', 'approve', 'export']]] },
   { key: 'salesman', name: 'Salesman', description: 'Own customers, enquiries and quotations; no cost prices', own: true,
-    grants: [[HOME, WORK], [['inbox', 'customers', 'enquiries', 'follow_ups', 'quotations', 'sales_orders'], [...WORK, 'send']], [['invoices', 'items', 'stock', 'price_lists', 'sales_performance'], ['view']]] },
+    grants: [[HOME, WORK], [['inbox', 'customers', 'enquiries', 'follow_ups', 'quotations', 'sales_orders'], [...WORK, 'send']], [['customer_portal'], ['view', 'create']], [['invoices', 'items', 'stock', 'price_lists', 'sales_performance'], ['view']]] },
   { key: 'van_salesman', name: 'Van Salesman', description: 'Own route, van stock, van invoices and settlement; no cost prices', own: true,
     grants: [[['dashboard', 'customers', 'items', 'routes', 'price_lists', 'sales_performance'], ['view']], [['van_loading', 'van_sales', 'van_settlement', 'payments_received'], [...WORK, 'send']]] },
   { key: 'purchase', name: 'Purchase', description: 'Suppliers, purchase orders, goods receipt and bills', cost: true,

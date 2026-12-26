@@ -5,6 +5,7 @@ import { aiReady } from '../ai/provider.js';
 import { settings } from '../common/links.js';
 import { addDays, today } from '../common/scope.js';
 import { systemCtx } from '../common/system.js';
+import { withPortal } from '../crm/portal-link.js';
 import { config } from '../config.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { SalesDocuments } from '../sales/documents.js';
@@ -189,7 +190,7 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       const open = await dueSoon(tx, customer_id, until, until);
       const party = await customerParty(tx, customer_id);
       const { list, balance } = lines(open, s);
-      await enqueue(tx, companyId, { key: `due_soon:${customer_id}:${day.toISOString().slice(0, 10)}`, purpose: 'payment_due_soon', party, body: fill(await template(tx, 'payment_due_soon', party.language), { customer: party.name, list, balance, company }), subject: `Payment due soon - ${company}`, ask: r.mode === 'ask' ? `${balance} is due on ${date(until)}` : null });
+      await enqueue(tx, companyId, { key: `due_soon:${customer_id}:${day.toISOString().slice(0, 10)}`, purpose: 'payment_due_soon', party, body: await withPortal(tx, 'payment_due_soon', party, fill(await template(tx, 'payment_due_soon', party.language), { customer: party.name, list, balance, company })), subject: `Payment due soon - ${company}`, ask: r.mode === 'ask' ? `${balance} is due on ${date(until)}` : null });
     }
   }
   /** One message per customer with everything that is late, never one per invoice. */
@@ -207,7 +208,7 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       if (!open.length) continue;
       const party = await customerParty(tx, customer_id);
       const { list, balance } = lines(open, s);
-      await enqueue(tx, companyId, { key: `reminder:${customer_id}:${day.toISOString().slice(0, 10)}`, purpose: 'payment_reminder', party, body: fill(await template(tx, 'payment_reminder', party.language), { customer: party.name, list, balance, company }), subject: `Payment reminder - ${company}`, ask: r.mode === 'ask' ? `${open.length} unpaid ${open.length === 1 ? 'invoice' : 'invoices'}, ${balance}` : null });
+      await enqueue(tx, companyId, { key: `reminder:${customer_id}:${day.toISOString().slice(0, 10)}`, purpose: 'payment_reminder', party, body: await withPortal(tx, 'payment_reminder', party, fill(await template(tx, 'payment_reminder', party.language), { customer: party.name, list, balance, company })), subject: `Payment reminder - ${company}`, ask: r.mode === 'ask' ? `${open.length} unpaid ${open.length === 1 ? 'invoice' : 'invoices'}, ${balance}` : null });
     }
   }
 }

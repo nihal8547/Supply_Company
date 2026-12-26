@@ -26,6 +26,7 @@ import { AccessGuard } from './auth/guard.js';
 import { SessionService } from './auth/sessions.js';
 import { CustomersController } from './crm/customers.controller.js';
 import { ViewsController } from './settings/views.controller.js';
+import { PortalController, PortalLinksController } from './crm/portal.controller.js';
 import { WaysInController, WebFormController } from './crm/web-form.controller.js';
 import { DashboardController, EnquiriesController, FollowUpsController, TasksController } from './crm/crm.controller.js';
 import { VanLoadsController } from './fleet/loading.controller.js';
@@ -87,7 +88,7 @@ class HealthController {
     ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
-    ViewsController, WaysInController, WebFormController, WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
+    ViewsController, WaysInController, PortalController, PortalLinksController, WebFormController, WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, AgentsController, AgentActivityController],
   providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, Gateway, Messages, Inbound, Inside, Engine, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })

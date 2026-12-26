@@ -7,6 +7,7 @@ import { addDays, contains, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { PurchaseOrders } from '../purchases/orders.js';
 import { Payments } from '../accounts/payments.js';
+import { withPortal } from '../crm/portal-link.js';
 import { periodInput } from '../accounts/statement.js';
 import { SalesDocuments } from '../sales/documents.js';
 import { claimsOf } from './claims.controller.js';
@@ -42,7 +43,7 @@ export class SendController {
       return {
         can_send: f.ready && me.permissions.has(`${MODULE_OF[type]}:send`), party: { name: f.party.name, phone: f.party.phone, email: f.party.email },
         agreed: !!f.party.phone && !!(await tx.contact_consents.count({ where: { address: f.party.phone, withdrawn_at: null, deleted_at: null } })),
-        text: f.ready ? fill(await template(tx, type, f.party.language), { ...f.values } as unknown as Record<string, string>) : null,
+        text: f.ready ? await withPortal(tx, type, f.party, fill(await template(tx, type, f.party.language), { ...f.values } as unknown as Record<string, string>)) : null,
         messages: messages.map((m) => ({ id: m.id, purpose: PURPOSES[m.purpose as Purpose].name, status: m.messages[0]?.status ?? m.status, reason: m.blocked_reason, via: m.via, recipient: m.recipient, sent_at: m.sent_at, created_at: m.created_at })),
         claims: type === 'invoice' || type === 'quotation' ? await claimsOf(tx, me, type, id) : [],
       };

@@ -37,6 +37,7 @@ export async function speak(language: string) {
 function find(s: string): string | null {
   const exact = words!.get(s.toLowerCase());
   if (exact !== undefined) return exact;
+  if (s.startsWith('· ')) return `· ${say(s.slice(2))}`;
   if (s.includes(' · ')) return s.split(' · ').map(say).join(' · ');
   const list = s.split(', ');
   if (list.length > 1 && list.every((x) => words!.has(x.toLowerCase()))) return list.map(say).join('، ');

@@ -1,5 +1,5 @@
 'use client';
-import { MapPin, MessageCircle, Plus, Trash2 } from 'lucide-react';
+import { MapPin, Globe, MessageCircle, Plus, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -7,6 +7,7 @@ import { api } from '@/lib/api';
 import type { Customer, Named } from '@/lib/types';
 import { QuickName } from './items';
 import { useMe } from './me';
+import { PortalDialog } from './portal-link';
 import { StatementTab } from './statement';
 import { FormPage } from './records';
 import { place } from './sales/deliveries';
@@ -23,6 +24,7 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
   const { data: c, error } = useLoad<Full>(`/customers/${id}`);
   const [tab, setTab] = useState<'overview' | 'timeline' | 'statement'>('overview');
   const [remove, setRemove] = useState(false);
+  const [portal, setPortal] = useState(false);
   const { run, busy, error: failed } = useAction();
   if (!c) return <Loading error={error} />;
   const make = [['quotations', 'Quotation'], ['sales_orders', 'Sales order'], ['delivery_notes', 'Delivery note'], ['invoices', 'Invoice'], ['payments_received', 'Payment'], ['credit_notes', 'Credit note'], ['enquiries', 'Enquiry']].filter(([m]) => can(`${m}:create`));
@@ -32,6 +34,7 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
         {c.is_active && !!make.length && <Menu label={<><Plus size={16} />{t('New')}</>}>{make.map(([m, name]) => <Link key={m} href={`/${m!.replace('_', '-')}/new?customer=${id}`}>{name}</Link>)}</Menu>}
         {(c.whatsapp || c.phone) && can('inbox:send') && <Button busy={busy} onClick={() => run(async () => { const r = await api<{ id: string }>('POST', '/inbox', { customer_id: id }); router.push(`/inbox/${r.id}`); })}><MessageCircle size={15} />Chat</Button>}
         {can('customers:edit') && <Link href={`/customers/${id}/edit`} className={linkButton}>{t('Edit')}</Link>}
+        {can('customer_portal:view') && <Button onClick={() => setPortal(true)}><Globe size={15} />Portal</Button>}
         {can('customers:delete') && <Button variant="danger" onClick={() => setRemove(true)}>{t('Delete')}</Button>}
       </RecordHeader>
       {failed && <div className="p-5"><ErrorNote error={failed} /></div>}
@@ -50,6 +53,7 @@ export function CustomerDetail({ id, changed }: { id: string; changed: () => voi
         {!!c.contacts.length && <Section title="Contacts"><Table head={[t('Name'), 'Role', t('Phone'), t('Email')]}>{c.contacts.map((x, i) => <tr key={i}><Td>{x.name} {x.is_primary && <Badge>Main</Badge>}</Td><Td>{x.designation}</Td><Td dir="ltr">{x.phone}</Td><Td>{x.email}</Td></tr>)}</Table></Section>}
         {!!c.addresses.length && <Section title="Addresses"><ul className="space-y-3">{c.addresses.map((a, i) => <li key={i}><p className="font-medium">{a.label} {a.is_default && <Badge>Default</Badge>}</p><p className="text-muted">{[a.line1, a.city].filter(Boolean).join(', ')}</p></li>)}</ul></Section>}
       </>}
+      {portal && <PortalDialog id={id} onClose={() => setPortal(false)} />}
       {remove && <Confirm t={t} danger title={`Delete ${c.name}?`} action={t('Delete')} onClose={() => setRemove(false)} onConfirm={async () => { await api('DELETE', `/customers/${id}`); changed(); router.push('/customers'); }}>You can bring them back from Trash for 30 days.</Confirm>}
     </>
   );
