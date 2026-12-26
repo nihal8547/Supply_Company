@@ -20,7 +20,7 @@ const receive = async (supplier: string, item: string, quantity: string) => { co
 beforeAll(async () => {
   app = await start();
   const root = await signIn('root@test.local', 'first-Secret-77');
-  a = await newCompany(root, 'Sizes Co'); b = await newCompany(root, 'Other Co');
+  a = await newCompany(root, 'Sizes Co'); b = await newCompany(root, 'Sizes Rival');
   sales = (await addUser(a.owner, 'Salesman', 'sales@sizesco.test')).call;
   const o = await get('/items/options');
   units = Object.fromEntries(o.units.map((u: any) => [u.name, u.id])); cats = Object.fromEntries(o.categories.map((c: any) => [c.name, c.id]));
