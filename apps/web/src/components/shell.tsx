@@ -58,7 +58,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
 
   return (
     <div className="flex h-dvh">
-      <aside className={cx('flex flex-col border-e border-line bg-side max-md:hidden print:hidden', small ? 'w-15' : 'w-56')}>
+      <aside className={cx('flex flex-col border-e border-line bg-side max-md:hidden print:hidden', small ? 'w-15' : 'w-64')}>
         <div className="flex h-13 shrink-0 items-center gap-2.5 px-4">
           {me.branding.logo_url ? <img src={me.branding.logo_url} alt="" className="size-7 rounded object-contain" /> : <span aria-hidden className="grid size-7 shrink-0 place-items-center rounded bg-brand font-bold text-white">{me.branding.product_name[0]}</span>}
           <span className={cx('truncate text-[15px] font-semibold', small && 'hidden')}>{me.branding.product_name}</span>
