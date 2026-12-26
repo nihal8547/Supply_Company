@@ -13,7 +13,7 @@ const rule = z.strictObject({
   is_active: z.boolean().default(true), conditions: z.array(condition).min(1, 'Add at least one condition').max(10),
 }).refine((r) => (r.outcome === 'require_user') === !!r.approver_id, { message: 'Choose who approves', path: ['approver_id'] });
 type RuleInput = z.infer<typeof rule>;
-const switches = z.strictObject({ quotation: z.boolean(), sales_order: z.boolean(), purchase_order: z.boolean() }).partial();
+const switches = z.strictObject({ quotation: z.boolean(), sales_order: z.boolean(), purchase_order: z.boolean(), /** Orders taken at the customer go to the store at once. */ field_order: z.boolean() }).partial();
 const order = z.strictObject({ document_type: z.enum(DOCS), ids: z.array(z.uuid()).max(200) });
 
 @Controller()
@@ -25,7 +25,7 @@ export class ApprovalsController {
     return this.db.tenant(me.companyId, async (tx) => {
       const s = await tx.company_settings.findFirstOrThrow();
       return {
-        switches: { quotation: s.auto_approval_quotation, sales_order: s.auto_approval_sales_order, purchase_order: s.auto_approval_purchase_order },
+        switches: { quotation: s.auto_approval_quotation, sales_order: s.auto_approval_sales_order, purchase_order: s.auto_approval_purchase_order, field_order: s.field_orders_direct },
         rules: await tx.approval_rules.findMany({ where: { deleted_at: null }, orderBy: { position: 'asc' }, include: { approval_rule_conditions: { select: { field: true, operator: true, value: true } }, users: { select: { name: true } } } }),
         users: await tx.users.findMany({ where: { deleted_at: null, status: 'active' }, select: { id: true, name: true }, orderBy: { name: 'asc' } }),
         roles: await tx.roles.findMany({ where: { deleted_at: null }, select: { id: true, name: true } }),
@@ -38,7 +38,7 @@ export class ApprovalsController {
   setSwitches(@Me() me: Ctx, @Body(new Zod(switches)) b: z.infer<typeof switches>) {
     return this.db.tenant(me.companyId, async (tx) => {
       const s = await tx.company_settings.findFirstOrThrow();
-      await tx.company_settings.update({ where: { id: s.id }, data: { auto_approval_quotation: b.quotation, auto_approval_sales_order: b.sales_order, auto_approval_purchase_order: b.purchase_order } });
+      await tx.company_settings.update({ where: { id: s.id }, data: { auto_approval_quotation: b.quotation, auto_approval_sales_order: b.sales_order, auto_approval_purchase_order: b.purchase_order, field_orders_direct: b.field_order } });
       await audit(tx, me, 'update', 'approval_rules', s.id, `Auto approval: ${Object.entries(b).map(([k, v]) => `${k} ${v ? 'on' : 'off'}`).join(', ')}`);
       return { ok: true };
     });

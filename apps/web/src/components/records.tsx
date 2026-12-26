@@ -14,7 +14,7 @@ export interface Column<T> { head: string; cell: (r: T) => ReactNode; end?: bool
 export interface Bulk<T> { label: string; need: string; danger?: boolean; fits: (r: T) => boolean; run?: (r: T) => Promise<unknown>; /** Instead of `run`, for one action on all of them together. */ all?: (rows: T[]) => Promise<unknown> }
 interface Props<T> {
   /** Module key; also the first part of its permissions. */
-  module: string; path: string; title: string; one: string; columns: Column<T>[];
+  module: string; path: string; title: string; one: string; /** What the list shows when no view is chosen, where that is not everything. */ start?: string; columns: Column<T>[];
   /** The row in the narrow list next to an open record. */
   line: (r: T) => { title: ReactNode; end?: ReactNode; sub?: ReactNode; subEnd?: ReactNode };
   /** Views offered in the title, such as Draft or Overdue. */
@@ -47,7 +47,7 @@ export function Records<T extends { id: string }>(p: Props<T>) {
 
   if (isForm) return p.form!(slug[0] === 'new' ? null : slug[0]!);
   if (special) return special;
-  const all = `All ${p.title.toLowerCase()}`;
+  const all = p.start ?? `All ${p.title.toLowerCase()}`;
   const saved = <ViewLinks views={views_} go={(query) => { setPicked(new Set()); router.replace(`${open ? `${p.path}/${open}` : p.path}?${query}`, { scroll: false }); }} onSave={() => setSaving(true)} onRemove={setDrop} />;
   const dialogs = <>{saving && <SaveView module={p.module} query={views_.query} onClose={() => setSaving(false)} onSaved={views_.reload} />}{drop && <Confirm t={t} danger title={`${t('Delete')} ${drop.name}?`} action={t('Delete')} onClose={() => setDrop(null)} onConfirm={async () => { await api('DELETE', `/views/${drop.id}`); await views_.reload(); setDrop(null); }}>{t('Only the saved view goes away. The records stay.')}</Confirm>}</>;
   const views = p.filter ? (

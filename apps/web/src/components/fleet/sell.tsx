@@ -78,7 +78,7 @@ export function SellPage() {
   </div>;
 }
 
-function Customers({ day, creditOf, onPick }: { day: VanDay; creditOf: (c: VanCustomer) => number; onPick: (c: VanCustomer) => void }) {
+export function Customers({ day, creditOf, onPick, none = 'No customers are assigned to this van yet.' }: { day: { customers: VanCustomer[]; route: VanDay['route'] }; /** Said when there is nobody to choose. */ none?: string; creditOf: (c: VanCustomer) => number; onPick: (c: VanCustomer) => void }) {
   const { money } = useMe();
   const [q, setQ] = useState('');
   const word = q.trim().toLowerCase();
@@ -90,7 +90,7 @@ function Customers({ day, creditOf, onPick }: { day: VanDay; creditOf: (c: VanCu
   return <div className="pb-6"><div className="relative px-5 py-4"><Search size={16} className="absolute start-8 top-1/2 -translate-y-1/2 text-muted" /><Input aria-label="Search customers" placeholder="Search customers" className="w-full max-w-md ps-9" value={q} onChange={(e) => setQ(e.target.value)} /></div>
     {!!route.length && <><h2 className="border-y border-line bg-side px-5 py-2 text-xs font-semibold text-muted uppercase">Today’s route</h2><ul className="divide-y divide-line">{route.map((r, i) => row(r.c, r.visit, i + 1))}</ul></>}
     <h2 className="border-y border-line bg-side px-5 py-2 text-xs font-semibold text-muted uppercase">{route.length ? 'Other customers' : 'Customers'}</h2><ul className="divide-y divide-line">{rest.slice(0, 100).map((c) => row(c))}</ul>
-    {!route.length && !rest.length && <p className="px-5 py-8 text-center text-muted">{day.customers.length ? 'Nobody found' : 'No customers are assigned to this van yet.'}</p>}{rest.length > 100 && <p className="px-5 py-3 text-muted">Search to see the other {rest.length - 100}.</p>}</div>;
+    {!route.length && !rest.length && <p className="px-5 py-8 text-center text-muted">{day.customers.length ? 'Nobody found' : none}</p>}{rest.length > 100 && <p className="px-5 py-3 text-muted">Search to see the other {rest.length - 100}.</p>}</div>;
 }
 
 function Sale({ day, offline, customer, credit, left, cart, setCart, paying, setPaying, fix, onDone }: { day: VanDay; offline: boolean; customer: VanCustomer; credit: number; left: (i: VanItem) => number; cart: Pick[]; setCart: React.Dispatch<React.SetStateAction<Pick[]>>; paying: boolean; setPaying: (v: boolean) => void; fix: string | null; onDone: (sent: Sent | null, total: string) => void }) {
@@ -174,7 +174,7 @@ function Sale({ day, offline, customer, credit, left, cart, setCart, paying, set
         {c ? <div className="flex items-center gap-1"><Button aria-label={`One less ${i.name}`} className="w-10 px-0" onClick={() => step(i, -1)}><Minus size={16} /></Button><Input aria-label={`Quantity of ${i.name}`} inputMode="decimal" className="w-16 text-center" value={c.quantity} onChange={(e) => put(i, { quantity: e.target.value })} /><Button aria-label={`One more ${i.name}`} className="w-10 px-0" onClick={() => step(i, 1)}><Plus size={16} /></Button></div> : <Button disabled={have <= 0} aria-label={`Add ${i.name}`} onClick={() => put(i, {})}><Plus size={15} />{t('Add')}</Button>}
       </li>; })}</ul>
     {!items.length && <p className="px-5 py-8 text-center text-muted">{day.items.length ? 'Nothing found' : 'The van is empty. Load it first.'}</p>}
-    <div className="sticky bottom-0 flex items-center gap-4 border-t border-line bg-white px-5 py-3 shadow-[0_-2px_8px_rgb(0_0_0/0.05)]"><div className="me-auto min-w-0">{short ? <p className="text-red-700">Only {plain(Math.round(left(short.item) * 1000) / 1000)} {short.item.units[0]!.symbol} of {short.item.name} in the van</p> : <><p className="text-xs text-muted">{cart.length} {cart.length === 1 ? 'item' : 'items'}{priced?.here && ', prices of this phone'}</p><p className="text-base font-semibold tabular-nums">{money(priced?.total ?? 0, true)}</p></>}</div>
+    <div className="work-bar sticky bottom-0 flex items-center gap-4 border-t border-line bg-white px-5 py-3 shadow-[0_-2px_8px_rgb(0_0_0/0.05)]"><div className="me-auto min-w-0">{short ? <p className="text-red-700">Only {plain(Math.round(left(short.item) * 1000) / 1000)} {short.item.units[0]!.symbol} of {short.item.name} in the van</p> : <><p className="text-xs text-muted">{cart.length} {cart.length === 1 ? 'item' : 'items'}{priced?.here && ', prices of this phone'}</p><p className="text-base font-semibold tabular-nums">{money(priced?.total ?? 0, true)}</p></>}</div>
       <Button variant="primary" className="h-10 px-5" disabled={!good.length || good.length !== cart.length || !!short || !priced || !fresh || !!day.settling} onClick={() => setPaying(true)}>Continue</Button></div>
   </div>;
 }

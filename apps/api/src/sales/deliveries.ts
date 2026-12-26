@@ -103,41 +103,40 @@ export class DeliveryNotes {
     });
   }
 
-  save(me: Ctx, id: string | null, b: DeliveryInput) {
-    return this.db.tenant(me.companyId, async (tx) => {
-      const before = id ? await this.load(tx, me, id, true) : null;
-      if (before && before.status !== 'draft') throw new ConflictException('Only a draft can be changed');
-      const s = await settings(tx);
-      const customer = await tx.customers.findFirst({ where: { id: b.customer_id, deleted_at: null } });
-      if (!customer) throw new BadRequestException('Choose a customer');
-      const orderId = before ? before.sales_order_id : (b.sales_order_id ?? null);
-      const order = orderId ? await tx.sales_orders.findFirst({ where: { id: orderId, customer_id: customer.id, deleted_at: null, ...(!before && { AND: visible(me) as Prisma.sales_ordersWhereInput[] }) } }) : null;
-      if (orderId && !order) throw new BadRequestException('This order is from another customer');
-      if (!order && !me.permissions.has('customers:view')) throw new BadRequestException('Choose a sales order');
-      const warehouse_id = await warehouseFor(tx, me, b.warehouse_id ?? order?.warehouse_id, order?.branch_id ?? customer.branch_id);
-      const items = new Map((await tx.items.findMany({ where: { id: { in: b.lines.map((l) => l.item_id) }, deleted_at: null }, include: { unit_conversions: true } })).map((i) => [i.id, i]));
-      const ordered = new Map((order ? await tx.sales_order_items.findMany({ where: { sales_order_id: order.id } }) : []).map((l) => [l.id, l]));
-      const lines = [];
-      for (const [n, l] of b.lines.entries()) {
-        const item = items.get(l.item_id);
-        if (!item) throw new BadRequestException(`Line ${n + 1}: this item does not exist any more`);
-        const factor = l.unit_id === item.base_unit_id ? new D(1) : item.unit_conversions.find((c) => c.unit_id === l.unit_id)?.factor;
-        if (!factor) throw new BadRequestException(`${item.name} does not have this unit`);
-        const o = l.sales_order_item_id ? ordered.get(l.sales_order_item_id) : undefined;
-        if (l.sales_order_item_id && (!o || o.item_id !== l.item_id || o.unit_id !== l.unit_id)) throw new BadRequestException(`${item.name}: this line does not match the order`);
-        if (l.batch_id && !(await tx.batches.findFirst({ where: { id: l.batch_id, item_id: item.id } }))) throw new BadRequestException(`${item.name}: unknown batch`);
-        lines.push({ company_id: me.companyId, line_no: n + 1, item_id: item.id, unit_id: l.unit_id, unit_factor: factor, quantity: new D(l.quantity), batch_id: l.batch_id ?? null, sales_order_item_id: l.sales_order_item_id ?? null });
-      }
-      const data = { customer_id: customer.id, warehouse_id, doc_date: b.doc_date ? day(b.doc_date) : today(s.timezone), driver_name: b.driver_name, notes: b.notes };
-      const n = before
-        ? await tx.delivery_notes.update({ where: { id: before.id }, data })
-        : await tx.delivery_notes.create({ data: { ...data, sales_order_id: orderId, number: await nextNumber(tx, 'delivery_note'), company_id: me.companyId, created_by: me.userId } });
-      await tx.delivery_note_items.deleteMany({ where: { delivery_note_id: n.id } });
-      await tx.delivery_note_items.createMany({ data: lines.map((l) => ({ ...l, delivery_note_id: n.id })) });
-      if (!before && orderId) await link(tx, me, 'sales_order', orderId, 'delivery_note', n.id);
-      await audit(tx, me, before ? 'update' : 'create', 'delivery_note', n.id, `${before ? 'Changed' : 'Created'} delivery note ${n.number}`, { before, after: n });
-      return n;
-    });
+  save(me: Ctx, id: string | null, b: DeliveryInput) { return this.db.tenant(me.companyId, (tx) => this.saveIn(tx, me, id, b)); }
+  async saveIn(tx: Tx, me: Ctx, id: string | null, b: DeliveryInput) {
+    const before = id ? await this.load(tx, me, id, true) : null;
+    if (before && before.status !== 'draft') throw new ConflictException('Only a draft can be changed');
+    const s = await settings(tx);
+    const customer = await tx.customers.findFirst({ where: { id: b.customer_id, deleted_at: null } });
+    if (!customer) throw new BadRequestException('Choose a customer');
+    const orderId = before ? before.sales_order_id : (b.sales_order_id ?? null);
+    const order = orderId ? await tx.sales_orders.findFirst({ where: { id: orderId, customer_id: customer.id, deleted_at: null, ...(!before && { AND: visible(me) as Prisma.sales_ordersWhereInput[] }) } }) : null;
+    if (orderId && !order) throw new BadRequestException('This order is from another customer');
+    if (!order && !me.permissions.has('customers:view')) throw new BadRequestException('Choose a sales order');
+    const warehouse_id = await warehouseFor(tx, me, b.warehouse_id ?? order?.warehouse_id, order?.branch_id ?? customer.branch_id);
+    const items = new Map((await tx.items.findMany({ where: { id: { in: b.lines.map((l) => l.item_id) }, deleted_at: null }, include: { unit_conversions: true } })).map((i) => [i.id, i]));
+    const ordered = new Map((order ? await tx.sales_order_items.findMany({ where: { sales_order_id: order.id } }) : []).map((l) => [l.id, l]));
+    const lines = [];
+    for (const [n, l] of b.lines.entries()) {
+      const item = items.get(l.item_id);
+      if (!item) throw new BadRequestException(`Line ${n + 1}: this item does not exist any more`);
+      const factor = l.unit_id === item.base_unit_id ? new D(1) : item.unit_conversions.find((c) => c.unit_id === l.unit_id)?.factor;
+      if (!factor) throw new BadRequestException(`${item.name} does not have this unit`);
+      const o = l.sales_order_item_id ? ordered.get(l.sales_order_item_id) : undefined;
+      if (l.sales_order_item_id && (!o || o.item_id !== l.item_id || o.unit_id !== l.unit_id)) throw new BadRequestException(`${item.name}: this line does not match the order`);
+      if (l.batch_id && !(await tx.batches.findFirst({ where: { id: l.batch_id, item_id: item.id } }))) throw new BadRequestException(`${item.name}: unknown batch`);
+      lines.push({ company_id: me.companyId, line_no: n + 1, item_id: item.id, unit_id: l.unit_id, unit_factor: factor, quantity: new D(l.quantity), batch_id: l.batch_id ?? null, sales_order_item_id: l.sales_order_item_id ?? null });
+    }
+    const data = { customer_id: customer.id, warehouse_id, doc_date: b.doc_date ? day(b.doc_date) : today(s.timezone), driver_name: b.driver_name, notes: b.notes };
+    const n = before
+      ? await tx.delivery_notes.update({ where: { id: before.id }, data })
+      : await tx.delivery_notes.create({ data: { ...data, sales_order_id: orderId, number: await nextNumber(tx, 'delivery_note'), company_id: me.companyId, created_by: me.userId } });
+    await tx.delivery_note_items.deleteMany({ where: { delivery_note_id: n.id } });
+    await tx.delivery_note_items.createMany({ data: lines.map((l) => ({ ...l, delivery_note_id: n.id })) });
+    if (!before && orderId) await link(tx, me, 'sales_order', orderId, 'delivery_note', n.id);
+    await audit(tx, me, before ? 'update' : 'create', 'delivery_note', n.id, `${before ? 'Changed' : 'Created'} delivery note ${n.number}`, { before, after: n });
+    return n;
   }
 
   /** The goods leave the warehouse: stock falls and their cost moves to cost of goods sold. */

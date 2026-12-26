@@ -45,9 +45,9 @@ function Today({ onSent }: { onSent: () => void }) {
 export function WaitingRow({ w }: { w: Waiting }) {
   const { t, money, date } = useMe();
   const [ask, setAsk] = useState(false);
-  return <li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2"><div className="me-auto min-w-0"><p><b>{w.customer}</b> · {w.kind === 'sale' ? 'Sale' : 'Money collected'} {money(w.total, true)}</p><p className="text-xs text-muted">{date(w.at, true)}</p>{w.error && <p className="text-red-800">{w.error}</p>}</div>
-    {w.error && <span className="flex gap-2">{w.kind === 'sale' && <Link className={linkButton} href={`/van-sales/new?fix=${w.ref}`}>Correct</Link>}<Button variant="danger" onClick={() => setAsk(true)}>{t('Delete')}</Button></span>}
-    {ask && <Confirm t={t} danger title="Delete this entry?" action={t('Delete')} onClose={() => setAsk(false)} onConfirm={() => drop(w.ref)}>It was never sent, so {w.kind === 'sale' ? 'the sale' : 'the payment'} of {w.customer} will be gone. Do this only if it did not happen.</Confirm>}
+  return <li className="flex flex-wrap items-center gap-x-4 gap-y-1 py-2"><div className="me-auto min-w-0"><p><b>{w.customer}</b> · {w.kind === 'sale' ? 'Sale' : w.kind === 'order' ? 'Order' : 'Money collected'} {money(w.total, true)}</p><p className="text-xs text-muted">{date(w.at, true)}</p>{w.error && <p className="text-red-800">{w.error}</p>}</div>
+    {w.error && <span className="flex gap-2">{w.kind === 'sale' && <Link className={linkButton} href={`/van-sales/new?fix=${w.ref}`}>Correct</Link>}{w.kind === 'order' && <Link className={linkButton} href={`/take-orders/new?fix=${w.ref}`}>Correct</Link>}<Button variant="danger" onClick={() => setAsk(true)}>{t('Delete')}</Button></span>}
+    {ask && <Confirm t={t} danger title="Delete this entry?" action={t('Delete')} onClose={() => setAsk(false)} onConfirm={() => drop(w.ref)}>It was never sent, so {w.kind === 'sale' ? 'the sale' : w.kind === 'order' ? 'the order' : 'the payment'} of {w.customer} will be gone. Do this only if it did not happen.</Confirm>}
   </li>;
 }
 
@@ -106,5 +106,5 @@ function Returned({ id, onClose, onDone }: { id: string; onClose: () => void; on
     <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy}>Take back</Button></div>
   </form>}</Dialog>;
 }
-export const VisitBadge = ({ value }: { value: string }) => <Badge tone={value === 'sold' || value === 'collected' ? 'green' : 'gray'}>{({ sold: 'Sold', collected: 'Collected', no_order: 'No order', closed: 'Closed', returned: 'Returned', other: 'Visited' } as Record<string, string>)[value] ?? value}</Badge>;
+export const VisitBadge = ({ value }: { value: string }) => <Badge tone={['sold', 'collected', 'ordered'].includes(value) ? 'green' : 'gray'}>{({ sold: 'Sold', ordered: 'Ordered', collected: 'Collected', no_order: 'No order', closed: 'Closed', returned: 'Returned', other: 'Visited' } as Record<string, string>)[value] ?? value}</Badge>;
 export const pill = (on: boolean) => cx('rounded-full border px-3 py-1.5', on ? 'border-brand bg-brand-soft font-medium text-brand-dark' : 'border-control bg-white');

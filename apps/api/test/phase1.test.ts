@@ -276,7 +276,7 @@ describe('approval rules', () => {
     expect(decide(true, [{ ...above50, conditions: [{ field: 'x', operator: 'y', value: 1 }] }], facts).approve).toBe(false);
   });
   it('is off by default and can be managed and previewed', async () => {
-    expect((await a.owner('GET', '/approval-rules')).body.switches).toEqual({ quotation: false, sales_order: false, purchase_order: false });
+    expect((await a.owner('GET', '/approval-rules')).body.switches).toEqual({ quotation: false, field_order: true, sales_order: false, purchase_order: false });
     const input = { name: 'Above 50', document_type: 'quotation', outcome: 'auto_approve', conditions: [{ field: 'amount', operator: 'above', value: '50' }] };
     const r = await a.owner('POST', '/approval-rules', input);
     expect(r.status).toBe(201);

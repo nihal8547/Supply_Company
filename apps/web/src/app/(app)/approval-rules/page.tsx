@@ -10,10 +10,10 @@ const DOCS: [Doc, string][] = [['quotation', 'Quotations'], ['sales_order', 'Sal
 interface Condition { field: string; operator: string; value: unknown }
 interface Rule { id: string; name: string; document_type: Doc; outcome: 'auto_approve' | 'require_user'; approver_id: string | null; is_active: boolean; approval_rule_conditions: Condition[]; users: { name: string } | null }
 interface Named { id: string; name: string }
-interface Data { switches: Record<Doc, boolean>; rules: Rule[]; users: Named[]; roles: Named[]; customer_groups: Named[] }
+interface Data { switches: Record<Doc | 'field_order', boolean>; rules: Rule[]; users: Named[]; roles: Named[]; customer_groups: Named[] }
 
 export default function ApprovalRules() {
-  const { t, can, company } = useMe();
+  const { t, can, company, modules } = useMe();
   const { data, error, reload } = useLoad<Data>('/approval-rules');
   const action = useAction();
   const [form, setForm] = useState<Partial<Rule> | null>(null);
@@ -49,6 +49,7 @@ export default function ApprovalRules() {
           </Section>
         );
       })}
+      {data && modules.includes('take_orders') && <Section title={t('Take Orders')} action={<label className="flex items-center gap-2.5">Straight to the store<Switch label="Orders from salespeople go straight to the store" disabled={!can('approval_rules:edit') || action.busy} checked={data.switches.field_order} onChange={(v) => void action.run(async () => { await api('PUT', '/approval-rules/switches', { field_order: v }); await reload(); })} /></label>}><p className="text-muted">An order taken at the customer goes to the store without waiting. A lower price than the price list, or an order over the credit limit, still waits for a person.</p></Section>}
       {form && data && <RuleForm rule={form} data={data} onClose={() => setForm(null)} onSaved={async () => { await reload(); setForm(null); }} />}
       {remove && <Confirm t={t} danger title={`Delete ${remove.name}?`} action={t('Delete')} onClose={() => setRemove(null)} onConfirm={async () => { await api('DELETE', `/approval-rules/${remove.id}`); await reload(); }}>Documents it already approved stay approved.</Confirm>}
     </>

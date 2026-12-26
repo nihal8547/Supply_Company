@@ -56,8 +56,8 @@
 /* Room at the end of a page, so that the round AI button never lies on the last row. */
 @media screen { main:not(:has(> .h-full, > .min-h-full))::after { content: ''; display: block; height: 5rem; } }
 /* Above the save bar of a form. */
-body:has(.form-foot) .ask-button { bottom: 4.75rem; }
-@media (width < 48rem) { body:has(.form-foot) .ask-button { bottom: calc(9rem + env(safe-area-inset-bottom)); } }
+body:has(.form-foot, .work-bar) .ask-button { bottom: 4.75rem; }
+@media (width < 48rem) { body:has(.form-foot, .work-bar) .ask-button { bottom: calc(9rem + env(safe-area-inset-bottom)); } }
 /* A report fills the page like a list, and prints like a document. */
 .paper.report { max-width: none; border: 0; padding: 0 0 2.5rem; box-shadow: none; }
 /* Action strip of an open record: flat buttons divided by thin lines. */

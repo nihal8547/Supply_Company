@@ -1,7 +1,7 @@
-// Keeps the selling pages of a van usable without a connection. Data of the company is not kept here:
+// Keeps the pages for van sales and for taking orders usable without a connection. Data of the company is not kept here:
 // the page itself holds it for its own user, and signing out removes it.
 const CACHE = 'van-1';
-const OFFLINE_PAGES = ['/van-sales/new', '/van-sales'];
+const OFFLINE_PAGES = ['/van-sales/new', '/van-sales', '/take-orders/new', '/take-orders'];
 const ME = '/api/v1/auth/me';
 
 self.addEventListener('install', () => self.skipWaiting());
@@ -39,8 +39,9 @@ self.addEventListener('fetch', (e) => {
       if (r.ok) await cache.put(request, r.clone());
       return r;
     })());
-  } else if (request.mode === 'navigate' && url.pathname.startsWith('/van-sales')) {
-    e.respondWith(fetch(request).catch(async () => (await caches.match(url.pathname === '/van-sales' ? '/van-sales' : '/van-sales/new')) ?? Response.error()));
+  } else if (request.mode === 'navigate' && OFFLINE_PAGES.some((p) => url.pathname.startsWith(p))) {
+    const page = url.pathname.startsWith('/take-orders') ? '/take-orders' : '/van-sales';
+    e.respondWith(fetch(request).catch(async () => (await caches.match(url.pathname === page ? page : `${page}/new`)) ?? Response.error()));
   } else if (url.pathname === ME) {
     e.respondWith((async () => {
       const cache = await caches.open(CACHE);

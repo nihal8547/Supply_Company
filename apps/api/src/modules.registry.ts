@@ -56,6 +56,7 @@ export const MODULES: ModuleDef[] = [
 
   m('sales', 2, 'quotations', 'Quotations', DOC),
   m('sales', 2, 'sales_orders', 'Sales Orders', DOC),
+  m('sales', 10, 'take_orders', 'Take Orders', ['view', 'create'], { dependsOn: ['sales_orders'] }),
   m('sales', 3, 'delivery_notes', 'Delivery Notes', DOC, { dependsOn: ['stock'] }),
   m('sales', 2, 'invoices', 'Invoices', DOC),
   m('sales', 6, 'recurring_invoices', 'Recurring Invoices', MASTER, { dependsOn: ['invoices'] }),
@@ -69,6 +70,7 @@ export const MODULES: ModuleDef[] = [
   m('purchases', 4, 'payments_made', 'Payments Made', DOC, { dependsOn: ['bills'] }),
   m('purchases', 4, 'supplier_credits', 'Supplier Credits', DOC, { dependsOn: ['bills'] }),
 
+  m('inventory', 10, 'store_orders', 'Store Orders', ['view', 'edit'], { dependsOn: ['sales_orders', 'delivery_notes'] }),
   m('inventory', 2, 'items', 'Items', MASTER, { core: true }),
   m('inventory', 3, 'stock', 'Stock', PAGE),
   m('inventory', 3, 'batches', 'Batches & Expiry', MASTER, { dependsOn: ['stock'] }),

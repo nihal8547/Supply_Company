@@ -54,6 +54,8 @@ import { SalesDocuments } from './sales/documents.js';
 import { SalesControllers } from './sales/sales.controller.js';
 import { DeliveryNotesController } from './sales/deliveries.controller.js';
 import { DeliveryNotes } from './sales/deliveries.js';
+import { StoreOrders, StoreOrdersController } from './sales/store-orders.js';
+import { TakeOrders, TakeOrdersController } from './sales/take-orders.js';
 import { StockControllers } from './inventory/stock.controller.js';
 import { Bills } from './purchases/bills.js';
 import { PurchaseOrders } from './purchases/orders.js';
@@ -89,8 +91,8 @@ class HealthController {
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
     ViewsController, WaysInController, PortalController, PortalLinksController, WebFormController, WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
-    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, AgentsController, AgentActivityController],
-  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, Gateway, Messages, Inbound, Inside, Engine, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
+    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, TakeOrdersController, StoreOrdersController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, AgentsController, AgentActivityController],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, TakeOrders, StoreOrders, VanSales, Gateway, Messages, Inbound, Inside, Engine, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 

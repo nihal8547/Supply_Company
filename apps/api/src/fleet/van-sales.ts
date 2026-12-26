@@ -15,6 +15,7 @@ import { quantity } from '../items/items.controller.js';
 import { openDay } from '../ledger/ledger.js';
 import { picture } from '../common/picture.js';
 import { SalesDocuments } from '../sales/documents.js';
+import { phoneCustomers, phoneItems, todaysRoute } from '../sales/phone.js';
 import { priceLines } from '../sales/pricing.js';
 import { notSettling, vanFor, vanStock, type Van } from './vans.js';
 
@@ -81,41 +82,18 @@ export class VanSales {
       const van = await vanFor(tx, me, vehicle_id);
       const s = await settings(tx);
       const now = day(new Intl.DateTimeFormat('en-CA', { timeZone: s.timezone }).format(new Date()));
-      const weekday = now.getUTCDay();
-      const seller = { ...me, ownRecordsOnly: true, userId: van.salesman_id ?? me.userId } as Ctx;
-      const customers = await tx.customers.findMany({ where: { AND: [...visibleCustomers(me), ...visibleCustomers(seller)], is_active: true }, orderBy: { name: 'asc' }, take: 1500, include: { customer_groups: { select: { price_list_id: true } }, addresses: { where: { is_default: true }, take: 1 } } });
-      const money = await tx.$queryRaw<{ id: string; owed: Prisma.Decimal; free: Prisma.Decimal; ordered: Prisma.Decimal }[]>`
-        SELECT c.id, coalesce((SELECT sum(total - amount_paid) FROM invoices WHERE customer_id = c.id AND status = 'posted'), 0) AS owed,
-          coalesce((SELECT sum(p.amount - coalesce((SELECT sum(a.amount) FROM payment_allocations a WHERE a.payment_id = p.id), 0) - coalesce((SELECT sum(r.amount) FROM refunds r WHERE r.payment_received_id = p.id AND r.status = 'posted'), 0)) FROM payments_received p WHERE p.customer_id = c.id AND p.status = 'posted'), 0)
-            + coalesce((SELECT sum(total - amount_applied) FROM credit_notes WHERE customer_id = c.id AND status = 'posted'), 0) AS free,
-          coalesce((SELECT sum(i.line_total * (i.quantity - i.invoiced_quantity) / i.quantity) FROM sales_orders o JOIN sales_order_items i ON i.sales_order_id = o.id WHERE o.customer_id = c.id AND o.status IN ('approved','partially_delivered','delivered') AND o.deleted_at IS NULL), 0) AS ordered
-        FROM customers c WHERE c.id = ANY (${customers.map((c) => c.id)}::uuid[])`;
-      const stops = van.salesman_id && me.modules.has('routes') ? await tx.route_stops.findMany({ where: { deleted_at: null, routes: { salesman_id: van.salesman_id, is_active: true, deleted_at: null, weekdays: { has: weekday } } }, orderBy: [{ routes: { name: 'asc' } }, { position: 'asc' }], include: { routes: { select: { name: true } } } }) : [];
-      const visits = await tx.route_visits.findMany({ where: { customer_id: { in: stops.map((x) => x.customer_id) }, visited_at: { gte: new Date(Date.now() - 86_400_000) } }, orderBy: { visited_at: 'asc' } });
-      const here = (t: Date) => new Intl.DateTimeFormat('en-CA', { timeZone: s.timezone }).format(t) === now.toISOString().slice(0, 10);
+      const customers = await phoneCustomers(tx, me, van.salesman_id ?? me.userId);
       const stock = await vanStock(tx, van.warehouse_id);
       const held = [...new Set(stock.map((x) => x.item_id))];
-      const items = await tx.items.findMany({ where: { id: { in: held }, deleted_at: null, is_active: true }, orderBy: { name: 'asc' }, include: { units: true, unit_conversions: { include: { units: true } }, item_unit_prices: true, tax_rates: true, item_barcodes: { select: { barcode: true, unit_id: true } } } });
-      const rate = await tx.tax_rates.findFirst({ where: { is_default: true, deleted_at: null, is_active: true } });
-      const lists = [...new Set(customers.flatMap((c) => [c.price_list_id, c.customer_groups?.price_list_id]).filter((x): x is string => !!x))];
-      const prices = lists.length ? await tx.price_list_items.findMany({ where: { item_id: { in: held }, price_lists: { id: { in: lists }, is_active: true, deleted_at: null, AND: [{ OR: [{ valid_from: null }, { valid_from: { lte: now } }] }, { OR: [{ valid_to: null }, { valid_to: { gte: now } }] }] } }, orderBy: { min_quantity: 'desc' }, select: { price_list_id: true, item_id: true, unit_id: true, min_quantity: true, price: true } }) : [];
+      const { items, prices } = await phoneItems(tx, [...new Set(customers.flatMap((c) => c.lists))], s, { id: { in: held } });
       const settling = await tx.van_settlements.findFirst({ where: { vehicle_id: van.id, status: 'pending_approval', deleted_at: null }, select: { id: true, number: true } });
-      const round = (d: Prisma.Decimal) => d.toDecimalPlaces(s.decimals, D.ROUND_HALF_UP);
       return {
         at: new Date().toISOString(), date: now, van: { id: van.id, name: van.name, registration: van.registration }, settling, currency: s.currency, decimals: s.decimals, offline_credit_limit: s.van_offline_credit_limit, cheques: me.modules.has('cheques'),
-        customers: customers.map((c) => {
-          const m = money.find((x) => x.id === c.id)!;
-          const net = m.owed.minus(m.free);
-          return { id: c.id, name: c.name, name_ar: c.name_ar, phone: c.phone, code: c.code, address: c.addresses[0]?.line1 ?? null, latitude: c.addresses[0]?.latitude ?? null, longitude: c.addresses[0]?.longitude ?? null, lists: [c.price_list_id, c.customer_groups?.price_list_id].filter(Boolean), owes: net, credit_limit: c.credit_limit, credit_left: D.max(0, c.credit_limit.minus(net).minus(m.ordered)) };
-        }),
-        route: stops.map((x) => ({ customer_id: x.customer_id, route_id: x.route_id, route: x.routes.name, position: x.position, visit: visits.filter((v) => v.customer_id === x.customer_id && here(v.visited_at)).at(-1)?.outcome ?? null })),
+        customers, route: await todaysRoute(tx, me, van.salesman_id, s),
         items: items.map((i) => {
           const rows = stock.filter((x) => x.item_id === i.id);
           const usable = rows.filter((x) => !x.expires_on || x.expires_on >= now).reduce((n, x) => n.plus(x.quantity), new D(0));
-          return {
-            id: i.id, name: i.name, name_ar: i.name_ar, sku: i.sku, barcodes: i.item_barcodes, in_van: usable, expired: rows.reduce((n, x) => n.plus(x.quantity), new D(0)).minus(usable), next_expiry: rows.find((x) => x.expires_on)?.expires_on ?? null, tax_percent: (i.tax_rates ?? rate)?.percent ?? '0', selling_price: i.selling_price, base_unit_id: i.base_unit_id,
-            units: [{ id: i.base_unit_id, symbol: i.units.symbol, factor: '1' as unknown }, ...i.unit_conversions.map((u) => ({ id: u.unit_id, symbol: u.units.symbol, factor: u.factor }))].map((u) => ({ ...u, price: i.item_unit_prices.find((p) => p.unit_id === u.id)?.selling_price ?? round(i.selling_price.mul(u.factor as string)) })),
-          };
+          return { ...i, in_van: usable, expired: rows.reduce((n, x) => n.plus(x.quantity), new D(0)).minus(usable), next_expiry: rows.find((x) => x.expires_on)?.expires_on ?? null };
         }),
         prices,
       };

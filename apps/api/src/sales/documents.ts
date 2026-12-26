@@ -17,6 +17,7 @@ import { quantity } from '../items/items.controller.js';
 import { openDay, post, reverse, type Entry } from '../ledger/ledger.js';
 import { decideSettlement } from '../fleet/settlements.js';
 import { decideMessage } from '../messaging/decide.js';
+import { notify } from '../messaging/notify.js';
 import { PURPOSES, type Purpose } from '../messaging/text.js';
 import { PurchaseOrders } from '../purchases/orders.js';
 import { priceLines, type LineInput, type Priced } from './pricing.js';
@@ -220,7 +221,7 @@ export class SalesDocuments {
 
   /** Approve by rule, or send to a person. An invoice within the credit limit is posted at once. */
   submit(me: Ctx, type: SalesDoc, id: string) { return this.db.tenant(me.companyId, (tx) => this.submitIn(tx, me, type, id)); }
-  async submitIn(tx: Tx, me: Ctx, type: SalesDoc, id: string, o: { /** A reason to ask a person. */ review?: string | null; /** Money taken together with this sale. */ paid?: Prisma.Decimal } = {}) {
+  async submitIn(tx: Tx, me: Ctx, type: SalesDoc, id: string, o: { /** A reason to ask a person. */ review?: string | null; /** Money taken together with this sale. */ paid?: Prisma.Decimal; /** An order from the field needs a person only when something is special about it. */ direct?: boolean } = {}) {
     const d = SALES[type];
     const review = o.review ?? me.ai?.review;
     const doc = await this.load(tx, me, type, id, true);
@@ -240,7 +241,7 @@ export class SalesDocuments {
       overCreditLimit: exposure.gt(customer.credit_limit) && (type !== 'invoice' || !fromOrder) && !o.paid?.gte(doc.total), belowCost: lines.some((l) => l.line_total.lt(l.unit_cost.mul(l.quantity))), aiUnsure: false,
     };
     const changed = type === 'invoice' ? await this.priceChanged(tx, doc) : false;
-    const decision =
+    let decision =
       type === 'invoice'
         ? facts.overCreditLimit ? { approve: false as const, approverId: null, ruleId: null, reason: 'Over the credit limit' }
           : review ? { approve: false as const, approverId: null, ruleId: null, reason: review }
@@ -249,6 +250,7 @@ export class SalesDocuments {
           : { approve: true as const, ruleId: null, reason: 'Within the credit limit' }
         : review && !facts.overCreditLimit ? { approve: false as const, approverId: null, ruleId: null, reason: review }
         : decide(s[d.setting as 'auto_approval_quotation'], await activeRules(tx, type), facts);
+    if (o.direct && !decision.approve && !decision.ruleId && !review && !facts.overCreditLimit && !facts.belowCost) decision = { approve: true, ruleId: null, reason: 'Field order at the normal price, within the credit limit' };
 
     await tx.approvals.create({
       data: {
@@ -289,6 +291,11 @@ export class SalesDocuments {
         const free = source ? Prisma.Decimal.min(await unused(tx, 'customer', source), doc.total) : null;
         if (source && free?.gt(0) && !(await tx.payment_allocations.count({ where: { payment_id: source.id } }))) await allocate(tx, me, 'customer', source, [{ id: doc.id, amount: free.toString() }]);
       }
+    }
+    if (type === 'sales_order' && me.modules.has('store_orders')) {
+      const c = await tx.customers.findUniqueOrThrow({ where: { id: doc.customer_id }, select: { name: true } });
+      const lines = await tx.sales_order_items.count({ where: { sales_order_id: doc.id, item_id: { not: null } } });
+      if (lines) await notify(tx, me.companyId, { kind: 'store_order', title: `${doc.number} for ${c.name} is ready to prepare`, body: `${lines === 1 ? '1 item' : `${lines} items`}${doc.delivery_date ? `. Deliver on ${(doc.delivery_date as Date).toISOString().slice(0, 10)}` : ''}`, link: `/store-orders/${doc.id}`, needs: 'store_orders:edit' });
     }
     // Same transaction as the change itself: a message can be neither lost nor sent for something that was not saved.
     // An order that was changed is approved again, and that is a new event.
@@ -423,10 +430,18 @@ export class SalesDocuments {
       // An approved order goes back to draft to be changed, and then needs approval again.
       if (type === 'sales_order' && status === 'draft' && doc.status === 'approved' && ((await tx.sales_order_items.count({ where: { sales_order_id: id, OR: [{ invoiced_quantity: { gt: 0 } }, { delivered_quantity: { gt: 0 } }] } })) || (await tx.delivery_notes.count({ where: { sales_order_id: id, deleted_at: null, status: { not: 'void' } } })))) throw new ConflictException('This order already has a delivery note or an invoice. Remove those first.');
       await model(tx, d.table).update({ where: { id }, data: { status, ...(status === 'cancelled' && { void_reason: reason, voided_at: new Date() }) } });
+      if (type === 'sales_order') await this.stopStore(tx, me, doc);
       if (doc.status === 'pending_approval') await tx.approvals.updateMany({ where: { document_type: type, document_id: id, status: 'pending' }, data: { status: 'cancelled' } });
       await audit(tx, me, 'status', type, id, `${d.name} ${doc.number} marked ${status}${reason ? `: ${reason}` : ''}`);
       return { ok: true };
     });
+  }
+
+  /** Someone may be taking the goods from the shelves at this moment, or has them ready. */
+  private async stopStore(tx: Tx, me: Ctx, doc: Doc) {
+    const { count } = await tx.order_picks.updateMany({ where: { sales_order_id: doc.id, status: 'picking' }, data: { status: 'cancelled', finished_at: new Date() } });
+    const ready = await tx.delivery_notes.count({ where: { sales_order_id: doc.id, status: 'draft', deleted_at: null } });
+    if ((count || ready) && me.modules.has('store_orders')) await notify(tx, me.companyId, { kind: 'store_order', title: `Stop: ${doc.number} is not wanted any more`, body: 'Put the goods back on the shelf.', link: `/store-orders/${doc.id}`, needs: 'store_orders:edit' });
   }
 
   /** A sent quotation is never rewritten: the change becomes a new version and the old one is cancelled. */

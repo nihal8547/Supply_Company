@@ -424,6 +424,24 @@ async function fill() {
   await count('adjustment', 0, 'Water damage', [{ item_id: plain[0].id, counted_quantity: String((await stockOf(plain[0].id)) - 40) }, { item_id: plain[7].id, counted_quantity: String((await stockOf(plain[7].id)) - 3) }]);
   await count('count', 0, 'Count of the packaging shelf', [{ item_id: plain[2].id, counted_quantity: String(await stockOf(plain[2].id)) }], false);
 
+  // ---- Orders taken at the customer, one in every step of the store
+  const mineOf = (key: Key) => customers.filter((c) => c.seller === key);
+  const [m, w] = [mineOf('sales'), mineOf('van')];
+  const take = (c: any, lines: Body[], extra: Body = {}, by: Api = who.sales) => by('POST', '/take-orders', { client_ref: randomUUID(), customer_id: c.id, lines, ...extra });
+  const prepare = async (id: string, found: (l: any) => number) => { await who.store('POST', `/store-orders/${id}/start`); for (const l of (await who.store('GET', `/store-orders/${id}`)).lines) await who.store('PUT', `/store-orders/${id}/lines/${l.id}`, { quantity: String(found(l)) }); return (await who.store('POST', `/store-orders/${id}/ready`, {})).delivery_note.id as string; };
+  const all = (l: any) => Number(l.rest);
+  const delivered = await take(m[0], [lineOf(plain[1], 10), lineOf(plain[3], 6)], { delivery_date: day(0) });
+  const signed = await prepare(delivered.id, all); await who.store('POST', `/delivery-notes/${signed}/dispatch`); await owner('POST', `/delivery-notes/${signed}/sign`, { received_by: 'Hassan Ali', signature: signature(3) });
+  const part = await take(m[1], [lineOf(plain[1], 12), lineOf(plain[4], 8)], { delivery_date: day(0) });
+  await who.store('POST', `/delivery-notes/${await prepare(part.id, (l) => (l.item_id === plain[4].id ? 5 : all(l)))}/dispatch`);
+  await prepare((await take(m[2 % m.length], [lineOf(plain[3], 4), lineOf(plain[8], 2)], { delivery_date: day(1) })).id, all);
+  const busy = await take(m[0], [lineOf(plain[1], 6), lineOf(plain[4], 3), lineOf(plain[8], 5)], { delivery_date: day(1), notes: 'Deliver before 11 AM, back entrance' });
+  await who.store('POST', `/store-orders/${busy.id}/start`); const shelf = await who.store('GET', `/store-orders/${busy.id}`); await who.store('PUT', `/store-orders/${busy.id}/lines/${shelf.lines[0].id}`, { quantity: '6' });
+  await take(m[1], [lineOf(plain[3], 10), lineOf(plain[7], (await stockOf(plain[7].id)) + 20)], { delivery_date: day(2), notes: 'Call when you are on the way' });
+  await take(w[0] ?? m[0], [lineOf(plain[1], 24), lineOf(plain[8], 6)], { delivery_date: day(1) }, w[0] ? who.van : who.sales);
+  await take(m[2 % m.length], [lineOf(plain[4], 20, { unit_price: '1' })], { notes: 'Asked for a special price' });
+  say('Orders from salespeople, and the store that prepares them');
+
   // ---- Tasks, follow-ups, targets, views, imports, website form, customer portal
   for (const [title, due, assigned_to] of [['Call Demo Pearl Hotel about the new menu', 0, ids.sales], ['Renew the van insurance', 9, ids.store], ['Send samples of cups', 1, ids.sales2], ['Check the VAT figures', 3, ids.accounts], ['Order new uniforms', -2, me]] as const) await owner('POST', '/tasks', { title, due_at: at(due, 15), assigned_to });
   const finished = await owner('POST', '/tasks', { title: 'Clean the loading bay', due_at: at(-3) }); await owner('PATCH', `/tasks/${finished.id}`, { status: 'done' });
