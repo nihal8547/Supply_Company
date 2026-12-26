@@ -12,7 +12,7 @@ import { quantity } from '../items/items.controller.js';
 
 const STATUSES = ['new', 'in_progress', 'quoted', 'won', 'lost'] as const;
 const enquiry = z.strictObject({
-  customer_id: z.uuid().nullish(), contact_name: optionalText(120), contact_phone: optionalText(40), source: z.enum(['manual', 'whatsapp', 'email', 'website', 'phone', 'walk_in']).default('manual'),
+  customer_id: z.uuid().nullish(), contact_name: optionalText(120), contact_phone: optionalText(40), contact_email: z.union([z.email(), z.literal('').transform(() => null)]).nullish(), source: z.enum(['manual', 'whatsapp', 'email', 'website', 'phone', 'walk_in']).default('manual'),
   assigned_to: z.uuid().nullish(), subject: text(200), notes: optionalText(5000),
   items: z.array(z.strictObject({ item_id: z.uuid().nullish(), unit_id: z.uuid().nullish(), description: text(500), quantity: quantity.refine((v) => Number(v) > 0, 'Must be more than 0') })).max(200).default([]),
 });

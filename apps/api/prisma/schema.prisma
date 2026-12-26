@@ -899,6 +899,7 @@ model company_settings {
   van_offline_credit_limit     Decimal    @default(0) @db.Decimal(18, 4)
   companies                    companies  @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   currencies                   currencies @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
+  web_form_key String?
 
   @@unique([company_id, id])
 }
@@ -1419,6 +1420,7 @@ model enquiries {
   customers     customers?      @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "enquiries_customer_id_fkey")
   enquiry_items enquiry_items[]
   quotations    quotations[]
+  contact_email String?
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2157,6 +2159,7 @@ model messages {
   conversations      conversations        @relation(fields: [company_id, conversation_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "messages_conversation_id_fkey")
   message_queue      message_queue?       @relation(fields: [company_id, queue_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "messages_queue_fkey")
   payment_claims     payment_claims?
+  subject String?
 
   @@unique([company_id, external_id])
   @@unique([company_id, id])

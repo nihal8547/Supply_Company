@@ -6,7 +6,7 @@ export function proxy(request: NextRequest) {
   const dev = process.env.NODE_ENV === 'development';
   const csp = [
     "default-src 'self'", `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${dev ? " 'unsafe-eval'" : ''}`, "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' https: data: blob:", "font-src 'self'", `connect-src 'self'${dev ? ' ws:' : ''}`, "object-src 'none'", "base-uri 'none'", "worker-src 'self'", "form-action 'self'", "frame-ancestors 'none'",
+    "img-src 'self' https: data: blob:", "font-src 'self'", `connect-src 'self'${dev ? ' ws:' : ''}`, "object-src 'none'", "base-uri 'none'", "worker-src 'self'", "form-action 'self'", `frame-ancestors ${request.nextUrl.pathname.startsWith('/enquiry/') ? '*' : "'none'"}`,
   ].join('; ');
   const headers = new Headers(request.headers);
   headers.set('x-nonce', nonce);

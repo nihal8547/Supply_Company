@@ -8,11 +8,11 @@ const config: NextConfig = {
     return [{ source: '/api/:path*', destination: `${process.env.API_INTERNAL_URL ?? 'http://localhost:4000'}/api/:path*` }];
   },
   async headers() {
-    return [{
+    // Only the page for enquiries may stand inside another website.
+    return [{ source: '/((?!enquiry/).*)', headers: [{ key: 'X-Frame-Options', value: 'DENY' }] }, {
       source: '/:path*',
       headers: [
         { key: 'X-Content-Type-Options', value: 'nosniff' },
-        { key: 'X-Frame-Options', value: 'DENY' },
         { key: 'Referrer-Policy', value: 'same-origin' },
         { key: 'Permissions-Policy', value: 'camera=(self), geolocation=(self), microphone=(self)' },
         { key: 'Strict-Transport-Security', value: 'max-age=31536000; includeSubDomains' },

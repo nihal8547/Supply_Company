@@ -3,8 +3,10 @@
  *
  *   node infra/n8n/make.mjs --n8n https://n8n.example.com --app https://erp.example.com --evolution http://evolution:8080 \
  *     [--smtp-host mail.example.com --smtp-port 465 --smtp-user user --mail-from sales@example.com]
+ *     [--imap-host mail.example.com --imap-port 993 --imap-user inbox@example.com]
  *
- * EVOLUTION_API_KEY and SMTP_PASSWORD are read from the environment, so they do not end up in the shell history.
+ * With --imap-user, emails that customers send come into the Inbox. That mailbox must accept inbox+anything@example.com.
+ * EVOLUTION_API_KEY, SMTP_PASSWORD and IMAP_PASSWORD are read from the environment, so they do not end up in the shell history.
  * The files go to infra/n8n/out, which git ignores. Run it again with --keep to use the same keys.
  */
 import { randomBytes } from 'node:crypto';
@@ -13,7 +15,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 
-const { values: o } = parseArgs({ options: { n8n: { type: 'string' }, app: { type: 'string' }, evolution: { type: 'string' }, 'smtp-host': { type: 'string' }, 'smtp-port': { type: 'string', default: '465' }, 'smtp-user': { type: 'string' }, 'mail-from': { type: 'string', default: '' }, keep: { type: 'boolean', default: false } } });
+const { values: o } = parseArgs({ options: { n8n: { type: 'string' }, app: { type: 'string' }, evolution: { type: 'string' }, 'smtp-host': { type: 'string' }, 'smtp-port': { type: 'string', default: '465' }, 'smtp-user': { type: 'string' }, 'mail-from': { type: 'string', default: '' }, 'imap-host': { type: 'string' }, 'imap-port': { type: 'string', default: '993' }, 'imap-user': { type: 'string', default: '' }, keep: { type: 'boolean', default: false } } });
 const url = (name) => { try { return new URL(o[name]).toString().replace(/\/$/, ''); } catch { console.error(`--${name} needs an address, such as https://${name}.example.com`); process.exit(1); } };
 const [n8n, app, evolution] = ['n8n', 'app', 'evolution'].map(url);
 const out = join(dirname(fileURLToPath(import.meta.url)), 'out');
@@ -83,6 +85,29 @@ if (!j.error) return [{ json: { status: 200, body: { key: { id: j.messageId ?? n
 const text = JSON.stringify(j.error);
 return [{ json: /ECONNREFUSED|ENOTFOUND|EAI_AGAIN|EAUTH|Invalid login|ECONNECTION/.test(text) ? { status: 503, body: { message: 'The mail server is not connected' } } : { status: /\\b5\\d\\d\\b/.test(text) ? 400 : 0, body: { message: 'The mail server refused it' } } }];`;
 
+const MAIL = `// Only what the app needs of an email, with its files. No more than 15 MB of files goes along.
+const out = [];
+for (const [i, item] of $input.all().entries()) {
+  const j = item.json;
+  const h = Object.fromEntries(Object.entries(j.headers ?? {}).map(([k, v]) => [k.toLowerCase(), [v].flat().map((x) => (typeof x === 'string' ? x : JSON.stringify(x))).join('\\n')]));
+  const people = (v) => [v].flat().flatMap((x) => x?.value ?? []).map((x) => String(x.address ?? ''));
+  const from = [j.from].flat()[0]?.value?.[0] ?? {};
+  const files = [];
+  let size = 0;
+  for (const [key, f] of Object.entries(item.binary ?? {})) {
+    const data = await this.helpers.getBinaryDataBuffer(i, key);
+    size += data.length;
+    if (files.length < 10 && size <= 15 * 1024 * 1024) files.push({ name: f.fileName ?? '', mime: f.mimeType ?? '', base64: data.toString('base64') });
+  }
+  const plain = String(j.html ?? '').replace(/<(style|script)[\\s\\S]*?<\\/\\1>/gi, '').replace(/<(br|\\/p|\\/div|\\/tr)[^>]*>/gi, '\\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  out.push({ json: { body: JSON.stringify({
+    id: String(j.messageId ?? j.attributes?.uid ?? Date.now() + '-' + i), to: [...people(j.to), ...people(j.cc), ...(h['delivered-to'] ?? '').split('\\n'), ...(h['x-original-to'] ?? '').split('\\n'), ...(h['envelope-to'] ?? '').split('\\n')].map((x) => x.replace(/^[^+@]*?([^\\s"<>:,]+@[^\\s"<>,]+).*$/, '$1')).filter(Boolean).slice(0, 50),
+    from: { address: from.address ?? '', name: from.name ?? '' }, subject: String(j.subject ?? '').slice(0, 2000), text: String(j.text || plain).slice(0, 500000), date: j.date ? new Date(j.date).toISOString() : null,
+    automatic: /auto-(replied|generated|notified)/i.test(h['auto-submitted'] ?? '') || 'x-autoreply' in h || 'x-autorespond' in h, bulk: 'list-unsubscribe' in h || 'list-id' in h || 'list' in h || /bulk|junk/i.test(h.precedence ?? ''),
+    forged: /dmarc=fail/i.test(h['authentication-results'] ?? ''), files }) } });
+}
+return out;`;
+
 const route = (name) => ({ conditions: { options: { caseSensitive: true, leftValue: '', typeValidation: 'strict', version: 2 }, combinator: 'and', conditions: [{ id: name, leftValue: '={{ $json.route }}', rightValue: name, operator: { type: 'string', operation: 'equals' } }] }, renameOutput: true, outputKey: name });
 const evo = header('supplyEvolution01', 'Supply: Evolution API');
 save('supply-gateway.json', workflow('supplyGateway001', 'Supply: send', {
@@ -108,14 +133,22 @@ return [{ json: { body: JSON.stringify({ event: String(b.event ?? ''), instance:
   App: { ...http({ method: 'POST', url: `${app}/api/v1/hooks/whatsapp`, ...json('={{ $json.body }}'), options: { timeout: 20_000, redirect: { redirect: { followRedirects: false } } } }, header('supplyApp0000001', 'Supply: n8n to app')), retryOnFail: true, maxTries: 3, waitBetweenTries: 2000 },
 }, { Webhook: ['Clean'], Clean: ['App'] }));
 
+// Reads the mailbox and hands every new email to the app, which knows from the address for which company it is.
+if (o['imap-user']) save('supply-mail.json', workflow('supplyMail000001', 'Supply: incoming mail', {
+  Mailbox: { type: 'n8n-nodes-base.emailReadImap', typeVersion: 2, parameters: { mailbox: 'INBOX', postProcessAction: 'read', format: 'resolved', dataPropertyAttachmentsPrefixName: 'file_', options: { customEmailConfig: '["UNSEEN"]' } }, credentials: { imap: { id: 'supplyImap000001', name: 'Supply: mailbox' } } },
+  Read: code(MAIL),
+  App: { ...http({ method: 'POST', url: `${app}/api/v1/hooks/email`, ...json('={{ $json.body }}'), options: { timeout: 30_000, redirect: { redirect: { followRedirects: false } } } }, header('supplyApp0000001', 'Supply: n8n to app')), retryOnFail: true, maxTries: 5, waitBetweenTries: 5000 },
+}, { Mailbox: ['Read'], Read: ['App'] }));
+
 const auth = (id, name, key, value) => ({ id, name, type: 'httpHeaderAuth', data: { name: key, value } });
 save('credentials.json', [
   auth('supplyGateway001', 'Supply: app to n8n', 'Authorization', `Bearer ${keys.gateway}`),
   auth('supplyIncoming01', 'Supply: Evolution to n8n', 'Authorization', `Bearer ${keys.incoming}`),
   auth('supplyApp0000001', 'Supply: n8n to app', 'Authorization', `Bearer ${keys.hook}`),
   auth('supplyEvolution01', 'Supply: Evolution API', 'apikey', process.env.EVOLUTION_API_KEY ?? 'FILL IN'),
+  ...(o['imap-user'] ? [{ id: 'supplyImap000001', name: 'Supply: mailbox', type: 'imap', data: { user: o['imap-user'], password: process.env.IMAP_PASSWORD ?? '', host: o['imap-host'] ?? 'FILL IN', port: Number(o['imap-port']), secure: o['imap-port'] === '993' } }] : []),
   { id: 'supplySmtp000001', name: 'Supply: mail', type: 'smtp', data: { host: o['smtp-host'] ?? 'FILL IN', port: Number(o['smtp-port']), secure: o['smtp-port'] === '465', user: o['smtp-user'] ?? '', password: process.env.SMTP_PASSWORD ?? '' } },
 ]);
 save('keys.json', keys);
-save('app.env', `MESSAGE_GATEWAY_URL=${n8n}/webhook/supply-gateway\nMESSAGE_GATEWAY_KEY=${keys.gateway}\nMESSAGE_HOOK_KEY=${keys.hook}\n`);
-console.log(`Written to ${out}:\n  credentials.json, supply-gateway.json, supply-incoming.json  import these into n8n\n  app.env  add these lines to .env of the app`);
+save('app.env', `MESSAGE_GATEWAY_URL=${n8n}/webhook/supply-gateway\nMESSAGE_GATEWAY_KEY=${keys.gateway}\nMESSAGE_HOOK_KEY=${keys.hook}\nMESSAGE_MAIL_INBOX=${o['imap-user']}\n`);
+console.log(`Written to ${out}:\n  credentials.json, supply-gateway.json, supply-incoming.json${o['imap-user'] ? ', supply-mail.json' : ''}  import these into n8n\n  app.env  add these lines to .env of the app`);

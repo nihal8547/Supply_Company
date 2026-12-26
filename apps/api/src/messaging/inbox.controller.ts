@@ -28,7 +28,7 @@ export class InboxController {
   list(@Me() me: Ctx, @Query(new Zod(chats)) q: z.infer<typeof chats>) {
     return this.db.tenant(me.companyId, async (tx) => {
       const digits = q.q?.replace(/\D/g, '');
-      const where: Prisma.conversationsWhereInput = { AND: [visibleChats(me), q.q ? { OR: [{ contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }, { suppliers: { name: contains(q.q) } }, ...(digits && digits.length > 2 ? [{ contact_address: { contains: digits } }] : [])] } : {}],
+      const where: Prisma.conversationsWhereInput = { AND: [visibleChats(me), q.q ? { OR: [{ contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }, { suppliers: { name: contains(q.q) } }, ...(digits && digits.length > 2 ? [{ contact_address: { contains: digits } }] : []), ...(q.q.includes('@') ? [{ contact_address: contains(q.q) }] : [])] } : {}],
         is_archived: q.show === 'archived', last_message_at: { not: null }, ...(q.show === 'unread' && { unread_count: { gt: 0 } }), ...(q.show === 'mine' && { assigned_to: me.userId }), ...(q.show === 'unassigned' && { assigned_to: null }) };
       const rows = await tx.conversations.findMany({ where, orderBy: q.sort === 'last_message_at' ? [{ last_message_at: 'asc' }] : [{ last_message_at: 'desc' }, { id: 'asc' }], skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } }, suppliers: { select: { name: true } }, users: { select: { name: true } }, channels: { select: { kind: true } } } });
       return { total: await tx.conversations.count({ where }), unread: await tx.conversations.count({ where: { AND: [visibleChats(me)], is_archived: false, unread_count: { gt: 0 } } }), rows: rows.map(({ customers, suppliers, users, channels, ...c }) => ({ ...c, name: customers?.name ?? suppliers?.name ?? c.contact_name, assignee: users?.name ?? null, via: channels.kind })) };
@@ -87,7 +87,10 @@ export class InboxController {
       if (await tx.opt_outs.count({ where: { address: c.contact_address, deleted_at: null } })) throw new ConflictException('This person asked not to get messages');
       if (c.channels.kind === 'whatsapp' && !(await tx.contact_consents.count({ where: { address: c.contact_address, withdrawn_at: null, deleted_at: null } }))) throw new ConflictException({ message: 'This person has not written to you or agreed to WhatsApp messages yet', code: 'NO_CONSENT' });
       const party = c.customer_id ? await tx.customers.findUnique({ where: { id: c.customer_id }, select: { name: true } }) : null;
-      const m = await enqueue(tx, me.companyId, { key: `manual:reply:${me.userId}:${b.client_ref}`, purpose: 'reply', via: c.channels.kind as 'whatsapp' | 'email', to: c.contact_address, body: b.body, conversation_id: id, created_by: me.ai ? null : me.userId, ...(me.ai && { by_ai: true, ask: me.ai.review ?? 'Written by the AI' }) });
+      // The same subject keeps the letters together in the customer's own mailbox.
+      const about = c.channels.kind === 'email' ? (await tx.messages.findFirst({ where: { conversation_id: id, subject: { not: null } }, orderBy: { sent_at: 'desc' }, select: { subject: true } }))?.subject : null;
+      const subject = about ? (/^re:/i.test(about) ? about : `Re: ${about}`) : undefined;
+      const m = await enqueue(tx, me.companyId, { key: `manual:reply:${me.userId}:${b.client_ref}`, purpose: 'reply', subject, via: c.channels.kind as 'whatsapp' | 'email', to: c.contact_address, body: b.body, conversation_id: id, created_by: me.ai ? null : me.userId, ...(me.ai && { by_ai: true, ask: me.ai.review ?? 'Written by the AI' }) });
       if (m) await tx.message_queue.update({ where: { id: m.id }, data: { party_name: party?.name ?? c.contact_name, customer_id: c.customer_id, supplier_id: c.supplier_id } });
       if (!me.ai) await tx.conversations.update({ where: { id }, data: { unread_count: 0, agent_due_at: null, agent_read_at: new Date(), ...(!c.assigned_to && { assigned_to: me.userId }) } });
       return m;
@@ -105,7 +108,7 @@ export class InboxController {
       if (b.supplier_id && !(me.permissions.has('suppliers:view') && (await tx.suppliers.count({ where: { id: b.supplier_id, deleted_at: null } })))) throw new BadRequestException('Unknown supplier');
       const link = b.customer_id ? { customer_id: b.customer_id, supplier_id: null } : b.supplier_id ? { supplier_id: b.supplier_id, customer_id: null } : { ...(b.customer_id === null && { customer_id: null }), ...(b.supplier_id === null && { supplier_id: null }) };
       await tx.conversations.update({ where: { id }, data: { ...link, assigned_to: b.assigned_to, is_archived: b.is_archived, ...(b.read !== undefined && { unread_count: b.read ? 0 : Math.max(1, c.unread_count) }) } });
-      if (Object.keys(link).length || b.assigned_to !== undefined) await audit(tx, me, 'update', 'conversation', id, `Changed the chat with ${c.contact_name ?? `+${c.contact_address}`}`, { before: { assigned_to: c.assigned_to, customer_id: c.customer_id, supplier_id: c.supplier_id }, after: b });
+      if (Object.keys(link).length || b.assigned_to !== undefined) await audit(tx, me, 'update', 'conversation', id, `Changed the chat with ${c.contact_name ?? (c.channels.kind === 'email' ? '' : '+') + c.contact_address}`, { before: { assigned_to: c.assigned_to, customer_id: c.customer_id, supplier_id: c.supplier_id }, after: b });
       return { ok: true };
     });
   }
@@ -125,7 +128,7 @@ export class InboxController {
     return this.db.tenant(me.companyId, async (tx) => {
       if (!me.permissions.has('inbox:view')) throw new ForbiddenException('You do not have permission to do this');
       const c = await this.load(tx, me, id);
-      const e = await tx.enquiries.create({ data: { company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, 'enquiry'), customer_id: c.customer_id, contact_name: c.contact_name ?? `+${c.contact_address}`, contact_phone: `+${c.contact_address}`, source: c.channels.kind === 'email' ? 'email' : 'whatsapp', subject: b.subject, notes: b.notes, assigned_to: c.assigned_to ?? me.userId } });
+      const e = await tx.enquiries.create({ data: { company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, 'enquiry'), customer_id: c.customer_id, contact_name: c.contact_name ?? (c.channels.kind === 'email' ? c.contact_address : `+${c.contact_address}`), ...(c.channels.kind === 'email' ? { contact_email: c.contact_address } : { contact_phone: `+${c.contact_address}` }), source: c.channels.kind === 'email' ? 'email' : 'whatsapp', subject: b.subject, notes: b.notes, assigned_to: c.assigned_to ?? me.userId } });
       await audit(tx, me, 'create', 'enquiry', e.id, `Added enquiry ${e.number} from a chat`);
       return { id: e.id, number: e.number };
     });

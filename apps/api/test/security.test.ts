@@ -43,16 +43,19 @@ beforeAll(async () => {
 afterAll(() => app?.close());
 
 describe('every address', () => {
-  it('has a rule, and only sign-in, health and branding are open', () => {
+  it('has a rule, and only sign-in, health, branding and the enquiry page are open', () => {
     expect(routes.length).toBeGreaterThan(400);
     expect(routes.filter((r) => !r.access)).toEqual([]);
     expect(routes.filter((r) => r.access.kind === 'public').map((r) => `${r.method} ${r.path}`).sort()).toMatchInlineSnapshot(`
       [
         "GET /auth/branding",
         "GET /health",
+        "GET /public/enquiry/:key",
+        "GET /public/enquiry/:key/logo",
         "POST /auth/forgot",
         "POST /auth/login",
         "POST /auth/reset",
+        "POST /public/enquiry/:key",
         "POST /trips/positions",
       ]
     `);

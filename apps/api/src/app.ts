@@ -25,6 +25,7 @@ import { Public } from './auth/context.js';
 import { AccessGuard } from './auth/guard.js';
 import { SessionService } from './auth/sessions.js';
 import { CustomersController } from './crm/customers.controller.js';
+import { WaysInController, WebFormController } from './crm/web-form.controller.js';
 import { DashboardController, EnquiriesController, FollowUpsController, TasksController } from './crm/crm.controller.js';
 import { VanLoadsController } from './fleet/loading.controller.js';
 import { RoutesController } from './fleet/routes.controller.js';
@@ -85,7 +86,7 @@ class HealthController {
     ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
-    WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
+    WaysInController, WebFormController, WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, AgentsController, AgentActivityController],
   providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, Gateway, Messages, Inbound, Inside, Engine, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
@@ -105,6 +106,7 @@ export async function createApp(options: { quiet?: boolean } = {}) {
   app.use('/api/v1/banking', json({ limit: '1mb' }));
   app.use('/api/v1/sales-orders/:id/files', signedIn, json({ limit: '7mb' })); // the customer's own order as a PDF
   app.use('/api/v1/ai', signedIn, json({ limit: '7mb' }));
+  app.use('/api/v1/hooks/email', hookKey, json({ limit: '30mb' })); // with the files of the email
   app.use('/api/v1/hooks', hookKey, json({ limit: '2mb' }));
   app.useBodyParser('json', { limit: '200kb' });
   app.use(cookieParser());

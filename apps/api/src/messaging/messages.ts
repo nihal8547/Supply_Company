@@ -12,6 +12,7 @@ import { PurchaseOrders } from '../purchases/orders.js';
 import { SalesDocuments } from '../sales/documents.js';
 import { drawPdf } from '../sales/pdf.js';
 import { Gateway, GatewayError } from './gateway.js';
+import { companyMail } from './mail.js';
 import { notify } from './notify.js';
 import { rule } from './rules.js';
 import { date, fill, money, phoneDigits, PURPOSES, template, type Purpose } from './text.js';
@@ -243,7 +244,7 @@ export class Messages {
       const pdf = me ? await this.pdf(me, m.document_type as SendDoc, m.document_id!, m.language as 'en' | 'ar', { from: m.period_from, to: m.period_to }).catch((e) => { throw new GatewayError(`The PDF could not be made: ${(e as Error).message}`, false, true); }) : null;
       const file = pdf && { name: pdf.name, mime: 'application/pdf', base64: pdf.file.toString('base64') };
       const reply = m.via === 'email'
-        ? await this.gateway.call('send_email', { from_name: company.name, reply_to: company.email, to: m.recipient, subject: m.subject ?? company.name, text: m.body, file })
+        ? await this.gateway.call('send_email', { from_name: company.name, reply_to: companyMail(companyId) ?? company.email, to: m.recipient, subject: m.subject ?? company.name, text: m.body, file })
         : file ? await this.gateway.call('send_file', { instance: number!.instance_name, number: m.recipient, text: m.body, file })
           : await this.gateway.call('send_text', { instance: number!.instance_name, number: m.recipient, text: m.body });
       await this.db.tenant(companyId, (tx) => this.sent(tx, companyId, m, number?.id ?? null, reply?.key?.id ?? null, pdf?.name ?? null));

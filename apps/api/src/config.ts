@@ -14,6 +14,8 @@ export const config = {
   gatewayKey: process.env.MESSAGE_GATEWAY_KEY ?? '',
   /** What n8n must show when it hands over incoming messages. */
   hookKey: process.env.MESSAGE_HOOK_KEY ?? '',
+  /** The mailbox that n8n reads, such as inbox@example.com. Its mail server must accept inbox+anything@example.com. Empty: answers go to the company's own address. */
+  mailInbox: process.env.MESSAGE_MAIL_INBOX ?? '',
   /** The AI. Empty key: everything else works, and the AI pages say that it is not set up. */
   aiKey: process.env.ANTHROPIC_API_KEY ?? '',
   aiModel: process.env.AI_MODEL || 'claude-opus-5-6',

@@ -19,7 +19,7 @@ export default function Company() {
   const { t } = useMe();
   const { data, error, reload } = useLoad<Data>('/company');
   if (!data) return <><PageHeader title={t('Company')} /><Loading error={error} /></>;
-  return <Unsaved><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><VanSettings data={data} /><Branches data={data} reload={reload} /><Taxes /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></Unsaved>;
+  return <Unsaved><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><VanSettings data={data} /><Branches data={data} reload={reload} /><Taxes /><Numbering data={data} reload={reload} /><WaysIn /><Support data={data} reload={reload} /></Unsaved>;
 }
 
 function DetailsForm({ data }: { data: Data }) {
@@ -81,6 +81,34 @@ function Currency({ data, reload }: { data: Data; reload: () => Promise<void> })
       </Dialog>}
     </Section>
   );
+}
+
+/** Where customers can write to, besides WhatsApp. */
+function WaysIn() {
+  const { t, can } = useMe();
+  const { data, reload } = useLoad<{ mail: string | null; form: string | null }>('/company/ways-in');
+  const { run, busy, error } = useAction();
+  const [ask, setAsk] = useState<'new' | 'off' | null>(null);
+  if (!data) return null;
+  const save = async (on: boolean) => { await api('POST', '/company/ways-in/form', { on }); await reload(); };
+  const frame = `<iframe src="${data.form}" style="width:100%;height:900px;border:0" title="Enquiry"></iframe>`;
+  return (
+    <Section title={t('Emails and website')} description={t('Emails and requests from your website come straight into the Inbox and Enquiries.')}>
+      <div className="max-w-3xl space-y-6">
+        <div><p className="font-medium">{t('Emails')}</p>{data.mail ? <><p className="mt-1 text-muted">{t('Answers to emails you send from here come into the Inbox. To get all emails there, let your own mailbox forward them to this address.')}</p><Copy text={data.mail} /></> : <p className="mt-1 text-muted">{t('Not set up on this server yet. Answers to your emails go to the email address of the company.')}</p>}</div>
+        <div><p className="font-medium">{t('Enquiry page')}</p><p className="mt-1 text-muted">{t('Put this link behind a button on your website, or place the page inside it. What people ask becomes an enquiry.')}</p>
+          {data.form && <><Copy text={data.form} link /><p className="mt-3 text-muted">{t('To show it inside your website:')}</p><Copy text={frame} /></>}
+          {can('company:edit') && <div className="mt-3 flex gap-2">{data.form ? <><Button onClick={() => setAsk('new')}>{t('Make a new link')}</Button><Button onClick={() => setAsk('off')}>{t('Switch off')}</Button></> : <Button variant="primary" busy={busy} onClick={() => void run(() => save(true))}>{t('Make the enquiry page')}</Button>}</div>}</div>
+        <ErrorNote error={error} />
+      </div>
+      {ask && <Confirm t={t} danger title={t(ask === 'new' ? 'Make a new link?' : 'Switch off the enquiry page?')} action={t(ask === 'new' ? 'Make a new link' : 'Switch off')} onClose={() => setAsk(null)} onConfirm={async () => { await save(ask === 'new'); setAsk(null); }}>{t('The link on your website stops working.')}</Confirm>}
+    </Section>
+  );
+}
+function Copy({ text, link }: { text: string; link?: boolean }) {
+  const { t } = useMe();
+  const [done, setDone] = useState(false);
+  return <div className="mt-2 flex items-start gap-2"><code dir="ltr" className="min-w-0 flex-1 rounded border border-line bg-side px-3 py-2 text-[13px] break-all">{link ? <a href={text} target="_blank" rel="noopener" className="text-brand hover:underline">{text}</a> : text}</code><Button onClick={() => { void navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 2000); }); }}>{t(done ? 'Copied' : 'Copy')}</Button></div>;
 }
 
 function Preferences({ data }: { data: Data }) {

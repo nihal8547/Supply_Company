@@ -72,7 +72,7 @@ beforeAll(async () => {
     });
   });
   await new Promise<void>((r) => gateway.listen(0, '127.0.0.1', r));
-  Object.assign(process.env, { MESSAGE_GATEWAY_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/`, MESSAGE_GATEWAY_KEY: KEY, MESSAGE_HOOK_KEY: HOOK });
+  Object.assign(process.env, { MESSAGE_GATEWAY_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/`, MESSAGE_GATEWAY_KEY: KEY, MESSAGE_HOOK_KEY: HOOK, MESSAGE_MAIL_INBOX: 'inbox@supply.test' });
   app = await start();
   worker = app.get((await import('../dist/messaging/worker.js')).Worker);
   messages = app.get((await import('../dist/messaging/messages.js')).Messages);
@@ -504,5 +504,72 @@ describe('separation', () => {
     await ok(a.owner('PUT', '/whatsapp/templates/quotation', { language: 'en', body: 'Hi {{customer}}, {{number}}' }));
     expect((await get('/whatsapp/templates')).find((t: any) => t.key === 'quotation')).toMatchObject({ en: 'Hi {{customer}}, {{number}}', changed: { en: true, ar: false } });
     expect((await ok(b.owner('GET', '/whatsapp/templates'))).find((t: any) => t.key === 'quotation').changed.en).toBe(false);
+  });
+});
+
+describe('emails and the website', () => {
+  let address = '';
+  const mail = (over: object = {}, key = HOOK) => client()('POST', '/hooks/email', { id: `<${++ids}@mail.test>`, to: ['Sales <x@elsewhere.test>', address], from: { address: 'Buyer@Hotel.test', name: 'Hotel buyer' }, subject: 'Need cups', text: 'Please send 200 cups', ...over }, { authorization: `Bearer ${key}` });
+  const chats = async () => (await get('/inbox?size=100')).rows.filter((c: any) => c.via === 'email' && c.last_inbound_at);
+  it('brings an email into the inbox of the right company, once, with its files', async () => {
+    address = (await get('/company/ways-in')).mail;
+    expect(address).toMatch(/^inbox\+[0-9a-f]{42}@supply\.test$/);
+    const hotel = await customer({ name: 'Grand Hotel', email: 'buyer@hotel.test', whatsapp: null });
+    await fail(mail({}, 'x'.repeat(40)), 401);
+    // An address nobody gave out, and one with another company's number.
+    expect(await ok(mail({ to: ['inbox@supply.test'] }))).toMatchObject({ ignored: true });
+    expect(await ok(mail({ to: [address.replace(/[0-9a-f]{32}/, b.id.replaceAll('-', ''))] }))).toMatchObject({ ignored: true });
+    const pdf = { name: '../LPO 7.pdf', mime: 'application/pdf', base64: Buffer.from('%PDF-1.4').toString('base64') };
+    const letter = { id: '<same@mail.test>', text: 'Please see our order.\r\n\r\nOn Mon, 1 Jan 2027 at 10:00, Chat Co wrote:\r\n> Dear customer', files: [pdf, { name: 'x.exe', mime: 'application/x-msdownload', base64: 'TVo=' }] };
+    await ok(mail(letter)); await ok(mail(letter));
+    const [c, ...more] = await chats();
+    expect(more.filter((x: any) => x.contact_address === c.contact_address)).toEqual([]); expect(c).toMatchObject({ name: 'Grand Hotel', contact_address: 'buyer@hotel.test', unread_count: 2 });
+    const full = await get(`/inbox/${c.id}`);
+    expect(full.customer.id).toBe(hotel.id);
+    expect(full.messages).toMatchObject([{ kind: 'text', subject: 'Need cups', body: 'Please see our order.' }, { kind: 'document', file_name: expect.stringMatching(/LPO 7\.pdf$/), mime_type: 'application/pdf' }]);
+    expect(full.messages[1].file_name).not.toMatch(/\//);
+    expect((await a.owner('GET', `/inbox/files/${full.messages[1].id}`)).status).toBe(200);
+    expect((await ok(b.owner('GET', '/inbox'))).total).toBe(0);
+  });
+  it('answers by email under the same subject, and the answer comes back to the inbox', async () => {
+    const [c] = await chats();
+    await ok(a.owner('POST', `/inbox/${c.id}/messages`, { body: 'We will send a quotation today.', client_ref: 'mail-reply-1' }));
+    await work();
+    expect(of('send_email').at(-1)).toMatchObject({ to: 'buyer@hotel.test', subject: 'Re: Need cups', reply_to: address });
+    const e = await ok(a.owner('POST', `/inbox/${c.id}/enquiry`, { subject: 'Cups', notes: null }));
+    expect(await get(`/enquiries/${e.id}`)).toMatchObject({ contact_email: 'buyer@hotel.test', contact_phone: null, source: 'email' });
+  });
+  it('leaves out newsletters, its own emails and forged ones', async () => {
+    const before = (await chats()).length;
+    for (const x of [{ from: { address: 'news@shop.test' }, bulk: true }, { from: { address: 'robot@shop.test' }, automatic: true }, { from: { address: address } }]) await ok(mail(x));
+    expect(await chats()).toHaveLength(before);
+    // An email that failed its checks cannot stop messages to the customer it names.
+    await ok(mail({ text: 'STOP', forged: true }));
+    const full = await get(`/inbox/${(await chats())[0].id}`);
+    expect(full.stopped).toBe(false); expect(full.messages.at(-1).body).toMatch(/may not be from/);
+    await ok(mail({ text: 'Stop' })); expect((await get(`/inbox/${(await chats())[0].id}`)).stopped).toBe(true);
+  });
+  it('takes enquiries from a page anyone can open, until the link is changed', async () => {
+    const stranger = client();
+    expect((await get('/company/ways-in')).form).toBeNull();
+    await fail(sales.call('POST', '/company/ways-in/form', { on: true }), 403);
+    const { form } = await ok(a.owner('POST', '/company/ways-in/form', { on: true }));
+    const key = form.split('/').pop();
+    expect(await ok(stranger('GET', `/public/enquiry/${key}`))).toEqual({ name: 'Chat Co', name_ar: null, logo: false });
+    const send = (over: object = {}, k = key, who = client()) => who('POST', `/public/enquiry/${k}`, { name: 'Omar', phone: '5512 3456', message: 'Do you deliver to Al Wakra?', ...over });
+    await fail(send({ phone: '' }), 400, /phone number or an email/); await fail(send({ message: '' }), 400, /what you need/); await fail(send({ customer_id: b.id }), 400);
+    await ok(send({ company: 'Omar Cafe', email: 'O@cafe.test', items: [{ description: 'Napkins', quantity: '40' }, { description: 'Straws', quantity: '10' }] }));
+    await ok(send({ website: 'http://spam.test' })); // a program filled in the hidden field
+    const found = (await get('/enquiries?source=website')).rows;
+    expect(found).toMatchObject([{ subject: '40 x Napkins and 1 more', contact_name: 'Omar, Omar Cafe', status: 'new' }]);
+    expect(await get(`/enquiries/${found[0].id}`)).toMatchObject({ customer: null, contact_email: 'o@cafe.test', contact_phone: '5512 3456', items: [{ description: 'Napkins' }, { description: 'Straws' }] });
+    expect((await get('/notifications')).rows.some((x: any) => /Omar.*website/.test(x.title))).toBe(true);
+    const one = client(); let last = 0;
+    for (let i = 0; i < 11; i++) last = (await send({}, key, one)).status;
+    expect(last).toBe(429);
+    const next = (await ok(a.owner('POST', '/company/ways-in/form', { on: true }))).form.split('/').pop();
+    await fail(send({}, key), 404); await fail(send({}, next.slice(0, 40) + '00000000'), 404); await ok(send({}, next));
+    await ok(a.owner('PUT', '/modules/enquiries', { state: 'disabled', confirm: true })); await fail(send({}, next), 404);
+    await ok(a.owner('PUT', '/modules/enquiries', { state: 'enabled' })); await ok(a.owner('POST', '/company/ways-in/form', { on: false })); await fail(send({}, next), 404);
   });
 });

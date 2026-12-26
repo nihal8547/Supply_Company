@@ -49,7 +49,7 @@ export function chatTools(mode: Modes, tell: (text: string) => Promise<void>): T
       input: z.strictObject({ subject: z.string().trim().min(1).max(200), notes: z.string().max(3000).optional(), items: z.array(z.strictObject({ item_id: id.optional(), unit_id: id.optional(), description: z.string().trim().min(1).max(500), quantity: saleLine.shape.quantity })).max(100).default([]), why }),
       run: async (kit, { why: _, ...b }) => {
         const chat = ok(await kit.call('GET', `/inbox/${kit.scope.chat}`));
-        const e = ok(await kit.call('POST', '/enquiries', { body: { ...b, customer_id: kit.scope.customer ?? undefined, contact_name: chat.name ?? `+${chat.contact_address}`, contact_phone: `+${chat.contact_address}`, source: 'whatsapp', assigned_to: chat.assigned_to ?? undefined } }));
+        const e = ok(await kit.call('POST', '/enquiries', { body: { ...b, customer_id: kit.scope.customer ?? undefined, contact_name: chat.name ?? (chat.via === 'email' ? chat.contact_address : `+${chat.contact_address}`), ...(chat.via === 'email' ? { contact_email: chat.contact_address, source: 'email' } : { contact_phone: `+${chat.contact_address}`, source: 'whatsapp' }), assigned_to: chat.assigned_to ?? undefined } }));
         return { data: { number: e.number }, made: { title: `Enquiry ${e.number}: ${e.subject}`, link: `/enquiries/${e.id}` } };
       } },
     { name: 'prepare_quotation', action: ['quotation', 'create'], writes: true, needs: [], description: 'Prepare a quotation for this customer. The system fills in the customer\'s own prices, tax and totals. After approval it goes to the customer by itself, with the PDF.', input: z.strictObject({ lines: items, unsure, why }),
@@ -156,7 +156,7 @@ export class ChatAgent {
   tools(companyId: string, chatId: string, mode: Modes) {
     return chatTools(mode, (text) => this.db.tenant(companyId, async (tx) => {
       const c = await tx.conversations.findUniqueOrThrow({ where: { id: chatId }, include: { customers: { select: { name: true, salesman_id: true } } } });
-      await notify(tx, companyId, { kind: 'agent', title: `${c.customers?.name ?? c.contact_name ?? `+${c.contact_address}`}: please look at this chat`, body: text, link: `/inbox/${chatId}`, needs: 'inbox:send', users: [c.assigned_to, c.customers?.salesman_id] });
+      await notify(tx, companyId, { kind: 'agent', title: `${c.customers?.name ?? c.contact_name ?? c.contact_address}: please look at this chat`, body: text, link: `/inbox/${chatId}`, needs: 'inbox:send', users: [c.assigned_to, c.customers?.salesman_id] });
     }));
   }
 
@@ -193,7 +193,7 @@ export class ChatAgent {
       const source = { type: 'base64' as const, data: Buffer.from(f.content).toString('base64') };
       files.push({ type: 'text', text: `File of message ${m.id}:` }, mime === 'application/pdf' ? { type: 'document', source: { ...source, media_type: 'application/pdf' } } : { type: 'image', source: { ...source, media_type: mime as 'image/png' } });
     }
-    const lines = last.map((m) => JSON.stringify({ id: m.id, at: m.sent_at.toISOString().slice(0, 16), from: m.direction === 'in' ? 'customer' : 'us', ...(fresh.has(m.id) && { new: true }), ...(m.kind !== 'text' && { kind: m.kind }), text: m.body?.slice(0, 2000) ?? '' }));
+    const lines = last.map((m) => JSON.stringify({ id: m.id, at: m.sent_at.toISOString().slice(0, 16), from: m.direction === 'in' ? 'customer' : 'us', ...(fresh.has(m.id) && { new: true }), ...(m.kind !== 'text' && { kind: m.kind }), ...(m.subject && { subject: m.subject }), text: m.body?.slice(0, 2000) ?? '' }));
     const about = { today: today(s.timezone).toISOString().slice(0, 10), company, currency: s.currency, customer: c.customers ? { name: c.customers.name, language: c.customers.document_language ?? s.document_language } : `Not a customer in the system yet. They call themselves ${JSON.stringify(c.contact_name ?? 'nothing')}.`, records };
     const reason = (b: { unsure?: string }) => (b.unsure ? `The AI was not sure: ${b.unsure}` : null);
     await this.engine.run({
