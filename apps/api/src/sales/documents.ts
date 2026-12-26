@@ -174,7 +174,7 @@ export class SalesDocuments {
     const d = SALES[type];
     const { data, priced } = await this.prepare(tx, me, type, b);
     if (b.lines.some((l) => l.sales_order_item_id) && !('sales_order_id' in extra)) throw new BadRequestException('Make this invoice from the sales order');
-    const doc = await model(tx, d.table).create({ data: { ...data, number: await nextNumber(tx, type), company_id: me.companyId, created_by: me.userId, ...extra } });
+    const doc = await model(tx, d.table).create({ data: { ...data, number: await nextNumber(tx, type), company_id: me.companyId, created_by: me.userId, ai_generated: !!me.ai, ...extra } });
     await this.writeLines(tx, me, type, doc, priced);
     if (type === 'quotation' && b.enquiry_id) {
       const e = await tx.enquiries.findFirst({ where: { id: b.enquiry_id, AND: visible(me, 'assigned_to', false) } });
@@ -216,8 +216,9 @@ export class SalesDocuments {
 
   /** Approve by rule, or send to a person. An invoice within the credit limit is posted at once. */
   submit(me: Ctx, type: SalesDoc, id: string) { return this.db.tenant(me.companyId, (tx) => this.submitIn(tx, me, type, id)); }
-  async submitIn(tx: Tx, me: Ctx, type: SalesDoc, id: string, o: { /** A reason to ask a person. */ review?: string; /** Money taken together with this sale. */ paid?: Prisma.Decimal } = {}) {
+  async submitIn(tx: Tx, me: Ctx, type: SalesDoc, id: string, o: { /** A reason to ask a person. */ review?: string | null; /** Money taken together with this sale. */ paid?: Prisma.Decimal } = {}) {
     const d = SALES[type];
+    const review = o.review ?? me.ai?.review;
     const doc = await this.load(tx, me, type, id, true);
     if (doc.status !== 'draft') throw new ConflictException(`This ${d.name.toLowerCase()} was already submitted`);
     const s = await this.settings(tx);
@@ -238,10 +239,11 @@ export class SalesDocuments {
     const decision =
       type === 'invoice'
         ? facts.overCreditLimit ? { approve: false as const, approverId: null, ruleId: null, reason: 'Over the credit limit' }
-          : o.review ? { approve: false as const, approverId: null, ruleId: null, reason: o.review }
+          : review ? { approve: false as const, approverId: null, ruleId: null, reason: review }
           : changed ? { approve: false as const, approverId: null, ruleId: null, reason: 'Prices differ from the approved document' }
           : !doc.quotation_id && !fromOrder && facts.belowCost ? { approve: false as const, approverId: null, ruleId: null, reason: 'Priced below cost' }
           : { approve: true as const, ruleId: null, reason: 'Within the credit limit' }
+        : review && !facts.overCreditLimit ? { approve: false as const, approverId: null, ruleId: null, reason: review }
         : decide(s[d.setting as 'auto_approval_quotation'], await activeRules(tx, type), facts);
 
     await tx.approvals.create({
@@ -430,7 +432,7 @@ export class SalesDocuments {
       if (!['approved', 'sent', 'rejected', 'expired'].includes(q.status)) throw new ConflictException(`This quotation is ${q.status.replaceAll('_', ' ')}`);
       const version = (q.version ?? 1) + 1;
       const { id: _, created_at: __, updated_at: ___, ...copy } = q as Doc & { created_at: Date; updated_at: Date };
-      const next = await model(tx, 'quotations').create({ data: { ...copy, status: 'draft', version, previous_version_id: id, number: `${q.number.replace(/-R\d+$/, '')}-R${version}`, created_by: me.userId } });
+      const next = await model(tx, 'quotations').create({ data: { ...copy, status: 'draft', version, previous_version_id: id, number: `${q.number.replace(/-R\d+$/, '')}-R${version}`, created_by: me.userId, ai_generated: !!me.ai } });
       const lines = await tx.quotation_items.findMany({ where: { quotation_id: id } });
       await tx.quotation_items.createMany({ data: lines.map(({ id: _i, created_at: _c, updated_at: _u, ...l }) => ({ ...l, quotation_id: next.id })) });
       await tx.quotations.update({ where: { id }, data: { status: 'cancelled', void_reason: `Replaced by ${next.number}` } });

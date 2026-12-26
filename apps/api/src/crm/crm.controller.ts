@@ -59,7 +59,7 @@ export class EnquiriesController {
       if (data.customer_id && !(await tx.customers.findFirst({ where: { id: data.customer_id, AND: visibleCustomers(me) } }))) throw new BadRequestException('Unknown customer');
       if (!data.customer_id && !data.contact_name) throw new BadRequestException({ message: 'Choose a customer or write who asked', fields: [{ field: 'contact_name', message: 'Choose a customer or write who asked' }] });
       if (me.ownRecordsOnly || (!id && !data.assigned_to)) data.assigned_to = me.userId;
-      const e = id ? await tx.enquiries.update({ where: { id }, data }) : await tx.enquiries.create({ data: { ...data, number: await nextNumber(tx, 'enquiry'), company_id: me.companyId, created_by: me.userId } });
+      const e = id ? await tx.enquiries.update({ where: { id }, data }) : await tx.enquiries.create({ data: { ...data, number: await nextNumber(tx, 'enquiry'), company_id: me.companyId, created_by: me.userId, ai_generated: !!me.ai } });
       await tx.enquiry_items.deleteMany({ where: { enquiry_id: e.id } });
       await tx.enquiry_items.createMany({ data: items.map((i, n) => ({ ...i, line_no: n + 1, enquiry_id: e.id, company_id: me.companyId })) });
       await audit(tx, me, id ? 'update' : 'create', 'enquiry', e.id, `${id ? 'Changed' : 'Added'} enquiry ${e.number}`);
@@ -90,7 +90,7 @@ export class EnquiriesController {
   }
 }
 
-const followUp = z.strictObject({ customer_id: z.uuid(), quotation_id: z.uuid().nullish(), due_at: z.iso.datetime({ offset: true }), notes: optionalText(1000) });
+const followUp = z.strictObject({ customer_id: z.uuid(), quotation_id: z.uuid().nullish(), due_at: z.iso.datetime({ offset: true }), /** The day the customer said they would pay. */ promised_on: z.iso.date().nullish(), notes: optionalText(1000) });
 const followList = page.extend({ state: z.enum(['open', 'done']).default('open') });
 @Controller('follow-ups')
 export class FollowUpsController {
@@ -110,7 +110,7 @@ export class FollowUpsController {
       if (!(await tx.customers.findFirst({ where: { id: b.customer_id, AND: visibleCustomers(me) } }))) throw new BadRequestException('Unknown customer');
       if (b.quotation_id && !(await tx.quotations.findFirst({ where: { id: b.quotation_id, customer_id: b.customer_id, AND: visible(me) as Prisma.quotationsWhereInput[] } }))) throw new BadRequestException('Unknown quotation');
       const attempt = b.quotation_id ? (await tx.follow_ups.count({ where: { quotation_id: b.quotation_id } })) + 1 : 1;
-      const f = await tx.follow_ups.create({ data: { ...b, due_at: new Date(b.due_at), attempt, company_id: me.companyId, created_by: me.userId } });
+      const f = await tx.follow_ups.create({ data: { ...b, due_at: new Date(b.due_at), promised_on: b.promised_on ? day(b.promised_on) : null, attempt, company_id: me.companyId, created_by: me.userId } });
       await audit(tx, me, 'create', 'follow_up', f.id, 'Planned a follow-up');
       return f;
     });

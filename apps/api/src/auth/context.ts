@@ -30,6 +30,8 @@ export interface Ctx extends Identity {
   branchIds: string[];
   /** Platform admin looking at a company with its permission; read-only. */
   support: boolean;
+  /** Set while the AI does something with these rights. `review`: why a person must look at what it makes, whatever the approval rules say. */
+  ai?: { review: string | null };
 }
 export type AuthedRequest = Request & { identity?: Identity; ctx?: Ctx };
 

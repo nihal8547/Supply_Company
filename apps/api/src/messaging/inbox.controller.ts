@@ -1,3 +1,5 @@
+import { ACTION } from '../ai/agents.js';
+import { describe } from '../ai/describe.js';
 import { BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, HttpCode, NotFoundException, Param, Patch, Post, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { z } from 'zod';
@@ -51,6 +53,7 @@ export class InboxController {
       const supplier = c.supplier_id && can('suppliers') ? await tx.suppliers.findUnique({ where: { id: c.supplier_id }, select: { id: true, name: true, phone: true } }) : null;
       const docs = async (table: 'quotations' | 'sales_orders' | 'invoices') => (party && can(table) ? (await (tx as any)[table].findMany({ where: { customer_id: party.id, AND: visible(me) }, orderBy: [{ doc_date: 'desc' }, { created_at: 'desc' }], take: 5, select: { id: true, number: true, status: true, total: true, currency: true, doc_date: true, ...(table === 'invoices' && { amount_paid: true, due_date: true }) } })) as { id: string; number: string; status: string; total: Prisma.Decimal; currency: string; amount_paid?: Prisma.Decimal }[] : []);
       const owes = party && can('invoices') ? await tx.invoices.aggregate({ where: { customer_id: party.id, status: 'posted', deleted_at: null }, _sum: { total: true, amount_paid: true } }) : null;
+      const offers = q.before || !me.permissions.has('inbox:send') ? [] : await tx.agent_actions.findMany({ where: { status: 'proposed', agent_runs: { trigger_type: 'chat', trigger_id: id } }, orderBy: { created_at: 'desc' }, take: 10 });
       return {
         ...c, via: channels.kind, name: party?.name ?? supplier?.name ?? c.contact_name, customer: party, supplier, assignee: c.assigned_to ? ((await tx.users.findUnique({ where: { id: c.assigned_to }, select: { name: true } }))?.name ?? null) : null,
         stopped: !!(await tx.opt_outs.count({ where: { address: c.contact_address, deleted_at: null } })), agreed: !!(await tx.contact_consents.count({ where: { address: c.contact_address, withdrawn_at: null, deleted_at: null } })),
@@ -58,6 +61,7 @@ export class InboxController {
         documents: party ? { quotations: await docs('quotations'), sales_orders: await docs('sales_orders'), invoices: await docs('invoices') } : null,
         more: messages.length === 50,
         messages: messages.reverse().map(({ message_queue: d, payment_claims: claim, external_id: _e, company_id: _c, ...m }) => ({ ...m, claim: claim?.status === 'dismissed' ? null : claim, document: d?.document_type && can(MODULE_OF[d.document_type as SendDoc]) ? { module: MODULE_OF[d.document_type as SendDoc], id: d.document_id, number: d.document_number } : null })),
+        suggestions: await Promise.all(offers.reverse().map(async (o) => ({ id: o.id, name: ACTION.get(`${o.agent_key}.${o.action_key}`)?.name ?? null, title: o.title, details: await describe(tx, o.arguments), created_at: o.created_at }))),
         waiting: waiting.map((m) => ({ id: m.id, body: m.body, status: m.status, reason: m.blocked_reason, purpose: PURPOSES[m.purpose as Purpose].name, created_at: m.created_at })),
       };
     });
@@ -83,9 +87,9 @@ export class InboxController {
       if (await tx.opt_outs.count({ where: { address: c.contact_address, deleted_at: null } })) throw new ConflictException('This person asked not to get messages');
       if (c.channels.kind === 'whatsapp' && !(await tx.contact_consents.count({ where: { address: c.contact_address, withdrawn_at: null, deleted_at: null } }))) throw new ConflictException({ message: 'This person has not written to you or agreed to WhatsApp messages yet', code: 'NO_CONSENT' });
       const party = c.customer_id ? await tx.customers.findUnique({ where: { id: c.customer_id }, select: { name: true } }) : null;
-      const m = await enqueue(tx, me.companyId, { key: `manual:reply:${me.userId}:${b.client_ref}`, purpose: 'reply', via: c.channels.kind as 'whatsapp' | 'email', to: c.contact_address, body: b.body, conversation_id: id, created_by: me.userId });
+      const m = await enqueue(tx, me.companyId, { key: `manual:reply:${me.userId}:${b.client_ref}`, purpose: 'reply', via: c.channels.kind as 'whatsapp' | 'email', to: c.contact_address, body: b.body, conversation_id: id, created_by: me.ai ? null : me.userId, ...(me.ai && { by_ai: true, ask: me.ai.review ?? 'Written by the AI' }) });
       if (m) await tx.message_queue.update({ where: { id: m.id }, data: { party_name: party?.name ?? c.contact_name, customer_id: c.customer_id, supplier_id: c.supplier_id } });
-      await tx.conversations.update({ where: { id }, data: { unread_count: 0, ...(!c.assigned_to && { assigned_to: me.userId }) } });
+      if (!me.ai) await tx.conversations.update({ where: { id }, data: { unread_count: 0, agent_due_at: null, agent_read_at: new Date(), ...(!c.assigned_to && { assigned_to: me.userId }) } });
       return m;
     });
   }

@@ -119,11 +119,19 @@ model agent_actions {
   created_at DateTime   @default(now()) @db.Timestamptz(6)
   updated_at DateTime   @default(now()) @db.Timestamptz(6)
   deleted_at DateTime?  @db.Timestamptz(6)
+  agent_key  String?
+  action_key String?
+  title      String?
+  link       String?
+  decided_by String?    @db.Uuid
+  decided_at DateTime?  @db.Timestamptz(6)
   companies  companies  @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users?     @relation(fields: [company_id, decided_by], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "agent_actions_decided_fkey")
   agent_runs agent_runs @relation(fields: [company_id, run_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "agent_actions_run_id_fkey")
 
   @@unique([company_id, id])
   @@index([company_id, run_id])
+  @@index([company_id, created_at(sort: Desc)], map: "agent_actions_open", where: raw("(status = 'proposed'::text)"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -144,10 +152,17 @@ model agent_runs {
   created_at    DateTime        @default(now()) @db.Timestamptz(6)
   updated_at    DateTime        @default(now()) @db.Timestamptz(6)
   deleted_at    DateTime?       @db.Timestamptz(6)
+  model         String?
+  cached_tokens Int             @default(0)
+  summary       String?
   agent_actions agent_actions[]
   companies     companies       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  ai_turns      ai_turns[]
 
   @@unique([company_id, id])
+  @@index([company_id, created_at(sort: Desc)], map: "agent_runs_list")
+  @@index([company_id, created_by, created_at], map: "agent_runs_person")
+  @@index([company_id, trigger_id], map: "agent_runs_trigger")
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -698,6 +713,8 @@ model companies {
   agent_actions            agent_actions[]
   agent_runs               agent_runs[]
   agent_settings           agent_settings[]
+  ai_chats                 ai_chats[]
+  ai_turns                 ai_turns[]
   approval_rule_conditions approval_rule_conditions[]
   approval_rules           approval_rules[]
   approvals                approvals[]
@@ -936,6 +953,9 @@ model conversations {
   last_direction   String?
   last_inbound_at  DateTime?         @db.Timestamptz(6)
   is_archived      Boolean           @default(false)
+  agent_due_at     DateTime?         @db.Timestamptz(6)
+  agent_busy_at    DateTime?         @db.Timestamptz(6)
+  agent_read_at    DateTime?         @db.Timestamptz(6)
   users            users?            @relation(fields: [company_id, assigned_to], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_assigned_to_fkey")
   channels         channels          @relation(fields: [company_id, channel_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_channel_id_fkey")
   companies        companies         @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -954,6 +974,7 @@ model conversations {
   @@index([company_id, supplier_id])
   @@index([company_id, customer_id], map: "conversations_customer")
   @@index([company_id, is_archived, last_message_at(sort: Desc)], map: "conversations_list")
+  @@index([agent_due_at], map: "conversations_agent", where: raw("(agent_due_at IS NOT NULL)"))
 }
 
 /// This table contains check constraints and requires additional setup for migrations. Visit https://pris.ly/d/check-constraints for more info.
@@ -2363,7 +2384,7 @@ model plans {
   module_keys          String[]        @default([])
   max_users            Int             @default(10)
   max_whatsapp_numbers Int             @default(1)
-  monthly_ai_budget    Decimal         @default(0) @db.Decimal(12, 2)
+  monthly_ai_budget    Decimal         @default(20) @db.Decimal(12, 2)
   is_active            Boolean         @default(true)
   created_at           DateTime        @default(now()) @db.Timestamptz(6)
   updated_at           DateTime        @default(now()) @db.Timestamptz(6)
@@ -3559,6 +3580,8 @@ model users {
   created_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
   updated_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
   deleted_at                                                        DateTime?           @db.Timestamptz(6)
+  agent_actions                                                     agent_actions[]
+  ai_chats                                                          ai_chats[]
   approval_rules                                                    approval_rules[]
   approvals_approvals_company_id_approver_idTousers                 approvals[]         @relation("approvals_company_id_approver_idTousers")
   approvals_approvals_company_id_decided_byTousers                  approvals[]         @relation("approvals_company_id_decided_byTousers")
@@ -3997,4 +4020,43 @@ model payment_claims {
   @@unique([company_id, id])
   @@unique([company_id, message_id], map: "payment_claims_message", where: raw("((message_id IS NOT NULL) AND (status <> 'dismissed'::text))"))
   @@index([company_id, customer_id], map: "payment_claims_open", where: raw("(status = 'open'::text)"))
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model ai_chats {
+  id         String     @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id String     @db.Uuid
+  user_id    String     @db.Uuid
+  title      String
+  created_by String?    @db.Uuid
+  created_at DateTime   @default(now()) @db.Timestamptz(6)
+  updated_at DateTime   @default(now()) @db.Timestamptz(6)
+  deleted_at DateTime?  @db.Timestamptz(6)
+  companies  companies  @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users      users      @relation(fields: [company_id, user_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  ai_turns   ai_turns[]
+
+  @@unique([company_id, id])
+  @@index([company_id, user_id, updated_at(sort: Desc)], map: "ai_chats_user")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model ai_turns {
+  id         String      @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id String      @db.Uuid
+  chat_id    String      @db.Uuid
+  run_id     String?     @db.Uuid
+  question   String
+  files      String[]    @default([])
+  answer     String?
+  error      String?
+  created_by String?     @db.Uuid
+  created_at DateTime    @default(now()) @db.Timestamptz(6)
+  updated_at DateTime    @default(now()) @db.Timestamptz(6)
+  ai_chats   ai_chats    @relation(fields: [company_id, chat_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
+  companies  companies   @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  agent_runs agent_runs? @relation(fields: [company_id, run_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@unique([company_id, id])
+  @@index([company_id, chat_id, created_at], map: "ai_turns_chat")
 }

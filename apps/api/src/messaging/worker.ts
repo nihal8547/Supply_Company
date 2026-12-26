@@ -1,4 +1,7 @@
 import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy } from '@nestjs/common';
+import { ChatAgent } from '../ai/chats.js';
+import { DailyAgents } from '../ai/daily.js';
+import { aiReady } from '../ai/provider.js';
 import { settings } from '../common/links.js';
 import { addDays, today } from '../common/scope.js';
 import { systemCtx } from '../common/system.js';
@@ -26,7 +29,7 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
   private timers: NodeJS.Timeout[] = [];
   private busy = new Set<string>();
   private stopped = false;
-  constructor(private readonly db: Db, private readonly messages: Messages, private readonly sales: SalesDocuments) {}
+  constructor(private readonly db: Db, private readonly messages: Messages, private readonly sales: SalesDocuments, private readonly chats: ChatAgent, private readonly agents: DailyAgents) {}
 
   onApplicationBootstrap() {
     if (!config.worker) return;
@@ -36,6 +39,8 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       f().catch((e) => this.log.error(`${name}: ${(e as Error).message}`)).finally(() => this.busy.delete(name));
     }, ms).unref());
     every('messages', 3_000, () => this.tick());
+    // Apart from the messages, because reading a chat takes a while and nothing else should wait for it.
+    if (aiReady()) every('agents', 5_000, async () => this.each(await this.db.withWork(), (id) => this.chats.tick(id)));
     every('daily work', 5 * 60_000, () => this.daily());
   }
   async onModuleDestroy() {
@@ -117,12 +122,25 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
       await this.once(companyId, 'recurring_journals', day, async (tx) => repeatJournals(tx, await systemCtx(tx, companyId), day));
     }
     await this.followUps(companyId, now);
+    const trouble = (e: Error) => this.log.error(`Company ${companyId}, morning agents: ${e.message}`);
+    if (hour >= 7) {
+      if (await this.first(companyId, 'stock_agents', day)) await this.agents.stock(companyId, day).catch(trouble);
+      if (await this.first(companyId, 'accounts_agent', day)) await this.agents.books(companyId, day).catch(trouble);
+    }
     if (hour >= 9) await this.once(companyId, 'payment_reminders', day, (tx) => this.reminders(tx, companyId, day));
     await this.once(companyId, 'cleaning', day, async (tx) => {
       await tx.notifications.deleteMany({ where: { created_at: { lt: addDays(now, -90) } } });
       await tx.outbox_events.deleteMany({ where: { processed_at: { lt: addDays(now, -90) } } });
+      // What stopped in the middle, such as when the server was restarted.
+      await tx.agent_runs.updateMany({ where: { status: 'running', created_at: { lt: addDays(now, -1) } }, data: { status: 'failed', error: 'Stopped before it was finished', finished_at: now } });
+      await tx.agent_actions.updateMany({ where: { status: 'working', updated_at: { lt: addDays(now, -1) } }, data: { status: 'proposed', decided_by: null, decided_at: null } });
+      await tx.agent_actions.updateMany({ where: { status: 'proposed', created_at: { lt: addDays(now, -14) } }, data: { status: 'dismissed' } });
       await tx.job_runs.deleteMany({ where: { ran_on: { lt: addDays(day, -60) } } });
     });
+  }
+  /** True for the first server that asks on this day. The work itself runs outside, because agents take longer than a transaction may. */
+  private first(companyId: string, job: string, day: Date) {
+    return this.db.tenant(companyId, async (tx) => (await tx.$executeRaw`INSERT INTO job_runs (company_id, job, ran_on) VALUES (${companyId}::uuid, ${job}, ${day}::date) ON CONFLICT DO NOTHING`) > 0);
   }
   private async once(companyId: string, job: string, day: Date, f: (tx: Tx) => Promise<unknown>) {
     await this.db.tenant(companyId, async (tx) => {

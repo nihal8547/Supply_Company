@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type { Ctx } from '../auth/context.js';
 import { settings } from '../common/links.js';
 import { Db, Prisma, type Tx } from '../db.js';
+import { aiReady } from '../ai/provider.js';
 import { Gateway, GatewayError } from './gateway.js';
 import { conversation, pause } from './messages.js';
 import { notify } from './notify.js';
@@ -125,12 +126,14 @@ export class Inbound {
     const newest = !chat.last_message_at || at >= chat.last_message_at;
     await tx.conversations.update({ where: { id: chat.id }, data: {
       ...(newest && { last_message_at: at, last_body: (c.body ?? PREVIEW[c.kind] ?? '').slice(0, 200), last_direction: mine ? 'out' : 'in' }), is_archived: false,
-      ...(mine ? { unread_count: 0 } : { unread_count: { increment: 1 }, last_inbound_at: at }),
+      ...(mine ? { unread_count: 0, agent_due_at: null, agent_read_at: at } : { unread_count: { increment: 1 }, last_inbound_at: at }),
     } });
     if (!mine) {
       const stop = c.kind === 'text' && STOP.test(c.body ?? '');
       if (stop) await this.optOut(tx, companyId, address);
       else {
+        // The agents read a little later, because people send what they want in several short messages.
+        if (s.agents_enabled && aiReady() && !chat.supplier_id) await tx.conversations.update({ where: { id: chat.id }, data: { agent_due_at: new Date(Date.now() + 20_000) } });
         // Writing first is consent to an answer. It does not bring back someone who said stop: staff do that when asked.
         await tx.contact_consents.upsert({ where: { company_id_address: { company_id: companyId, address } }, update: {}, create: { company_id: companyId, address, kind: 'inbound_message', evidence: `Wrote to us on ${at.toISOString().slice(0, 10)}`, consented_at: at } });
       }

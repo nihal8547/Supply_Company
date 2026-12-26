@@ -75,7 +75,7 @@ export async function facts(tx: Tx, type: SendDoc, id: string) {
 export interface NewMessage {
   key: string; purpose: Purpose; party?: Party; to?: string | null; via?: 'whatsapp' | 'email'; body: string; subject?: string; document?: { type: SendDoc; id: string; number: string; pdf: boolean };
   /** Kept until a person approves it. */
-  ask?: string | null; created_by?: string | null; conversation_id?: string; follow_up_id?: string; note?: string;
+  ask?: string | null; /** The AI wrote it. */ by_ai?: boolean; created_by?: string | null; conversation_id?: string; follow_up_id?: string; note?: string;
 }
 /** Puts a message in the queue once. The same key a second time changes nothing. */
 export async function enqueue(tx: Tx, companyId: string, n: NewMessage): Promise<{ id: string; status: string } | null> {
@@ -91,7 +91,7 @@ export async function enqueue(tx: Tx, companyId: string, n: NewMessage): Promise
     document_type: n.document?.type ?? null, document_id: n.document?.id ?? null, document_number: n.document?.number ?? null, with_pdf: n.document?.pdf ?? false, conversation_id: n.conversation_id ?? null, follow_up_id: n.follow_up_id ?? null, note: n.note ?? null,
   } });
   if (n.ask) {
-    await tx.approvals.create({ data: { company_id: companyId, created_by: n.created_by ?? null, document_type: 'message', document_id: m.id, reason: n.ask, status: 'pending', requested_by_kind: 'user' } });
+    await tx.approvals.create({ data: { company_id: companyId, created_by: n.created_by ?? null, document_type: 'message', document_id: m.id, reason: n.ask, status: 'pending', requested_by_kind: n.by_ai ? 'agent' : 'user' } });
     await notify(tx, companyId, { kind: 'message_approval', title: `${PURPOSES[n.purpose].name} to ${n.party?.name ?? recipient} is waiting for approval`, link: '/approvals', needs: 'message_log:approve' });
   }
   return { id: m.id, status };

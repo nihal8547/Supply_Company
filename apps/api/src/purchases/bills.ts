@@ -128,7 +128,7 @@ export class Bills {
       const data = { supplier_id: supplier.id, supplier_invoice_number: b.supplier_invoice_number, doc_date, due_date, branch_id, currency: s.currency, notes: b.notes, ...totals };
       const bill = before
         ? await tx.bills.update({ where: { id: before.id }, data })
-        : await tx.bills.create({ data: { ...data, purchase_order_id: order, goods_receipt_id: receipt, number: await nextNumber(tx, 'bill'), company_id: me.companyId, created_by: me.userId } });
+        : await tx.bills.create({ data: { ...data, purchase_order_id: order, goods_receipt_id: receipt, number: await nextNumber(tx, 'bill'), company_id: me.companyId, created_by: me.userId, ai_generated: !!me.ai } });
       await tx.bill_items.deleteMany({ where: { bill_id: bill.id } });
       await tx.bill_items.createMany({ data: lines.map((l, i) => ({ ...l, line_no: i + 1, company_id: me.companyId, bill_id: bill.id })) });
       if (!before && receipt) await link(tx, me, 'goods_receipt', receipt, 'bill', bill.id);

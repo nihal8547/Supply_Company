@@ -1,6 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { Response } from 'express';
+import { Inside } from '../ai/inside.js';
 import { RateLimiter } from '../common/rate-limit.js';
 import { config } from '../config.js';
 import { audit } from '../common/audit.js';
@@ -14,13 +15,20 @@ const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 @Injectable()
 export class AccessGuard implements CanActivate {
-  constructor(private readonly reflector: Reflector, private readonly db: Db, private readonly sessions: SessionService, private readonly limiter: RateLimiter) {}
+  constructor(private readonly reflector: Reflector, private readonly db: Db, private readonly sessions: SessionService, private readonly limiter: RateLimiter, private readonly inside: Inside) {}
 
   async canActivate(c: ExecutionContext) {
     const req = c.switchToHttp().getRequest<AuthedRequest>();
     const res = c.switchToHttp().getResponse<Response>();
     const access = this.reflector.getAllAndOverride<Access | undefined>(ACCESS, [c.getHandler(), c.getClass()]);
     if (!access) throw new ForbiddenException('This route has no access rule');
+    const ai = this.inside.find(req);
+    if (ai) {
+      // The AI works with the rights of the person it helps, on business records only: no sign-in, platform or other AI routes.
+      if ((access.kind !== 'perm' && access.kind !== 'member') || req.path.startsWith('/api/v1/ai/')) throw new ForbiddenException('Not for the AI');
+      req.identity = req.ctx = ai;
+      return this.allowed(ai, access);
+    }
 
     const unsafe = UNSAFE.has(req.method);
     const ip = req.ip ?? 'unknown';
@@ -62,7 +70,11 @@ export class AccessGuard implements CanActivate {
       return c;
     });
     req.ctx = ctx;
-    if (access.kind === 'member') return true;
+    return this.allowed(ctx, access);
+  }
+
+  private allowed(ctx: Ctx, access: Access) {
+    if (access.kind !== 'perm') return true;
     if (!ctx.modules.has(access.module)) {
       throw new NotFoundException({ message: `${MODULE_BY_KEY.get(access.module)?.name ?? 'This page'} is switched off`, code: 'MODULE_OFF' });
     }

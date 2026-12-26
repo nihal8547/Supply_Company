@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { z } from 'zod';
 import { activeRules } from '../approvals/approvals.controller.js';
-import { decide, mayApprove } from '../approvals/engine.js';
+import { decide, type Decision, mayApprove } from '../approvals/engine.js';
 import type { Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, optionalText, page, sorted } from '../common/http.js';
@@ -109,7 +109,7 @@ export class PurchaseOrders {
   }
   private async create(tx: Tx, me: Ctx, b: OrderInput, extra: { sales_order_id?: string } = {}) {
     const { data, lines } = await this.prepare(tx, me, b);
-    const o = await tx.purchase_orders.create({ data: { ...data, ...extra, number: await nextNumber(tx, 'purchase_order'), company_id: me.companyId, created_by: me.userId } });
+    const o = await tx.purchase_orders.create({ data: { ...data, ...extra, number: await nextNumber(tx, 'purchase_order'), company_id: me.companyId, created_by: me.userId, ai_generated: !!me.ai } });
     await this.write(tx, me, o.id, lines);
     await audit(tx, me, 'create', 'purchase_order', o.id, `Created purchase order ${o.number}`);
     return o;
@@ -127,7 +127,7 @@ export class PurchaseOrders {
       const lines = await tx.purchase_order_items.findMany({ where: { purchase_order_id: id }, select: { discount_percent: true } });
       const roles = await tx.user_roles.findMany({ where: { user_id: o.created_by ?? undefined }, select: { role_id: true } });
       const by = o.ai_generated ? ('agent' as const) : ('user' as const);
-      const decision = decide(s.auto_approval_purchase_order, await activeRules(tx, 'purchase_order'), {
+      const decision: Decision = me.ai?.review ? { approve: false, approverId: null, ruleId: null, reason: me.ai.review } : decide(s.auto_approval_purchase_order, await activeRules(tx, 'purchase_order'), {
         amount: o.total.toString(), marginPercent: null, discountPercent: D.max(0, ...lines.map((l) => l.discount_percent)).toString(), partyId: supplier.id, partyGroup: supplier.group_name,
         createdByKind: by, createdBy: o.created_by, creatorRoles: roles.map((r) => r.role_id), overCreditLimit: false, belowCost: false, aiUnsure: false,
       });

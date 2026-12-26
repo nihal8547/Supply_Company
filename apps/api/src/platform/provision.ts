@@ -9,10 +9,11 @@ const ALL = ACTIONS;
 const WORK: Action[] = ['view', 'create', 'edit'];
 const HOME = ['dashboard', 'tasks'];
 
+/** Everyone may ask the assistant. It only knows and does what the role allows. */
 export const ROLE_SEEDS: RoleSeed[] = [
   { key: 'admin', name: 'Admin', description: 'Everything except changing the owner', cost: true, grants: [[MODULES.map((m) => m.key), ALL]] },
   { key: 'sales_manager', name: 'Sales Manager', description: 'CRM, sales, price lists and team approvals', cost: true,
-    grants: [[[...HOME, 'approvals'], ALL], [group('crm', 'sales'), ALL], [['price_lists', 'sales_performance'], ALL], [['routes', 'trips'], [...WORK, 'delete']], [['items', 'stock', 'sales_reports', 'ageing_reports', 'van_sales', 'van_loading', 'van_settlement', 'live_tracking', 'van_reports', 'vehicles'], ['view', 'export']], [['whatsapp', 'message_log', 'automation_rules'], ['view', 'approve', 'export']]] },
+    grants: [[[...HOME, 'approvals'], ALL], [group('crm', 'sales'), ALL], [['price_lists', 'sales_performance'], ALL], [['routes', 'trips'], [...WORK, 'delete']], [['agent_activity', 'items', 'stock', 'sales_reports', 'ageing_reports', 'van_sales', 'van_loading', 'van_settlement', 'live_tracking', 'van_reports', 'vehicles'], ['view', 'export']], [['whatsapp', 'message_log', 'automation_rules'], ['view', 'approve', 'export']]] },
   { key: 'salesman', name: 'Salesman', description: 'Own customers, enquiries and quotations; no cost prices', own: true,
     grants: [[HOME, WORK], [['inbox', 'customers', 'enquiries', 'follow_ups', 'quotations', 'sales_orders'], [...WORK, 'send']], [['invoices', 'items', 'stock', 'price_lists', 'sales_performance'], ['view']]] },
   { key: 'van_salesman', name: 'Van Salesman', description: 'Own route, van stock, van invoices and settlement; no cost prices', own: true,
@@ -22,13 +23,13 @@ export const ROLE_SEEDS: RoleSeed[] = [
   { key: 'storekeeper', name: 'Storekeeper', description: 'Inventory, goods receipt and delivery; no prices',
     grants: [[HOME, WORK], [['goods_receipts', 'delivery_notes', 'batches', 'transfers', 'stock_counts', 'van_loading'], WORK], [['items', 'stock'], ['view']]] },
   { key: 'accountant', name: 'Accountant', description: 'Accounts, invoices, payments and reports', cost: true,
-    grants: [[HOME, WORK], [group('accounts', 'reports'), ALL], [['invoices', 'payments_received', 'credit_notes', 'bills', 'payments_made', 'supplier_credits'], ALL], [['approvals', 'van_settlement'], ALL], [['vehicles'], WORK], [['customers', 'suppliers', 'sales_orders', 'purchase_orders', 'van_sales', 'van_loading'], ['view', 'export']], [['inbox', 'whatsapp', 'message_log', 'automation_rules', 'recurring_invoices'], ['view', 'create', 'edit', 'delete', 'approve', 'send', 'export']]] },
+    grants: [[HOME, WORK], [group('accounts', 'reports'), ALL], [['invoices', 'payments_received', 'credit_notes', 'bills', 'payments_made', 'supplier_credits'], ALL], [['approvals', 'van_settlement'], ALL], [['vehicles'], WORK], [['agent_activity', 'customers', 'suppliers', 'sales_orders', 'purchase_orders', 'van_sales', 'van_loading'], ['view', 'export']], [['inbox', 'whatsapp', 'message_log', 'automation_rules', 'recurring_invoices'], ['view', 'create', 'edit', 'delete', 'approve', 'send', 'export']]] },
   { key: 'driver', name: 'Driver', description: 'Own trips and deliveries', own: true, grants: [[['trips', 'delivery_notes'], ['view', 'edit']]] },
   { key: 'viewer', name: 'Viewer / Auditor', description: 'Can look, cannot change', cost: true, grants: [[MODULES.filter((m) => m.group !== 'settings' || m.key === 'audit_log').map((m) => m.key), ['view', 'export']]] },
 ];
 
 /** The rights a role starts with, as "module:action". */
-export const seedKeys = (r: RoleSeed) => [...new Set(r.grants.flatMap(([mods, actions]) => mods.flatMap((k) => (MODULE_BY_KEY.get(k)?.actions ?? []).filter((a) => actions.includes(a)).map((a) => `${k}:${a}`))))];
+export const seedKeys = (r: RoleSeed) => [...new Set(['ask:view', ...r.grants.flatMap(([mods, actions]) => mods.flatMap((k) => (MODULE_BY_KEY.get(k)?.actions ?? []).filter((a) => actions.includes(a)).map((a) => `${k}:${a}`)))])];
 
 /** code, English name, Arabic name, type, system key */
 const ACCOUNTS: [string, string, string, string, string][] = [

@@ -59,7 +59,7 @@ export class PaymentClaimsController {
   @Allow('payments_received', 'view') @Get(':id')
   one(@Me() me: Ctx, @Param('id', Id) id: string) { return this.db.tenant(me.companyId, async (tx) => plain(await this.load(tx, me, id))); }
   @Allow('invoices', 'view') @Post()
-  create(@Me() me: Ctx, @Body(new Zod(claimInput)) b: ClaimInput) { return this.db.tenant(me.companyId, (tx) => addClaim(tx, me, b)); }
+  create(@Me() me: Ctx, @Body(new Zod(claimInput)) b: ClaimInput) { return this.db.tenant(me.companyId, (tx) => addClaim(tx, me, b, me.ai ? 'agent' : 'staff')); }
   /** The money did not come, or the picture was something else. */
   @Allow('payments_received', 'create') @Post(':id/dismiss') @HttpCode(200)
   dismiss(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(z.strictObject({ note: optionalText(300) }))) b: { note: string | null }) {

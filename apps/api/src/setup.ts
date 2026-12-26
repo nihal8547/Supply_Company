@@ -42,7 +42,7 @@ try {
 
   await db.query('INSERT INTO platform_settings (id) VALUES (1) ON CONFLICT DO NOTHING');
   if (!(await db.query('SELECT 1 FROM plans LIMIT 1')).rowCount) {
-    await db.query("INSERT INTO plans (name, max_users, max_whatsapp_numbers) VALUES ('Standard', 25, 5)");
+    await db.query("INSERT INTO plans (name, max_users, max_whatsapp_numbers, monthly_ai_budget) VALUES ('Standard', 25, 5, 20)");
   }
   const { PLATFORM_ADMIN_EMAIL: email, PLATFORM_ADMIN_PASSWORD: pass } = process.env;
   if (!(await db.query('SELECT 1 FROM users WHERE is_platform_admin LIMIT 1')).rowCount) {

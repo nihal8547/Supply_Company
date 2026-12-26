@@ -14,6 +14,14 @@ export const config = {
   gatewayKey: process.env.MESSAGE_GATEWAY_KEY ?? '',
   /** What n8n must show when it hands over incoming messages. */
   hookKey: process.env.MESSAGE_HOOK_KEY ?? '',
+  /** The AI. Empty key: everything else works, and the AI pages say that it is not set up. */
+  aiKey: process.env.ANTHROPIC_API_KEY ?? '',
+  aiModel: process.env.AI_MODEL || 'claude-opus-5-6',
+  aiUrl: process.env.ANTHROPIC_BASE_URL ?? '',
+  /** A speech-to-text server with the /v1/audio/transcriptions route, such as a Whisper container of your own. Empty: voice messages are left to people. */
+  speechUrl: process.env.SPEECH_URL ?? '',
+  speechKey: process.env.SPEECH_KEY ?? '',
+  speechModel: process.env.SPEECH_MODEL || 'whisper-1',
   /** Set to "off" on servers that should only answer requests. */
   worker: process.env.WORKER !== 'off',
   production: process.env.NODE_ENV === 'production',
