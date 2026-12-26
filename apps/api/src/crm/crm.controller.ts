@@ -4,9 +4,10 @@ import { Allow, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
-import { addDays, contains, day, inBranch, visible } from '../common/scope.js';
+import { addDays, contains, day, inBranch, visible, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma } from '../db.js';
 import { stockRows } from '../inventory/stock.controller.js';
+import { expiring } from '../fleet/vehicles.controller.js';
 import { quantity } from '../items/items.controller.js';
 
 const STATUSES = ['new', 'in_progress', 'quoted', 'won', 'lost'] as const;
@@ -55,7 +56,7 @@ export class EnquiriesController {
   private save(me: Ctx, id: string | null, { items, ...data }: EnquiryInput) {
     return this.db.tenant(me.companyId, async (tx) => {
       if (id && !(await tx.enquiries.findFirst({ where: { id, AND: this.where(me) } }))) throw new NotFoundException('Enquiry not found');
-      if (data.customer_id && !(await tx.customers.findFirst({ where: { id: data.customer_id, AND: visible(me) } }))) throw new BadRequestException('Unknown customer');
+      if (data.customer_id && !(await tx.customers.findFirst({ where: { id: data.customer_id, AND: visibleCustomers(me) } }))) throw new BadRequestException('Unknown customer');
       if (!data.customer_id && !data.contact_name) throw new BadRequestException({ message: 'Choose a customer or write who asked', fields: [{ field: 'contact_name', message: 'Choose a customer or write who asked' }] });
       if (me.ownRecordsOnly || (!id && !data.assigned_to)) data.assigned_to = me.userId;
       const e = id ? await tx.enquiries.update({ where: { id }, data }) : await tx.enquiries.create({ data: { ...data, number: await nextNumber(tx, 'enquiry'), company_id: me.companyId, created_by: me.userId } });
@@ -106,7 +107,7 @@ export class FollowUpsController {
   @Allow('follow_ups', 'create') @Post()
   create(@Me() me: Ctx, @Body(new Zod(followUp)) b: z.infer<typeof followUp>) {
     return this.db.tenant(me.companyId, async (tx) => {
-      if (!(await tx.customers.findFirst({ where: { id: b.customer_id, AND: visible(me) } }))) throw new BadRequestException('Unknown customer');
+      if (!(await tx.customers.findFirst({ where: { id: b.customer_id, AND: visibleCustomers(me) } }))) throw new BadRequestException('Unknown customer');
       if (b.quotation_id && !(await tx.quotations.findFirst({ where: { id: b.quotation_id, customer_id: b.customer_id, AND: visible(me) as Prisma.quotationsWhereInput[] } }))) throw new BadRequestException('Unknown quotation');
       const attempt = b.quotation_id ? (await tx.follow_ups.count({ where: { quotation_id: b.quotation_id } })) + 1 : 1;
       const f = await tx.follow_ups.create({ data: { ...b, due_at: new Date(b.due_at), attempt, company_id: me.companyId, created_by: me.userId } });
@@ -203,6 +204,7 @@ export class DashboardController {
       if (can('delivery_notes')) result.deliveries = await tx.delivery_notes.count({ where: { AND: visible(me, null, false), ...inBranch(me), status: { in: ['draft', 'dispatched'] } } });
       if (can('stock')) { const low = await stockRows(tx, me, { page: 1, size: 5, show: 'low' }); result.low_stock = { count: low.total, items: low.rows.map((r) => ({ id: r.id, name: r.name, unit: r.unit, on_hand: r.on_hand })) }; }
       if (can('batches')) result.expiring = await tx.batches.count({ where: { expires_on: { lte: addDays(today, 30) }, stock_balances: { some: { quantity: { gt: 0 }, ...inBranch(me) } } } });
+      if (can('vehicles')) result.papers = (await expiring(tx, 30)).slice(0, 6);
       if (can('tasks')) result.tasks = await tx.tasks.findMany({ where: { assigned_to: me.userId, status: 'open', deleted_at: null }, orderBy: { due_at: { sort: 'asc', nulls: 'last' } }, take: 6, select: { id: true, title: true, due_at: true } });
       result.set_up = (await tx.items.count()) > 0 && (await tx.customers.count()) > 0;
       return result;

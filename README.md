@@ -6,6 +6,7 @@ ERP + CRM for supply companies. Many companies share one installation; PostgreSQ
 | --- | --- | --- |
 | API: all rules, prices, permissions | `apps/api` | NestJS, Prisma, PostgreSQL, Redis |
 | Web: shows data and takes input | `apps/web` | Next.js, Tailwind CSS |
+| Driver app: the web app on a phone, with the location while the phone is locked | `apps/driver` | Expo, React Native |
 
 ## Run it
 
@@ -22,6 +23,18 @@ pnpm dev                   # web on :3000, API on :4000
 
 Sign in as the platform admin, create a company, and give its owner the temporary password.
 
+### Driver app
+
+It has its own lock file and is not part of `pnpm install`.
+
+```sh
+cd apps/driver && npm install
+EXPO_PUBLIC_SERVER=http://192.168.1.10:3000 npx expo run:android   # leave EXPO_PUBLIC_SERVER out and the driver types the address once
+npx eas-cli build -p android --profile apk                         # an APK to install directly; needs an Expo account
+```
+
+Background location does not work in Expo Go. The app asks for the location only "while using the app"; a running trip shows a notification.
+
 ## Check it
 
 ```sh
@@ -37,9 +50,13 @@ pnpm test                  # creates and drops its own database, supply_test
 - **Accounting.** The database itself refuses unbalanced journals, changes to posted ones and entries in a locked period.
 - **Sales documents.** `apps/api/src/sales/documents.ts` runs quotations, sales orders and invoices. `pricing.ts` works out every price and total; the browser only shows them. Posted invoices are never edited, only voided.
 - **Interface.** The page structure follows Zoho Books, with our own colours: view menu and table, record beside its list, action strip, “What’s next”, paper preview, labels left of inputs, save bar at the bottom. Build new pages from `components/records.tsx` and `components/ui.tsx` so they match.
+- **Van sales.** `apps/api/src/fleet/van-sales.ts`. Every van has its own warehouse and cash account. Sales made without a connection wait on the phone (`apps/web/src/lib/offline.ts`), carry their own id so they are never booked twice, and are checked again by the server when they arrive.
+- **Live location.** The phone sends points with a key that belongs to one running trip and can do nothing else. Points are kept as long as the company's settings say.
 - **Schema.** Edit the database with a new SQL file in `apps/api/prisma/migrations`, then run `prisma db pull` and `prisma generate`.
 
 ## In production
+
+Live Tracking uses the public OpenStreetMap tiles unless `NEXT_PUBLIC_MAP_TILES` names another tile server at build time. OpenStreetMap's own servers are not meant for commercial traffic, so choose a tile provider before going live. A standalone web build also needs `apps/web/public` and `.next/static` copied beside `server.js`.
 
 Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and replaces `X-Forwarded-For`, and set `TRUST_PROXY=1`. Without one, keep `TRUST_PROXY=0`; otherwise callers can fake their address and avoid the sign-in limits. After every update run `pnpm db:setup` before starting the API; it applies new migrations and registers new modules. Set `NODE_ENV=production` so cookies are sent over HTTPS only.
 
@@ -49,7 +66,7 @@ Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and
 2. **CRM and sales: done.** Customers, items, barcodes, Excel/CSV import, price lists, enquiries, quotations, sales orders, invoices, approvals, English and Arabic PDFs, tasks, follow-ups, trash.
 3. **Inventory and purchases: done.** Suppliers, purchase orders, goods receipts, bills, stock with moving average cost, batches and expiry, transfers, stock counts, delivery notes with signature that make the invoice, paper sizes, Excel templates and exports, filters and sorting on every list, phone layout.
 4. **Accounts: done.** Payments in and out, credit notes and supplier credits, cheques with later dates, banking with statement import and matching, expenses with receipt photos, journals, chart of accounts, daily collections and cash handover, day and month closing, profit and loss, balance sheet, trial balance, cash flow, ledgers, receivables and payables by age, sales and stock reports, taxes, sales targets and performance per salesperson.
-5. Van sales and fleet
+5. **Van sales and fleet: done.** Vehicles, drivers, papers with expiry, fuel and repairs, van loading confirmed by both sides, selling from the van with signature and without a connection, credit within the limit, returns, collections, settlement with differences, routes, trips, driver page and driver app, live map, van reports.
 6. WhatsApp and n8n
 7. AI agents
 8. Go live

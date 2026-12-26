@@ -1,5 +1,7 @@
 packages:
   - apps/*
+  # The phone app has its own lock file, so a server build does not download React Native.
+  - '!apps/driver'
 onlyBuiltDependencies:
   - '@prisma/engines'
   - prisma

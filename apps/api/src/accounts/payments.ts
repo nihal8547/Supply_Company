@@ -5,7 +5,7 @@ import { audit } from '../common/audit.js';
 import { columns, optionalText, page, sorted, text } from '../common/http.js';
 import { history, letterhead, settings } from '../common/links.js';
 import { nextNumber } from '../common/numbers.js';
-import { contains, day, salesperson, today } from '../common/scope.js';
+import { contains, day, salesperson, today, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { openDay, post, reverse } from '../ledger/ledger.js';
 import { amount } from '../purchases/costing.js';
@@ -90,7 +90,7 @@ export class Payments {
   spread(me: Ctx, side: Side, b: SpreadInput, of?: Find) { return this.db.tenant(me.companyId, async (tx) => spread(tx, me, side, b.party_id, b.amount, b.allocations, await of?.(tx))); }
   find = (me: Ctx, side: Side, id?: string): Find | undefined => (id ? async (tx) => this.source(side, await this.load(tx, me, side, id)) : undefined);
   options(me: Ctx) {
-    return this.db.tenant(me.companyId, async (tx) => ({ accounts: await tx.bank_accounts.findMany({ where: { deleted_at: null, is_active: true }, orderBy: { created_at: 'asc' }, select: { id: true, name: true, kind: true } }) }));
+    return this.db.tenant(me.companyId, async (tx) => ({ accounts: await tx.bank_accounts.findMany({ where: { deleted_at: null, is_active: true, kind: { not: 'van_cash' } }, orderBy: { created_at: 'asc' }, select: { id: true, name: true, kind: true } }) }));
   }
 
   save(me: Ctx, side: Side, id: string | null, b: PaymentInput) { return this.db.tenant(me.companyId, (tx) => this.saveIn(tx, me, side, id, b)); }
@@ -102,7 +102,7 @@ export class Payments {
     }
     const before = id ? await this.load(tx, me, side, id, true) : null;
     if (before && before.status !== 'draft') throw new ConflictException('Only a draft can be changed. Void this payment instead.');
-    const party = await model(tx, x.parties).findFirst({ where: { id: b.party_id, deleted_at: null, ...(side === 'customer' && me.ownRecordsOnly && { salesman_id: me.userId }) } });
+    const party = await model(tx, x.parties).findFirst({ where: { id: b.party_id, deleted_at: null, ...(side === 'customer' && { AND: visibleCustomers(me) }) } });
     if (!party) throw new BadRequestException(`Choose a ${side}`);
     const s = await settings(tx);
     if (new D(b.amount).decimalPlaces() > s.decimals) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'amount', message: `At most ${s.decimals} decimals` }] });
@@ -188,6 +188,7 @@ export class Payments {
   async cancel(tx: Tx, me: Ctx, side: Side, p: Row, reason: string) {
     const x = SIDES[side];
     await lockParty(tx, side, p[x.party]);
+    if (p.van_settlement_id && p.method !== 'cheque') throw new ConflictException('This money was handed over with a van settlement. Give it back with a refund instead, or void the settlement first.');
     if (await tx.refunds.count({ where: { [x.refundPayment]: p.id, status: 'posted' } })) throw new ConflictException('Part of this payment was given back. Void that refund first.');
     await notReconciled(tx, x.paymentType, p.id);
     await release(tx, side, this.source(side, p));

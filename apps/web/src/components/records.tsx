@@ -19,7 +19,7 @@ interface Props<T> {
   /** More ways to narrow the list, behind the Filter button. */
   filters?: Filter[];
   detail: (id: string, changed: () => void) => ReactNode; /** Left out for lists that nobody adds to by hand. */ form?: (id: string | null) => ReactNode;
-  extra?: Record<string, ReactNode>; menu?: ReactNode; empty: ReactNode; exportable?: boolean; bulk?: Bulk<T>[]; name: (r: T) => string;
+  extra?: Record<string, ReactNode>; menu?: ReactNode; /** Between the heading and the list, such as tabs. */ top?: ReactNode; empty: ReactNode; exportable?: boolean; bulk?: Bulk<T>[]; name: (r: T) => string;
 }
 
 /** List, record beside the list, and form: the same behaviour for every kind of record. The address keeps search, view and page. */
@@ -81,6 +81,7 @@ export function Records<T extends { id: string }>(p: Props<T>) {
           {(p.menu || (p.exportable !== false && can(`${p.module}:export`))) && <Menu label={<MoreHorizontal size={17} aria-label="More" />}>{p.menu}{p.exportable !== false && can(`${p.module}:export`) && <a href={`/api/v1/exports/${p.module}`} download><Download size={15} className="me-2 inline" />Export {p.title.toLowerCase()}</a>}</Menu>}
           {chips && <div className="w-full empty:hidden">{chips}</div>}
         </header>)}
+      {p.top}
       {!data ? <Loading error={error} /> : <>
         {error && <div className="p-5"><ErrorNote error={error} /></div>}
         {data.rows.length ? <><ul className="divide-y divide-line border-y border-line md:hidden">{data.rows.map((r) => { const l = p.line(r); return (

@@ -4,6 +4,7 @@ import { Allow, Me, Member, ownerOnly, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { Db, Prisma } from '../db.js';
+import { amount } from '../purchases/costing.js';
 import { PAPER } from '../sales/pdf.js';
 import { GCC } from '../platform/platform.controller.js';
 
@@ -15,6 +16,7 @@ const settings = z.strictObject({
   timezone: z.string().refine((t) => { try { new Intl.DateTimeFormat('en', { timeZone: t }); return true; } catch { return false; } }, 'Unknown time zone'),
   fiscal_year_start_month: z.int().min(1).max(12), document_language: z.enum(['en', 'ar']),
   location_retention_days: z.int().min(1).max(365), location_interval_seconds: z.int().min(10).max(600),
+  van_offline_credit_limit: amount,
 }).partial();
 const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), paper_size: z.enum(PAPER), quotation_terms: optionalText(5000), invoice_terms: optionalText(5000), document_footer: optionalText(160), quotation_valid_days: z.int().min(1).max(365) }).partial();
 const taxRate = z.strictObject({ name: text(60), percent: z.string().regex(/^\d{1,2}(\.\d{1,4})?$/, 'Enter a percentage below 100'), is_default: z.boolean().default(false), is_active: z.boolean().default(true) });

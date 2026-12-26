@@ -21,9 +21,9 @@ const span = z.strictObject({ from: z.iso.date().optional(), to: z.iso.date().op
 const raw = Prisma.raw;
 /** Search and order of a report. Its totals are of the rows that were found. */
 const view = { q: z.string().trim().max(100).optional(), sort: z.string().max(40).optional() };
-const found = <T extends object>(rows: T[], q: string | undefined, keys: (keyof T)[]) => { const words = q?.toLowerCase().split(/\s+/) ?? []; return q ? rows.filter((r) => { const text = keys.map((k) => String(r[k] ?? '')).join(' ').toLowerCase(); return words.every((w) => text.includes(w)); }) : rows; };
+export const found = <T extends object>(rows: T[], q: string | undefined, keys: (keyof T)[]) => { const words = q?.toLowerCase().split(/\s+/) ?? []; return q ? rows.filter((r) => { const text = keys.map((k) => String(r[k] ?? '')).join(' ').toLowerCase(); return words.every((w) => text.includes(w)); }) : rows; };
 /** A page for the screen, everything for Excel. */
-const paged = <T>(rows: T[], q: { page: number; format?: string }) => (q.format ? rows : rows.slice((q.page - 1) * PAGE, q.page * PAGE));
+export const paged = <T>(rows: T[], q: { page: number; format?: string }) => (q.format ? rows : rows.slice((q.page - 1) * PAGE, q.page * PAGE));
 const PAGE = 100;
 const self = (...names: string[]) => Object.fromEntries(names.map((n) => [n, n]));
 

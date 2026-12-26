@@ -43,6 +43,7 @@ export class WarehousesController {
     return this.db.tenant(me.companyId, async (tx) => {
       const before = await tx.warehouses.findFirst({ where: { id, deleted_at: null } });
       if (!before) throw new NotFoundException('Warehouse not found');
+      if (before.vehicle_id) throw new ConflictException('This is a van. Change it in Vehicles & Drivers.');
       if (!b.is_active) await this.mayClose(tx, id);
       const after = await tx.warehouses.update({ where: { id }, data: b });
       await audit(tx, me, 'update', 'warehouse', id, `Changed warehouse ${after.name}`, { before, after });
@@ -58,6 +59,7 @@ export class WarehousesController {
     return this.db.tenant(me.companyId, async (tx) => {
       const w = await tx.warehouses.findFirst({ where: { id, deleted_at: null } });
       if (!w) throw new NotFoundException('Warehouse not found');
+      if (w.vehicle_id) throw new ConflictException('This is a van. Change it in Vehicles & Drivers.');
       await this.mayClose(tx, id);
       if (await tx.stock_movements.count({ where: { warehouse_id: id } })) throw new ConflictException('This warehouse has history. Make it inactive instead.');
       await tx.warehouses.update({ where: { id }, data: { deleted_at: new Date(), code: `${w.code}~${id.slice(0, 8)}` } });
@@ -96,6 +98,7 @@ export async function stockRows(tx: Tx, me: Ctx, q: z.infer<typeof stockList>, l
 const SOURCES: Record<string, { table: string; module: string }> = {
   goods_receipt: { table: 'goods_receipts', module: 'goods_receipts' }, bill: { table: 'bills', module: 'bills' }, delivery_note: { table: 'delivery_notes', module: 'delivery_notes' }, invoice: { table: 'invoices', module: 'invoices' },
   stock_transfer: { table: 'stock_transfers', module: 'transfers' }, stock_count: { table: 'stock_counts', module: 'stock_counts' },
+  van_load: { table: 'van_loads', module: 'van_loading' }, van_settlement: { table: 'van_settlements', module: 'van_settlement' },
 };
 async function named<T extends { source_type: string; source_id: string }>(tx: Tx, rows: T[]) {
   const names = new Map<string, string>();
@@ -312,7 +315,7 @@ export class TransfersController {
     });
   }
 }
-async function checkLines(tx: Tx, lines: { item_id: string; batch_id?: string | null }[]) {
+export async function checkLines(tx: Tx, lines: { item_id: string; batch_id?: string | null }[]) {
   const items = new Map((await tx.items.findMany({ where: { id: { in: lines.map((l) => l.item_id) }, deleted_at: null } })).map((i) => [i.id, i]));
   const batches = new Map((await tx.batches.findMany({ where: { id: { in: lines.flatMap((l) => l.batch_id ?? []) } } })).map((b) => [b.id, b]));
   for (const [n, l] of lines.entries()) {

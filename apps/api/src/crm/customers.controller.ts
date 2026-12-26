@@ -4,7 +4,7 @@ import { Allow, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
-import { contains, visible } from '../common/scope.js';
+import { contains, visible, visibleCustomers } from '../common/scope.js';
 import { credits } from '../accounts/settle.js';
 import { Db, Prisma, type Tx } from '../db.js';
 
@@ -16,7 +16,7 @@ export const customerFields = z.strictObject({
   payment_terms_days: z.int().min(0).max(365).default(0), credit_limit: z.string().regex(/^\d{1,12}(\.\d{1,4})?$/, 'Enter an amount').default('0'),
   document_language: z.enum(['en', 'ar']).nullish(), notes: optionalText(2000), is_active: z.boolean().default(true),
   contacts: z.array(z.strictObject({ name: text(120), designation: optionalText(80), email, phone, whatsapp: phone, is_primary: z.boolean().default(false) })).max(20).default([]),
-  addresses: z.array(z.strictObject({ label: text(60), line1: text(300), city: optionalText(80), is_default: z.boolean().default(false) })).max(20).default([]),
+  addresses: z.array(z.strictObject({ label: text(60), line1: text(300), city: optionalText(80), latitude: z.number().min(-90).max(90).nullish(), longitude: z.number().min(-180).max(180).nullish(), is_default: z.boolean().default(false) })).max(20).default([]),
 });
 export type CustomerInput = z.infer<typeof customerFields>;
 
@@ -25,7 +25,7 @@ export async function saveCustomer(tx: Tx, me: Ctx, id: string | null, b: Custom
   if (data.salesman_id && !(await tx.users.findFirst({ where: { id: data.salesman_id, deleted_at: null } }))) throw new BadRequestException('Unknown salesman');
   let before = null;
   if (id) {
-    before = await tx.customers.findFirst({ where: { id, AND: visible(me) } });
+    before = await tx.customers.findFirst({ where: { id, AND: visibleCustomers(me) } });
     if (!before) throw new NotFoundException('Customer not found');
   }
   // Credit and prices are the manager's decision: people limited to their own customers cannot set them.
@@ -68,7 +68,7 @@ export class CustomersController {
   @Allow('customers', 'view') @Get()
   list(@Me() me: Ctx, @Query(new Zod(customerList)) q: z.infer<typeof customerList>) {
     const filter = (tx: Tx): Prisma.customersWhereInput => ({
-      AND: visible(me), is_active: q.active ? q.active === 'true' : undefined, group_id: q.group_id, salesman_id: q.salesman_id,
+      AND: visibleCustomers(me), is_active: q.active ? q.active === 'true' : undefined, group_id: q.group_id, salesman_id: q.salesman_id,
       ...(q.q && { OR: [{ name: contains(q.q) }, { name_ar: contains(q.q) }, { code: contains(q.q) }, { phone: contains(q.q) }, { email: contains(q.q) }] }),
       ...(q.owing && { invoices: { some: { status: 'posted', amount_paid: { lt: tx.invoices.fields.total } } } }),
     });
@@ -98,7 +98,7 @@ export class CustomersController {
   one(@Me() me: Ctx, @Param('id', Id) id: string) {
     return this.db.tenant(me.companyId, async (tx) => {
       const c = await tx.customers.findFirst({
-        where: { id, AND: visible(me) },
+        where: { id, AND: visibleCustomers(me) },
         include: { contacts: { orderBy: { created_at: 'asc' } }, addresses: { orderBy: { created_at: 'asc' } }, users: { select: { name: true } }, customer_groups: { select: { name: true } }, price_lists: { select: { name: true } } },
       });
       if (!c) throw new NotFoundException('Customer not found');
@@ -112,7 +112,7 @@ export class CustomersController {
   @Allow('invoices', 'view') @Get(':id/statement')
   statement(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(z.strictObject({ from: z.iso.date().optional(), to: z.iso.date().optional() }))) q: { from?: string; to?: string }) {
     return this.db.tenant(me.companyId, async (tx) => {
-      if (!(await tx.customers.findFirst({ where: { id, AND: visible(me) } }))) throw new NotFoundException('Customer not found');
+      if (!(await tx.customers.findFirst({ where: { id, AND: visibleCustomers(me) } }))) throw new NotFoundException('Customer not found');
       const from = q.from ?? '1900-01-01';
       const to = q.to ?? '2999-12-31';
       const rows = await tx.$queryRaw<{ date: Date; kind: string; number: string; debit: Prisma.Decimal; credit: Prisma.Decimal }[]>`
@@ -153,7 +153,7 @@ export class CustomersController {
   @Allow('customers', 'delete') @Delete(':id')
   remove(@Me() me: Ctx, @Param('id', Id) id: string) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const c = await tx.customers.findFirst({ where: { id, AND: visible(me) } });
+      const c = await tx.customers.findFirst({ where: { id, AND: visibleCustomers(me) } });
       if (!c) throw new NotFoundException('Customer not found');
       if (await customerUsed(tx, id)) throw new ConflictException('This customer has documents. Make them inactive instead.');
       await tx.customers.update({ where: { id }, data: { deleted_at: new Date() } });

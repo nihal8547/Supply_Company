@@ -1,0 +1,38 @@
+{
+  "expo": {
+    "name": "Webbea Driver",
+    "slug": "webbea-driver",
+    "scheme": "webbea-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "bundleIdentifier": "com.webbea.driver",
+      "buildNumber": "1",
+      "infoPlist": {
+        "NSCameraUsageDescription": "Webbea Driver uses the camera to scan barcodes and take photos of receipts.",
+        "NSPhotoLibraryUsageDescription": "Webbea Driver lets you attach photos of receipts.",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.webbea.driver",
+      "versionCode": 1,
+      "allowBackup": false,
+      "adaptiveIcon": { "foregroundImage": "./assets/icon-front.png", "backgroundColor": "#0f766e" },
+      "permissions": ["CAMERA", "POST_NOTIFICATIONS"],
+      "blockedPermissions": ["android.permission.ACCESS_BACKGROUND_LOCATION", "android.permission.RECORD_AUDIO"]
+    },
+    "plugins": [
+      ["expo-location", {
+        "locationWhenInUsePermission": "Your office sees where you are only while a trip runs.",
+        "locationAlwaysAndWhenInUsePermission": "Your office sees where you are only while a trip runs, also when the phone is locked.",
+        "isIosBackgroundLocationEnabled": true,
+        "isAndroidForegroundServiceEnabled": true
+      }],
+      "expo-secure-store",
+      "expo-sharing"
+    ]
+  }
+}

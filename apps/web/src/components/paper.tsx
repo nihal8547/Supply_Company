@@ -9,7 +9,7 @@ export interface Letterhead { name: string; address: string | null; phone: strin
 export interface Party { id: string; name: string; phone?: string | null; address?: string | null; tax_number?: string | null }
 export interface Event { id: string; created_at: string; user_name: string | null; summary: string }
 export interface Related { type: string; id: string; number: string; status: string }
-const PATHS: Record<string, string> = { enquiry: '/enquiries', quotation: '/quotations', sales_order: '/sales-orders', delivery_note: '/delivery-notes', invoice: '/invoices', purchase_order: '/purchase-orders', goods_receipt: '/goods-receipts', bill: '/bills', payment_received: '/payments-received', payment_made: '/payments-made', credit_note: '/credit-notes', supplier_credit: '/supplier-credits', expense: '/expenses', journal: '/journals', stock_transfer: '/transfers', stock_count: '/stock-counts' };
+const PATHS: Record<string, string> = { enquiry: '/enquiries', quotation: '/quotations', sales_order: '/sales-orders', delivery_note: '/delivery-notes', invoice: '/invoices', purchase_order: '/purchase-orders', goods_receipt: '/goods-receipts', bill: '/bills', payment_received: '/payments-received', payment_made: '/payments-made', credit_note: '/credit-notes', supplier_credit: '/supplier-credits', expense: '/expenses', journal: '/journals', stock_transfer: '/transfers', stock_count: '/stock-counts', van_load: '/van-loading', van_settlement: '/van-settlement', trip: '/trips' };
 /** Where a document of this type opens. */
 export const pathOf = (type: string, id: string) => (PATHS[type] ? `${PATHS[type]}/${id}` : null);
 

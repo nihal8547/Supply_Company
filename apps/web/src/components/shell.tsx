@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
+import { forget } from '@/lib/offline';
 import { useMe } from './me';
 import { cx, Dialog, Input, Sheet } from './ui';
 
@@ -12,16 +13,20 @@ const PLATFORM_ICONS: Record<string, LucideIcon> = { Companies: Building2, Plans
 const PLATFORM = { key: 'platform', name: 'Platform', items: ['Companies', 'Plans', 'Usage', 'Branding'].map((name) => ({ key: name, name, path: `/platform/${name.toLowerCase()}`, phase: 1 })) };
 
 /** Lists that the search box in the top bar can search. */
-const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'journals', 'chart_of_accounts', 'ageing_reports', 'sales_reports', 'inventory_reports'];
+const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'vehicles', 'van_loading', 'van_sales', 'van_settlement', 'routes', 'trips', 'van_reports', 'journals', 'chart_of_accounts', 'ageing_reports', 'sales_reports', 'inventory_reports'];
 /** Pages whose new record opens as a dialog instead of a page of its own. */
 const IN_DIALOG = new Set(['follow_ups', 'tasks']);
-const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'payments_received', 'credit_notes']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'payments_made', 'supplier_credits']], ['Accounts', ['expenses', 'journals']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];
-const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list', delivery_notes: 'Delivery note', suppliers: 'Supplier', purchase_orders: 'Purchase order', goods_receipts: 'Goods receipt', bills: 'Bill', transfers: 'Transfer', stock_counts: 'Stock count', payments_received: 'Payment received', credit_notes: 'Credit note', payments_made: 'Payment made', supplier_credits: 'Supplier credit', expenses: 'Expense', journals: 'Journal' };
+const QUICK: [string, string[]][] = [['Sales', ['customers', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'payments_received', 'credit_notes']], ['Purchases', ['suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'payments_made', 'supplier_credits']], ['Accounts', ['expenses', 'journals']], ['Inventory', ['items', 'transfers', 'stock_counts', 'price_lists']], ['Van & Fleet', ['van_sales', 'van_settlement', 'van_loading', 'trips', 'routes', 'vehicles']], ['CRM', ['enquiries', 'follow_ups', 'tasks']]];
+const ONE: Record<string, string> = { customers: 'Customer', quotations: 'Quotation', sales_orders: 'Sales order', invoices: 'Invoice', enquiries: 'Enquiry', follow_ups: 'Follow-up', tasks: 'Task', items: 'Item', price_lists: 'Price list', delivery_notes: 'Delivery note', suppliers: 'Supplier', purchase_orders: 'Purchase order', goods_receipts: 'Goods receipt', bills: 'Bill', transfers: 'Transfer', stock_counts: 'Stock count', payments_received: 'Payment received', credit_notes: 'Credit note', payments_made: 'Payment made', supplier_credits: 'Supplier credit', expenses: 'Expense', journals: 'Journal', van_sales: 'Van sale', van_settlement: 'Settlement', van_loading: 'Van load', trips: 'Trip', routes: 'Route', vehicles: 'Vehicle' };
+
+/** Pages that belong to a page of the sidebar but have their own address. */
+const PART_OF: Record<string, string> = { '/drivers': '/vehicles', '/vehicle-expenses': '/vehicles' };
 
 export function Shell({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const { t } = me;
-  const path = usePathname();
+  const address = usePathname();
+  const path = PART_OF[`/${address.split('/')[1]}`] ?? address;
   const router = useRouter();
   const groups = useMemo(() => (me.user.is_platform_admin ? [PLATFORM] : me.sidebar), [me]);
   const current = groups.find((g) => g.items.some((i) => path.startsWith(i.path)))?.key;
@@ -29,13 +34,13 @@ export function Shell({ children }: { children: React.ReactNode }) {
   /** What the bar at the bottom of a phone has opened: a group's pages, the whole menu or the list of new records. */
   const [sheet, setSheet] = useState<string | null>(null);
   const [finder, setFinder] = useState(false);
-  useEffect(() => { setOpen(current); setSheet(null); }, [current, path]);
+  useEffect(() => { setOpen(current); setSheet(null); }, [current, address]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setFinder(true); } };
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
-  const signOut = async () => { await api('POST', '/auth/logout').catch(() => {}); router.replace('/login'); };
+  const signOut = async () => { await api('POST', '/auth/logout').catch(() => {}); await forget(me.user.id); router.replace('/login'); };
 
   const [small, setSmall] = useState(false);
   useEffect(() => { setSmall(localStorage.getItem('sidebar') === 'small'); }, []);
@@ -43,7 +48,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const newPath = (key: string, path: string) => (IN_DIALOG.has(key) ? `${path}?new=1` : `${path}/new`);
   const quick = QUICK.map(([name, keys]) => [name, keys.flatMap((k) => me.pages.filter((p) => p.key === k && me.can(`${k}:create`)))] as const).filter(([, list]) => list.length);
   // Van salesmen and others without sales or stock get their own two groups instead.
-  const tabs = ['sales', 'inventory', 'van', 'crm', 'purchases', 'accounts', 'reports'].flatMap((k) => groups.filter((g) => g.key === k)).slice(0, 2);
+  const drives = me.can('van_sales:create') && !me.can('users:view');
+  const tabs = [...(drives ? ['van'] : []), 'sales', 'inventory', ...(drives ? [] : ['van']), 'crm', 'purchases', 'accounts', 'reports'].flatMap((k) => groups.filter((g) => g.key === k)).slice(0, 2);
   const itemClass = (on: boolean) => cx('flex items-center rounded-md', on ? 'bg-brand font-medium text-white' : 'hover:bg-line/70');
 
   return (
@@ -123,7 +129,8 @@ function TopSearch() {
   const me = useMe();
   const { t } = me;
   const router = useRouter();
-  const path = usePathname();
+  const address = usePathname();
+  const path = PART_OF[`/${address.split('/')[1]}`] ?? address;
   const lists = me.pages.filter((p) => SEARCHABLE.includes(p.key));
   const here = lists.find((p) => path === p.path || path.startsWith(`${p.path}/`));
   const [key, setKey] = useState(here?.key ?? lists[0]?.key);
@@ -140,7 +147,7 @@ function TopSearch() {
   const list = lists.find((p) => p.key === key);
   if (!list) return null;
   return (
-    <form role="search" className="flex h-8.5 w-full min-w-0 max-w-sm items-center rounded-md border border-control bg-white focus-within:border-brand focus-within:ring-3 focus-within:ring-brand/15" onSubmit={(e) => { e.preventDefault(); router.push(`${list.path}${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`); }}>
+    <form role="search" className="flex h-8.5 w-full min-w-0 max-w-sm items-center rounded-md border border-control bg-white focus-within:border-brand focus-within:ring-3 focus-within:ring-brand/15" onSubmit={(e) => { e.preventDefault(); router.push(`${here && here.key === list.key ? `/${address.split('/')[1]}` : list.path}${q.trim() ? `?q=${encodeURIComponent(q.trim())}` : ''}`); }}>
       <span className="relative flex h-full items-center gap-0.5 border-e border-line ps-2.5 pe-1.5 text-muted"><Search size={15} /><ChevronDown size={12} />
         <select aria-label="Search in" value={key} onChange={(e) => { setKey(e.target.value); input.current?.focus(); }} className="absolute inset-0 cursor-pointer opacity-0">{lists.map((p) => <option key={p.key} value={p.key}>{t(p.name)}</option>)}</select></span>
       <input ref={input} type="search" aria-label={`Search in ${list.name}`} placeholder={`${t('Search in')} ${t(list.name)} ( / )`} value={q} onChange={(e) => setQ(e.target.value)} className="h-full min-w-0 flex-1 bg-transparent px-2.5 outline-none placeholder:text-muted/80" />

@@ -7,13 +7,14 @@ import { audit } from '../common/audit.js';
 import { arrange, columns, optionalText, page, sorted } from '../common/http.js';
 import { history, letterhead, link, related } from '../common/links.js';
 import { nextNumber } from '../common/numbers.js';
-import { addDays, contains, day, hideCost, salesperson, today, visible } from '../common/scope.js';
-import { detach, settlements, standing, toConfirm } from '../accounts/settle.js';
+import { addDays, contains, day, hideCost, salesperson, today, visible, visibleCustomers } from '../common/scope.js';
+import { allocate, detach, settlements, standing, toConfirm, unused } from '../accounts/settle.js';
 import { creditPosition } from '../crm/customers.controller.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { base, issue, levels, undo, warehouseFor } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
 import { openDay, post, reverse, type Entry } from '../ledger/ledger.js';
+import { decideSettlement } from '../fleet/settlements.js';
 import { PurchaseOrders } from '../purchases/orders.js';
 import { priceLines, type LineInput, type Priced } from './pricing.js';
 
@@ -144,7 +145,7 @@ export class SalesDocuments {
 
   private async prepare(tx: Tx, me: Ctx, type: SalesDoc, b: DocInput, before?: Doc) {
     const s = await this.settings(tx);
-    const customer = await tx.customers.findFirst({ where: { id: b.customer_id, AND: visible(me) } });
+    const customer = await tx.customers.findFirst({ where: { id: b.customer_id, AND: visibleCustomers(me) } });
     if (!customer) throw new BadRequestException('Choose a customer');
     if (!customer.is_active) throw new BadRequestException(`${customer.name} is inactive`);
     const doc_date = b.doc_date ? day(b.doc_date) : type === 'invoice' ? await openDay(tx, s.today) : s.today;
@@ -213,7 +214,7 @@ export class SalesDocuments {
 
   /** Approve by rule, or send to a person. An invoice within the credit limit is posted at once. */
   submit(me: Ctx, type: SalesDoc, id: string) { return this.db.tenant(me.companyId, (tx) => this.submitIn(tx, me, type, id)); }
-  async submitIn(tx: Tx, me: Ctx, type: SalesDoc, id: string) {
+  async submitIn(tx: Tx, me: Ctx, type: SalesDoc, id: string, o: { /** A reason to ask a person. */ review?: string; /** Money taken together with this sale. */ paid?: Prisma.Decimal } = {}) {
     const d = SALES[type];
     const doc = await this.load(tx, me, type, id, true);
     if (doc.status !== 'draft') throw new ConflictException(`This ${d.name.toLowerCase()} was already submitted`);
@@ -229,12 +230,13 @@ export class SalesDocuments {
     const facts = {
       amount: doc.total.toString(), marginPercent: doc.margin_percent?.toString() ?? null, discountPercent: Prisma.Decimal.max(0, ...lines.map((l) => l.discount_percent)).toString(),
       partyId: customer.id, partyGroup: customer.group_id, createdByKind: doc.ai_generated ? ('agent' as const) : ('user' as const), createdBy: doc.created_by, creatorRoles: roles.map((r) => r.role_id),
-      overCreditLimit: exposure.gt(customer.credit_limit) && (type !== 'invoice' || !fromOrder), belowCost: lines.some((l) => l.line_total.lt(l.unit_cost.mul(l.quantity))), aiUnsure: false,
+      overCreditLimit: exposure.gt(customer.credit_limit) && (type !== 'invoice' || !fromOrder) && !o.paid?.gte(doc.total), belowCost: lines.some((l) => l.line_total.lt(l.unit_cost.mul(l.quantity))), aiUnsure: false,
     };
     const changed = type === 'invoice' ? await this.priceChanged(tx, doc) : false;
     const decision =
       type === 'invoice'
         ? facts.overCreditLimit ? { approve: false as const, approverId: null, ruleId: null, reason: 'Over the credit limit' }
+          : o.review ? { approve: false as const, approverId: null, ruleId: null, reason: o.review }
           : changed ? { approve: false as const, approverId: null, ruleId: null, reason: 'Prices differ from the approved document' }
           : !doc.quotation_id && !fromOrder && facts.belowCost ? { approve: false as const, approverId: null, ruleId: null, reason: 'Priced below cost' }
           : { approve: true as const, ruleId: null, reason: 'Within the credit limit' }
@@ -272,6 +274,13 @@ export class SalesDocuments {
       await post(tx, me, { date: doc.doc_date, memo: `Invoice ${doc.number}`, type, id: doc.id }, [
         { account: 'receivable', debit: doc.total, customer_id: doc.customer_id }, { account: 'sales', credit: doc.total.minus(doc.tax_total) }, { account: 'tax_payable', credit: doc.tax_total }, ...(await this.handOver(tx, me, doc)),
       ]);
+      // A van sale and the money taken with it share one reference: the money pays this invoice as soon as it counts.
+      if (doc.is_van_sale && doc.client_ref) {
+        const p = await tx.payments_received.findFirst({ where: { client_ref: doc.client_ref, customer_id: doc.customer_id, status: 'posted' } });
+        const source = p && { kind: 'payment' as const, id: p.id, number: p.number, party: p.customer_id, amount: p.amount, posted: true };
+        const free = source ? Prisma.Decimal.min(await unused(tx, 'customer', source), doc.total) : null;
+        if (source && free?.gt(0) && !(await tx.payment_allocations.count({ where: { payment_id: source.id } }))) await allocate(tx, me, 'customer', source, [{ id: doc.id, amount: free.toString() }]);
+      }
     }
     // Same transaction as the change itself: a message can be neither lost nor sent for something that was not saved.
     // An order that was changed is approved again, and that is a new event.
@@ -331,6 +340,10 @@ export class SalesDocuments {
         await audit(tx, me, approve ? 'approve' : 'reject', 'purchase_order', a.document_id, `${approve ? 'Approved' : 'Sent back'} purchase order ${number}${note ? `: ${note}` : ''}`);
         return { ok: true };
       }
+      if (a.document_type === 'van_settlement') {
+        await decideSettlement(tx, me, a.document_id, approve, note);
+        return { ok: true };
+      }
       if (!(a.document_type in SALES)) throw new NotFoundException('Approval not found');
       const type = a.document_type as SalesDoc;
       const d = SALES[type];
@@ -351,6 +364,11 @@ export class SalesDocuments {
       const waiting = await tx.approvals.findMany({ where: { status: 'pending', document_type: q.type }, orderBy: { created_at: 'asc' }, take: 1000, include: { users_approvals_company_id_approver_idTousers: { select: { name: true } } } });
       const docs = new Map<string, { doc: Doc; module: string; party: string }>();
       for (const type of new Set(waiting.map((a) => a.document_type))) {
+        if (type === 'van_settlement') {
+          if (!me.permissions.has('van_settlement:view')) continue;
+          for (const s of await tx.van_settlements.findMany({ where: { id: { in: waiting.filter((a) => a.document_type === type).map((a) => a.document_id) }, deleted_at: null, ...(me.ownRecordsOnly && { salesman_id: me.userId }), ...(q.q && { OR: [{ number: contains(q.q) }, { vehicles: { name: contains(q.q) } }] }) }, include: { vehicles: { select: { name: true } } } })) docs.set(s.id, { doc: s as unknown as Doc, module: 'van_settlement', party: s.vehicles.name });
+          continue;
+        }
         const purchase = type === 'purchase_order';
         const module = purchase ? 'purchase_orders' : SALES[type as SalesDoc]?.module;
         if (!module || !me.permissions.has(`${module}:view`)) continue;
@@ -364,6 +382,7 @@ export class SalesDocuments {
         if (!d) return [];
         let can = true;
         try { mayApprove(me, d.module, a); } catch { can = false; }
+        if (d.module === 'van_settlement' && (d.doc as { salesman_id?: string }).salesman_id === me.userId && !me.isOwner) can = false;
         if (q.mine && !can) return [];
         return [{
           id: a.id, type: a.document_type, module: d.module, document_id: d.doc.id, number: d.doc.number, party: d.party, amount: a.amount, margin_percent: d.doc.margin_percent ?? null,

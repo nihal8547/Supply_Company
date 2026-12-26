@@ -5,7 +5,7 @@ import { audit } from '../common/audit.js';
 import { columns, optionalText, page, sorted, text } from '../common/http.js';
 import { history, letterhead, link, related, settings } from '../common/links.js';
 import { nextNumber } from '../common/numbers.js';
-import { contains, day, hideCost, today, visible } from '../common/scope.js';
+import { contains, day, hideCost, today, visible, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { base, issue, receive, revalue, undo, value, warehouseFor } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
@@ -147,7 +147,7 @@ export class Credits {
     const x = SIDES[side];
     const l = LINES[side];
     const id = before?.id;
-    const party = await model(tx, x.parties).findFirst({ where: { id: b.party_id, deleted_at: null, ...(side === 'customer' && me.ownRecordsOnly && { salesman_id: me.userId }) } });
+    const party = await model(tx, x.parties).findFirst({ where: { id: b.party_id, deleted_at: null, ...(side === 'customer' && { AND: visibleCustomers(me) }) } });
     if (!party) throw new BadRequestException(`Choose a ${side}`);
     const s = await settings(tx);
     const doc_date = b.doc_date ? day(b.doc_date) : await openDay(tx, today(s.timezone));
@@ -174,41 +174,39 @@ export class Credits {
     };
     return { data, lines, doc };
   }
-  save(me: Ctx, side: Side, id: string | null, b: CreditInput) {
+  save(me: Ctx, side: Side, id: string | null, b: CreditInput) { return this.db.tenant(me.companyId, (tx) => this.saveIn(tx, me, side, id, b)); }
+  async saveIn(tx: Tx, me: Ctx, side: Side, id: string | null, b: CreditInput) {
     const x = SIDES[side];
     const l = LINES[side];
-    return this.db.tenant(me.companyId, async (tx) => {
-      const before = id ? await this.load(tx, me, side, id, true) : null;
-      if (before && before.status !== 'draft') throw new ConflictException('Only a draft can be changed. Void it instead.');
-      const { data, lines, doc } = await this.prepare(tx, me, side, b, before);
-      const c: Row = before
-        ? await model(tx, x.credits).update({ where: { id }, data })
-        : await model(tx, x.credits).create({ data: { ...data, company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, x.creditType) } });
-      await model(tx, l.items).deleteMany({ where: { [l.parent]: c.id } });
-      await model(tx, l.items).createMany({ data: lines.map((r, i) => ({ ...r, line_no: i + 1, company_id: me.companyId, [l.parent]: c.id })) });
-      if (!before && doc) await link(tx, me, l.docType, doc.id, x.creditType, c.id);
-      await audit(tx, me, before ? 'update' : 'create', x.creditType, c.id, `${before ? 'Changed' : 'Created'} ${x.creditName.toLowerCase()} ${c.number}`, { before, after: c });
-      return { id: c.id, number: c.number, total: c.total };
-    });
+    const before = id ? await this.load(tx, me, side, id, true) : null;
+    if (before && before.status !== 'draft') throw new ConflictException('Only a draft can be changed. Void it instead.');
+    const { data, lines, doc } = await this.prepare(tx, me, side, b, before);
+    const c: Row = before
+      ? await model(tx, x.credits).update({ where: { id }, data })
+      : await model(tx, x.credits).create({ data: { ...data, company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, x.creditType) } });
+    await model(tx, l.items).deleteMany({ where: { [l.parent]: c.id } });
+    await model(tx, l.items).createMany({ data: lines.map((r, i) => ({ ...r, line_no: i + 1, company_id: me.companyId, [l.parent]: c.id })) });
+    if (!before && doc) await link(tx, me, l.docType, doc.id, x.creditType, c.id);
+    await audit(tx, me, before ? 'update' : 'create', x.creditType, c.id, `${before ? 'Changed' : 'Created'} ${x.creditName.toLowerCase()} ${c.number}`, { before, after: c });
+    return { id: c.id, number: c.number, total: c.total };
   }
 
   /** Posts the credit, moves the goods and uses it for the document it came from. */
-  post(me: Ctx, side: Side, id: string) {
+  post(me: Ctx, side: Side, id: string) { return this.db.tenant(me.companyId, (tx) => this.postIn(tx, me, side, id)); }
+  async postIn(tx: Tx, me: Ctx, side: Side, id: string) {
     const x = SIDES[side];
-    return this.db.tenant(me.companyId, async (tx) => {
-      const c = await this.load(tx, me, side, id, true);
-      if (c.status !== 'draft') throw new ConflictException(`This ${x.creditName.toLowerCase()} is ${c.status}`);
-      if (me.approveLimit !== null && c.total.gt(me.approveLimit)) throw new ForbiddenException(`You can approve up to ${me.approveLimit}`);
-      await lockParty(tx, side, c[x.party]);
-      const entries = side === 'customer' ? await this.take(tx, me, c) : await this.give(tx, me, c);
-      await post(tx, me, { date: c.doc_date, memo: `${x.creditName} ${c.number}`, type: x.creditType, id }, [{ account: x.account, credit: c.total.mul(x.sign), [x.party]: c[x.party] }, ...entries]);
-      const done: Row = await model(tx, x.credits).update({ where: { id }, data: { status: 'posted' } });
-      const doc = c[x.doc] ? await model(tx, x.docs).findUniqueOrThrow({ where: { id: c[x.doc] } }) : null;
-      const share = doc ? D.min(doc.total.minus(doc.amount_paid), c.total) : new D(0);
-      if (doc && doc.status === 'posted' && share.gt(0)) await allocate(tx, me, side, this.source(side, done), [{ id: doc.id, amount: share.toString() }]);
-      await audit(tx, me, 'post', x.creditType, id, `Posted ${x.creditName.toLowerCase()} ${c.number}`);
-      return { ok: true };
-    });
+    const c = await this.load(tx, me, side, id, true);
+    if (c.status !== 'draft') throw new ConflictException(`This ${x.creditName.toLowerCase()} is ${c.status}`);
+    if (me.approveLimit !== null && c.total.gt(me.approveLimit)) throw new ForbiddenException(`You can approve up to ${me.approveLimit}`);
+    await lockParty(tx, side, c[x.party]);
+    const entries = side === 'customer' ? await this.take(tx, me, c) : await this.give(tx, me, c);
+    await post(tx, me, { date: c.doc_date, memo: `${x.creditName} ${c.number}`, type: x.creditType, id }, [{ account: x.account, credit: c.total.mul(x.sign), [x.party]: c[x.party] }, ...entries]);
+    const done: Row = await model(tx, x.credits).update({ where: { id }, data: { status: 'posted' } });
+    const doc = c[x.doc] ? await model(tx, x.docs).findUniqueOrThrow({ where: { id: c[x.doc] } }) : null;
+    const share = doc ? D.min(doc.total.minus(doc.amount_paid), c.total) : new D(0);
+    if (doc && doc.status === 'posted' && share.gt(0)) await allocate(tx, me, side, this.source(side, done), [{ id: doc.id, amount: share.toString() }]);
+    await audit(tx, me, 'post', x.creditType, id, `Posted ${x.creditName.toLowerCase()} ${c.number}`);
+    return { ok: true };
   }
 
   /** Goods that come back from a customer enter stock at the cost they left with. */

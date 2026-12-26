@@ -19,6 +19,14 @@ import { AccessGuard } from './auth/guard.js';
 import { SessionService } from './auth/sessions.js';
 import { CustomersController } from './crm/customers.controller.js';
 import { DashboardController, EnquiriesController, FollowUpsController, TasksController } from './crm/crm.controller.js';
+import { VanLoadsController } from './fleet/loading.controller.js';
+import { RoutesController } from './fleet/routes.controller.js';
+import { VanSettlementsController } from './fleet/settlements.controller.js';
+import { LiveTrackingController, TripsController } from './fleet/trips.controller.js';
+import { VanReportsController } from './fleet/van-reports.controller.js';
+import { VanSalesController } from './fleet/van-sales.controller.js';
+import { VanSales } from './fleet/van-sales.js';
+import { DriversController, VehicleExpensesController, VehiclesController } from './fleet/vehicles.controller.js';
 import { ItemsController, PriceListsController } from './items/items.controller.js';
 import { ImportsController } from './items/imports.controller.js';
 import { SalesDocuments } from './sales/documents.js';
@@ -56,8 +64,9 @@ class HealthController {
   controllers: [HealthController, AuthController, PlatformController, CompanyController, ModulesController, UsersController, ApprovalsController,
     ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
+    VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController],
-  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, VanSales, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 

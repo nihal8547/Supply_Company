@@ -1,5 +1,5 @@
 'use client';
-import { Plus, Trash2 } from 'lucide-react';
+import { MapPin, Plus, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -8,10 +8,11 @@ import type { Customer, Named } from '@/lib/types';
 import { QuickName } from './items';
 import { useMe } from './me';
 import { FormPage } from './records';
+import { place } from './sales/deliveries';
 import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, Field, Input, Loading, Menu, RecordHeader, Section, Select, Table, Tabs, Td, Textarea, useAction, useLoad, words, linkButton, FormFoot } from './ui';
 
 interface Contact { name: string; designation: string | null; email: string | null; phone: string | null; whatsapp: string | null; is_primary: boolean }
-interface Address { label: string; line1: string; city: string | null; is_default: boolean }
+interface Address { label: string; line1: string; city: string | null; latitude: string | number | null; longitude: string | number | null; is_default: boolean }
 interface Full extends Customer { contacts: Contact[]; addresses: Address[]; group: string | null; price_list: string | null; credit: { net: string; ordered: string; overdue: string; left: string | null } }
 interface Statement { opening: string; closing: string; lines: { date: string; kind: string; number: string; debit: string; credit: string; balance: string }[] }
 
@@ -80,7 +81,9 @@ function Form({ id, c, options, reload }: { id: string | null; c: Full | null; o
   const router = useRouter();
   const [v, setV] = useState<Draft>(c ? { ...EMPTY, ...Object.fromEntries(Object.entries(EMPTY).map(([k, d]) => { const x = (c as unknown as Record<string, unknown>)[k]; return [k, x == null ? d : typeof d === 'boolean' ? x : String(x)]; })) } : EMPTY);
   const [contacts, setContacts] = useState<Contact[]>((c?.contacts ?? []).map(({ name, designation, email, phone, whatsapp, is_primary }) => ({ name, designation, email, phone, whatsapp, is_primary })));
-  const [addresses, setAddresses] = useState<Address[]>((c?.addresses ?? []).map(({ label, line1, city, is_default }) => ({ label, line1, city, is_default })));
+  const [addresses, setAddresses] = useState<Address[]>((c?.addresses ?? []).map(({ label, line1, city, latitude, longitude, is_default }) => ({ label, line1, city, latitude, longitude, is_default })));
+  /** The place of each address on the map as it is typed: "25.28, 51.53". */
+  const [places, setPlaces] = useState<string[]>(() => (c?.addresses ?? []).map((a) => (a.latitude != null && a.longitude != null ? `${Number(a.latitude)}, ${Number(a.longitude)}` : '')));
   const [group, setGroup] = useState(false);
   const { run, busy, error, fields } = useAction();
   const set = (x: Partial<Draft>) => setV((o) => ({ ...o, ...x }));
@@ -92,7 +95,8 @@ function Form({ id, c, options, reload }: { id: string | null; c: Full | null; o
     <FormPage title={id ? `Edit ${c!.name}` : 'New customer'} back={id ? `/customers/${id}` : '/customers'}>
       <form className="form-body space-y-8" onSubmit={(e) => { e.preventDefault(); void run(async () => {
         const none = (s: string) => s || null;
-        const r = await api<{ id: string }>(id ? 'PATCH' : 'POST', id ? `/customers/${id}` : '/customers', { ...v, code: v.code || undefined, group_id: none(v.group_id), price_list_id: none(v.price_list_id), salesman_id: none(v.salesman_id), branch_id: none(v.branch_id), document_language: none(v.document_language), payment_terms_days: Number(v.payment_terms_days || 0), credit_limit: v.credit_limit || '0', contacts, addresses });
+        const located = addresses.map((a, i) => { const m = /^\s*(-?\d{1,2}(?:\.\d+)?)\s*[, ]\s*(-?\d{1,3}(?:\.\d+)?)\s*$/.exec(places[i] ?? ''); if (places[i]?.trim() && !m) throw new Error(`${a.label || 'Address'}: write the map location like 25.2854, 51.5310`); return { ...a, latitude: m ? Number(m[1]) : null, longitude: m ? Number(m[2]) : null }; });
+        const r = await api<{ id: string }>(id ? 'PATCH' : 'POST', id ? `/customers/${id}` : '/customers', { ...v, code: v.code || undefined, group_id: none(v.group_id), price_list_id: none(v.price_list_id), salesman_id: none(v.salesman_id), branch_id: none(v.branch_id), document_language: none(v.document_language), payment_terms_days: Number(v.payment_terms_days || 0), credit_limit: v.credit_limit || '0', contacts, addresses: located });
         router.push(`/customers/${r.id}`);
       }); }}>
         <div className="grid gap-x-10 gap-y-4 lg:grid-cols-2">{f('name', t('Name'), { required: true })}{f('name_ar', 'Name in Arabic', { rtl: true })}{f('phone', t('Phone'), { type: 'tel', ltr: true })}{f('whatsapp', 'WhatsApp', { type: 'tel', ltr: true, hint: 'Quotations and invoices will be sent here.' })}{f('email', t('Email'), { type: 'email', ltr: true })}{f('code', 'Code', { hint: id ? undefined : 'Leave empty to number it automatically.' })}{f('cr_number', 'CR number')}{f('tax_number', 'Tax number')}</div>
@@ -102,8 +106,8 @@ function Form({ id, c, options, reload }: { id: string | null; c: Full | null; o
           {pick('salesman_id', 'Salesperson', options.salesmen)}{options.branches.length > 1 && pick('branch_id', 'Branch', options.branches, 'All branches')}
         </div></fieldset>}
         <fieldset className="space-y-3"><legend className="mb-3 text-base font-semibold">Addresses</legend>
-          {addresses.map((a, i) => <div key={i} className="stack grid items-end gap-3 sm:grid-cols-[8rem_1fr_9rem_auto]">{cell('Label', a.label, (x) => edit(addresses, setAddresses, i, { label: x }), true)}{cell('Address', a.line1, (x) => edit(addresses, setAddresses, i, { line1: x }), true)}{cell('City', a.city, (x) => edit(addresses, setAddresses, i, { city: x }))}<div className="flex h-9 items-center gap-2"><Checkbox label="Default" checked={a.is_default} onChange={() => setAddresses(addresses.map((o, k) => ({ ...o, is_default: k === i })))} /><Button variant="quiet" aria-label="Remove address" onClick={() => setAddresses(addresses.filter((_, k) => k !== i))}><Trash2 size={16} /></Button></div></div>)}
-          <Button onClick={() => setAddresses([...addresses, { label: addresses.length ? '' : 'Main', line1: '', city: '', is_default: !addresses.length }])}><Plus size={16} />Add address</Button>
+          {addresses.map((a, i) => <div key={i} className="stack grid items-end gap-3 sm:grid-cols-[7rem_1fr_7rem_11rem_auto]">{cell('Label', a.label, (x) => edit(addresses, setAddresses, i, { label: x }), true)}{cell('Address', a.line1, (x) => edit(addresses, setAddresses, i, { line1: x }), true)}{cell('City', a.city, (x) => edit(addresses, setAddresses, i, { city: x }))}<Field label="Map location">{(p) => <div className="flex gap-1"><Input {...p} placeholder="25.2854, 51.5310" value={places[i] ?? ''} onChange={(e) => setPlaces(addresses.map((_, k) => (k === i ? e.target.value : places[k] ?? '')))} /><Button className="px-2" aria-label="Use where I am now" title="Use where I am now" onClick={() => void run(async () => { const w = await place(); if (!w) throw new Error('This device does not give its location'); setPlaces((x) => addresses.map((_, k) => (k === i ? `${w.coords.latitude.toFixed(6)}, ${w.coords.longitude.toFixed(6)}` : x[k] ?? ''))); })}><MapPin size={15} /></Button></div>}</Field><div className="flex h-9 items-center gap-2"><Checkbox label="Default" checked={a.is_default} onChange={() => setAddresses(addresses.map((o, k) => ({ ...o, is_default: k === i })))} /><Button variant="quiet" aria-label="Remove address" onClick={() => { setAddresses(addresses.filter((_, k) => k !== i)); setPlaces(places.filter((_, k) => k !== i)); }}><Trash2 size={16} /></Button></div></div>)}
+          <Button onClick={() => setAddresses([...addresses, { label: addresses.length ? '' : 'Main', line1: '', city: '', latitude: null, longitude: null, is_default: !addresses.length }])}><Plus size={16} />Add address</Button>
         </fieldset>
         <fieldset className="space-y-3"><legend className="mb-3 text-base font-semibold">Contacts</legend>
           {contacts.map((x, i) => <div key={i} className="stack grid items-end gap-3 sm:grid-cols-[1fr_8rem_9rem_1fr_auto]">{cell('Name', x.name, (y) => edit(contacts, setContacts, i, { name: y }), true)}{cell('Role', x.designation, (y) => edit(contacts, setContacts, i, { designation: y }))}{cell('Phone', x.phone, (y) => edit(contacts, setContacts, i, { phone: y }), false, fields[`contacts.${i}.phone`])}{cell('Email', x.email, (y) => edit(contacts, setContacts, i, { email: y }), false, fields[`contacts.${i}.email`])}<Button variant="quiet" aria-label="Remove contact" onClick={() => setContacts(contacts.filter((_, k) => k !== i))}><Trash2 size={16} /></Button></div>)}

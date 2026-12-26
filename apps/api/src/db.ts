@@ -18,11 +18,19 @@ export class Db implements OnModuleDestroy {
   });
 
   /** One company's data. */
-  tenant<T>(companyId: string, fn: (tx: Tx) => Promise<T>, timeout?: number): Promise<T> {
-    return this.client.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.company_id', ${companyId}, true), set_config('app.platform', '', true)`;
-      return fn(tx);
-    }, timeout ? { timeout } : undefined);
+  async tenant<T>(companyId: string, fn: (tx: Tx) => Promise<T>, timeout?: number): Promise<T> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await this.client.$transaction(async (tx) => {
+          await tx.$executeRaw`SELECT set_config('app.company_id', ${companyId}, true), set_config('app.platform', '', true)`;
+          return fn(tx);
+        }, timeout ? { timeout } : undefined);
+      } catch (e) {
+        // Two changes waited for each other and PostgreSQL stopped one. Nothing of it was saved, so it can simply run again.
+        if (attempt >= 4 || !/deadlock detected|40P01|P2034/.test(`${(e as { code?: string }).code} ${(e as Error).message} ${JSON.stringify((e as { meta?: unknown }).meta ?? '')}`)) throw e;
+        await new Promise((r) => setTimeout(r, 20 * attempt + Math.random() * 60));
+      }
+    }
   }
 
   /** Login, sessions and platform administration: companies, users, plans and usage. Business tables stay closed. */

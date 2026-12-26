@@ -7,7 +7,7 @@ import { Zod } from '../common/http.js';
 import { model, SIDES, type Side } from '../accounts/settle.js';
 import { sheet } from '../items/import-columns.js';
 import { XLSX } from '../items/imports.controller.js';
-import { inBranch, visible } from '../common/scope.js';
+import { inBranch, visible, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { stockRows } from '../inventory/stock.controller.js';
 
@@ -21,7 +21,7 @@ const KINDS: Record<string, (tx: Tx, me: Ctx) => Promise<Rows>> = {
       sku: i.sku, name: i.name, name_ar: i.name_ar, category: i.categories?.name, unit: i.units.name, selling_price: i.selling_price, ...(me.canSeeCost && { purchase_price: i.purchase_price }), barcode: i.item_barcodes[0]?.barcode, track_expiry: i.track_expiry ? 'yes' : 'no', reorder_level: i.reorder_level, active: i.is_active ? 'yes' : 'no',
     })),
   customers: async (tx, me) =>
-    (await tx.customers.findMany({ where: { AND: visible(me) }, orderBy: { name: 'asc' }, take: LIMIT, include: { addresses: { where: { is_default: true }, take: 1 } } })).map((c) => ({
+    (await tx.customers.findMany({ where: { AND: visibleCustomers(me) }, orderBy: { name: 'asc' }, take: LIMIT, include: { addresses: { where: { is_default: true }, take: 1 } } })).map((c) => ({
       code: c.code, name: c.name, name_ar: c.name_ar, phone: c.phone, whatsapp: c.whatsapp, email: c.email, cr_number: c.cr_number, tax_number: c.tax_number, payment_terms_days: c.payment_terms_days, credit_limit: c.credit_limit, address: c.addresses[0]?.line1, city: c.addresses[0]?.city,
     })),
   enquiries: async (tx, me) =>

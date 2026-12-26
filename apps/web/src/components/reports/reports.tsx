@@ -178,3 +178,35 @@ export function InventoryReportsPage() {
     {data && <Pages list={list} total={data.total} />}
   </>;
 }
+
+// Vans and vehicles
+type VanRow = Record<string, string | number | null> & { id: string | null };
+const VAN: Record<string, { label: string; columns: SortKey[]; note?: string }> = {
+  van: { label: 'By van', columns: [['name', 'Van'], ['sales', 'Sales'], ['sold', 'Sold'], ['returned', 'Returned'], ['net', 'Net sales'], ['collected', 'Money collected']], note: ', sales without tax' },
+  salesman: { label: 'By salesperson', columns: [['name', 'Salesperson'], ['sales', 'Sales'], ['sold', 'Sold'], ['returned', 'Returned'], ['net', 'Net sales'], ['collected', 'Money collected']], note: ', sales without tax' },
+  route: { label: 'By route', columns: [['name', 'Route'], ['sales', 'Sales'], ['sold', 'Sold'], ['returned', 'Returned'], ['net', 'Net sales'], ['collected', 'Money collected']], note: ', sales without tax' },
+  settlements: { label: 'Settlement differences', columns: [['number', 'Settlement'], ['date', 'Date'], ['van', 'Van'], ['salesman', 'Salesperson'], ['expected_cash', 'Cash in the books'], ['counted_cash', 'Cash counted'], ['cash_difference', 'Cash difference'], ['stock_difference', 'Stock difference']] },
+  costs: { label: 'Vehicle costs', columns: [['van', 'Vehicle'], ['fuel', 'Fuel'], ['service', 'Service'], ['fines', 'Fines'], ['other', 'Other'], ['total', 'Total'], ['litres', 'Litres'], ['km', 'Kilometres'], ['cost_per_km', 'Cost per km']] },
+};
+const PLAIN = ['sales', 'litres', 'km'];
+export function VanReportsPage() {
+  const { t, money, date, can, can_see_cost } = useMe();
+  const between = useBetween();
+  const list = useList(['from', 'to', 'report']);
+  const report = VAN[list.value('report')] ? list.value('report') : 'van';
+  const { columns, label, note = '' } = VAN[report]!;
+  const cols = columns.filter(([k]) => k !== 'stock_difference' || can_see_cost);
+  const path = `/van-reports${query({ report, from: list.value('from'), to: list.value('to'), q: list.q, sort: list.sort })}`;
+  const { data, error } = useLoad<{ report: string; from: string; to: string; total: number; rows: VanRow[]; totals: Record<string, string> }>(`${path}&page=${list.page}`);
+  const show = (k: string, v: string | number | null | undefined) => (v == null ? '–' : k === 'date' ? date(String(v)) : PLAIN.includes(k) ? Number(v).toLocaleString('en', { maximumFractionDigits: 3 }) : ['name', 'number', 'van', 'salesman'].includes(k) ? v : k === 'cost_per_km' ? Number(v).toFixed(3) : money(v));
+  const to = (r: VanRow) => (!r.id ? null : report === 'settlements' && can('van_settlement:view') ? `/van-settlement/${r.id}` : (report === 'van' || report === 'costs') && can('vehicles:view') ? `/vehicles/${r.id}` : report === 'route' && can('routes:view') ? `/routes/${r.id}` : report === 'salesman' && can('sales_performance:view') ? `/sales-performance/${r.id}` : null);
+  return <>
+    <PageHeader title={t('Van & Fleet Reports')}><Period list={list} year={false} /><FilterButton list={list} filters={DATES} sorts={cols} /><ReportTools module="van_reports" path={path} /></PageHeader>
+    <div className="overflow-x-auto whitespace-nowrap print:hidden"><Tabs value={report} onChange={(k) => list.go({ report: k === 'van' ? '' : k, sort: '', q: '' })} tabs={Object.entries(VAN).map(([k, v]) => [k, v.label])} /></div>
+    <FilterChips list={list} filters={DATES} className="px-5 py-3 print:hidden" />
+    {!data || data.report !== report ? <Loading error={error} /> : <Sheet page={list.page} total={data.total} title={`Vans: ${label.toLowerCase()}`} period={`${between(data)}${note}`}>{!data.rows.length ? <Empty title="Nothing in this period" /> : <Table sort={sorting(list)} head={cols.map(([k, l]): SortKey => [l, k])}>
+      <tr className="bg-side font-semibold">{cols.map(([k], i) => <Td key={k} className="tabular-nums">{i === 0 ? 'Total' : data.totals[k] !== undefined ? show(k, data.totals[k]) : ''}</Td>)}</tr>
+      {data.rows.map((r, n) => <tr key={r.id ?? n}>{cols.map(([k], i) => { const href = to(r); return <Td key={k} className={cx(i ? 'tabular-nums' : 'font-medium', k.endsWith('difference') && Number(r[k]) < 0 && 'text-red-700')}>{!i && href ? <Link className={link} href={href}>{show(k, r[k])}</Link> : show(k, r[k])}</Td>; })}</tr>)}</Table>}</Sheet>}
+    {data && <Pages list={list} total={data.total} />}
+  </>;
+}

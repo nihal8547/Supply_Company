@@ -178,6 +178,7 @@ export class DeliveryNotes {
         if (p) await tx.attachments.create({ data: { company_id: me.companyId, created_by: me.userId, entity_type: 'delivery_note', entity_id: id, file_name: name, mime_type: p.mime, size_bytes: p.content.length, storage_key: `db:${randomUUID()}`, content: new Uint8Array(p.content) } });
       }
       await tx.delivery_notes.update({ where: { id }, data: { status: 'delivered', delivered_at: new Date(), received_by: b.received_by, latitude: b.latitude, longitude: b.longitude } });
+      await tx.trip_stops.updateMany({ where: { delivery_note_id: id, status: { in: ['pending', 'arrived'] }, trips: { status: { in: ['planned', 'in_progress'] } } }, data: { status: 'done', done_at: new Date() } });
       await tx.outbox_events.create({ data: { company_id: me.companyId, created_by: me.userId, event_type: 'delivery_note.delivered', payload: { id, number: n.number }, idempotency_key: `delivery_note:${id}:delivered` } });
       await audit(tx, me, 'deliver', 'delivery_note', id, `Delivery note ${n.number} signed by ${b.received_by}`);
       return { ok: true, ...(me.modules.has('invoices') ? await this.autoInvoice(tx, me, id) : { invoice: null, invoice_problem: null }) };
@@ -229,6 +230,7 @@ export class DeliveryNotes {
       const inv = await tx.invoices.findFirst({ where: { delivery_note_id: id, status: { not: 'void' }, deleted_at: null }, select: { number: true } });
       if (inv) throw new ConflictException(`Void invoice ${inv.number} first`);
       await undo(tx, me, 'delivery_note', id, 'Void delivery');
+      await tx.trip_stops.updateMany({ where: { delivery_note_id: id, status: { in: ['pending', 'arrived'] } }, data: { status: 'failed', notes: 'The delivery note was voided' } });
       await reverse(tx, me, 'delivery_note', id, n.doc_date, `Void delivery note ${n.number}`);
       await tx.$executeRaw`UPDATE sales_order_items o SET delivered_quantity = o.delivered_quantity - d.q FROM (SELECT sales_order_item_id, sum(quantity) q FROM delivery_note_items WHERE delivery_note_id = ${id}::uuid GROUP BY 1) d WHERE o.id = d.sales_order_item_id`;
       await tx.delivery_notes.update({ where: { id }, data: { status: 'void', void_reason: reason } });
@@ -242,6 +244,7 @@ export class DeliveryNotes {
       const n = await this.load(tx, me, id, true);
       if (n.status !== 'draft') throw new ConflictException('Only a draft can be deleted. Void it instead.');
       await tx.delivery_notes.update({ where: { id }, data: { deleted_at: new Date() } });
+      await tx.trip_stops.updateMany({ where: { delivery_note_id: id, status: { in: ['pending', 'arrived'] } }, data: { status: 'failed', notes: 'The delivery note was deleted' } });
       await audit(tx, me, 'delete', 'delivery_note', id, `Deleted draft delivery note ${n.number}`);
       return { ok: true };
     });

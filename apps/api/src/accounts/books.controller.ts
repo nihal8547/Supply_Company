@@ -27,6 +27,41 @@ const expenseInput = z.strictObject({
 });
 const expenseQuery = page.extend({ status: z.enum(['posted', 'void']).optional(), account_id: z.uuid().optional(), bank_account_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 
+/** Fuel and service costs keep their litres and odometer on the vehicle, so they change there. */
+async function notOfVehicle(tx: Tx, id: string) {
+  if (await tx.vehicle_expenses.count({ where: { expense_id: id, deleted_at: null } })) throw new ConflictException('This expense comes from a vehicle. Change it in Vehicles & Drivers.');
+}
+/** Saves an expense and posts it. A changed one takes back its old entry and posts a new one. */
+export async function postExpense(tx: Tx, me: Ctx, id: string | null, b: Omit<z.infer<typeof expenseInput>, 'receipt'> & { vehicle_id?: string }) {
+  const before = id ? await tx.expenses.findUniqueOrThrow({ where: { id } }) : null;
+  if (before && before.status !== 'posted') throw new ConflictException(`This expense is ${before.status}`);
+  const s = await settings(tx);
+  if ([b.amount, b.tax_amount].some((v) => new D(v).decimalPlaces() > s.decimals)) throw new BadRequestException(`At most ${s.decimals} decimals`);
+  if (new D(b.tax_amount).gte(b.amount)) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'tax_amount', message: 'The tax is part of the amount, so it must be less' }] });
+  const account = await plainAccount(tx, b.account_id);
+  const paid = await tx.bank_accounts.findFirst({ where: { id: b.bank_account_id, deleted_at: null, is_active: true } });
+  if (!paid) throw new BadRequestException('Choose how it was paid');
+  if (b.supplier_id && !(await tx.suppliers.count({ where: { id: b.supplier_id, deleted_at: null } }))) throw new BadRequestException('Choose a supplier');
+  const expense_date = b.expense_date ? day(b.expense_date) : await openDay(tx, today(s.timezone));
+  const data = { ...b, supplier_id: b.supplier_id ?? null, expense_date };
+  const e = before ? await tx.expenses.update({ where: { id: before.id }, data }) : await tx.expenses.create({ data: { ...data, company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, 'expense') } });
+  const same = before && before.amount.eq(e.amount) && before.tax_amount.eq(e.tax_amount) && before.account_id === e.account_id && before.bank_account_id === e.bank_account_id && +before.expense_date === +e.expense_date;
+  if (!same) {
+    if (before) { await notReconciled(tx, 'expense', e.id); await reverse(tx, me, 'expense', e.id, before.expense_date, `Change expense ${e.number}`); }
+    await post(tx, me, { date: expense_date, memo: `Expense ${e.number}: ${e.description}`.slice(0, 300), type: 'expense', id: e.id }, [{ account: account.id, debit: e.amount.minus(e.tax_amount), description: e.description }, { account: 'tax_payable', debit: e.tax_amount }, { account: paid.account_id, credit: e.amount }]);
+  }
+  await audit(tx, me, before ? 'update' : 'create', 'expense', e.id, `${before ? 'Changed' : 'Recorded'} expense ${e.number}`, { before, after: e });
+  return e;
+}
+export async function voidExpense(tx: Tx, me: Ctx, id: string, reason: string) {
+  const e = await tx.expenses.findUniqueOrThrow({ where: { id } });
+  if (e.status !== 'posted') throw new ConflictException('This expense is already void');
+  await notReconciled(tx, 'expense', id);
+  await tx.expenses.update({ where: { id }, data: { status: 'void', void_reason: reason } });
+  await reverse(tx, me, 'expense', id, e.expense_date, `Void expense ${e.number}`);
+  await audit(tx, me, 'void', 'expense', id, `Voided expense ${e.number}: ${reason}`);
+}
+
 /** Money the company spent. The amount includes tax. */
 @Controller('expenses')
 export class ExpensesController {
@@ -75,38 +110,19 @@ export class ExpensesController {
   @Allow('expenses', 'edit') @Patch(':id') edit(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(expenseInput)) b: z.infer<typeof expenseInput>) { return this.save(me, id, b); }
   private save(me: Ctx, id: string | null, { receipt, ...b }: z.infer<typeof expenseInput>) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const before = id ? await this.load(tx, me, id, true) : null;
-      if (before && before.status !== 'posted') throw new ConflictException(`This expense is ${before.status}`);
-      const s = await settings(tx);
-      if ([b.amount, b.tax_amount].some((v) => new D(v).decimalPlaces() > s.decimals)) throw new BadRequestException(`At most ${s.decimals} decimals`);
-      if (new D(b.tax_amount).gte(b.amount)) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'tax_amount', message: 'The tax is part of the amount, so it must be less' }] });
-      const account = await plainAccount(tx, b.account_id);
-      const paid = await tx.bank_accounts.findFirst({ where: { id: b.bank_account_id, deleted_at: null, is_active: true } });
-      if (!paid) throw new BadRequestException('Choose how it was paid');
-      if (b.supplier_id && !(await tx.suppliers.count({ where: { id: b.supplier_id, deleted_at: null } }))) throw new BadRequestException('Choose a supplier');
-      const expense_date = b.expense_date ? day(b.expense_date) : await openDay(tx, today(s.timezone));
-      const data = { ...b, supplier_id: b.supplier_id ?? null, expense_date };
-      const e = before ? await tx.expenses.update({ where: { id: before.id }, data }) : await tx.expenses.create({ data: { ...data, company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, 'expense') } });
+      if (id) { await this.load(tx, me, id, true); await notOfVehicle(tx, id); }
+      const e = await postExpense(tx, me, id, b);
       if (receipt !== undefined) await tx.attachments.updateMany({ where: this.photo(e.id), data: { deleted_at: new Date(), content: null } });
       if (receipt) await tx.attachments.create({ data: { company_id: me.companyId, created_by: me.userId, entity_type: 'expense', entity_id: e.id, file_name: 'receipt', mime_type: receipt.mime, size_bytes: receipt.content.length, storage_key: `db:${randomUUID()}`, content: new Uint8Array(receipt.content) } });
-      const same = before && before.amount.eq(e.amount) && before.tax_amount.eq(e.tax_amount) && before.account_id === e.account_id && before.bank_account_id === e.bank_account_id && +before.expense_date === +e.expense_date;
-      if (!same) {
-        if (before) { await notReconciled(tx, 'expense', e.id); await reverse(tx, me, 'expense', e.id, before.expense_date, `Change expense ${e.number}`); }
-        await post(tx, me, { date: expense_date, memo: `Expense ${e.number}: ${e.description}`.slice(0, 300), type: 'expense', id: e.id }, [{ account: account.id, debit: e.amount.minus(e.tax_amount), description: e.description }, { account: 'tax_payable', debit: e.tax_amount }, { account: paid.account_id, credit: e.amount }]);
-      }
-      await audit(tx, me, before ? 'update' : 'create', 'expense', e.id, `${before ? 'Changed' : 'Recorded'} expense ${e.number}`, { before, after: e });
       return { id: e.id, number: e.number };
     });
   }
   @Allow('expenses', 'delete') @Post(':id/void') @HttpCode(200)
   void(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(reason)) b: { reason: string }) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const e = await this.load(tx, me, id, true);
-      if (e.status !== 'posted') throw new ConflictException('This expense is already void');
-      await notReconciled(tx, 'expense', id);
-      await tx.expenses.update({ where: { id }, data: { status: 'void', void_reason: b.reason } });
-      await reverse(tx, me, 'expense', id, e.expense_date, `Void expense ${e.number}`);
-      await audit(tx, me, 'void', 'expense', id, `Voided expense ${e.number}: ${b.reason}`);
+      await this.load(tx, me, id, true);
+      await notOfVehicle(tx, id);
+      await voidExpense(tx, me, id, b.reason);
       return { ok: true };
     });
   }

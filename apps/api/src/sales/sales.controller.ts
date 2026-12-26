@@ -8,7 +8,7 @@ import { calcInput, docInput, listDocs, SALES, SalesDocuments, type DocInput, ty
 import { sendPdf } from './pdf.js';
 
 const language = z.strictObject({ lang: z.enum(['en', 'ar']).optional() });
-const waitingList = page.extend({ type: z.enum(['quotation', 'sales_order', 'purchase_order', 'invoice']).optional(), mine: z.enum(['true']).optional() });
+const waitingList = page.extend({ type: z.enum(['quotation', 'sales_order', 'purchase_order', 'invoice', 'van_settlement']).optional(), mine: z.enum(['true']).optional() });
 const statusInput = z.strictObject({ status: z.enum(['sent', 'accepted', 'rejected', 'cancelled', 'draft']), reason: optionalText(500) });
 
 /** Quotations, sales orders and invoices share these routes. */

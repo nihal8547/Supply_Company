@@ -12,7 +12,7 @@ interface Waiting { id: string; type: string; document_id: string; number: strin
 export default function Approvals() {
   const { t, money, date, can_see_cost } = useMe();
   const list = useList(['type', 'mine']);
-  const filters: Filter[] = [{ name: 'type', label: 'Document', options: ['quotation', 'sales_order', 'invoice', 'purchase_order'].map((x) => [x, words(x)]) }, { name: 'mine', label: 'Show', options: [['true', 'Only what I can decide']] }];
+  const filters: Filter[] = [{ name: 'type', label: 'Document', options: ['quotation', 'sales_order', 'invoice', 'purchase_order', 'van_settlement'].map((x) => [x, words(x)]) }, { name: 'mine', label: 'Show', options: [['true', 'Only what I can decide']] }];
   const { data: rows, error, reload } = useLoad<Waiting[]>(`/approvals?${new URLSearchParams(['q', 'sort', 'type', 'mine'].flatMap((k) => (list.value(k) ? [[k, list.value(k)]] : [])))}`);
   const [back, setBack] = useState<Waiting | null>(null);
   const { run, busy, error: failed } = useAction();

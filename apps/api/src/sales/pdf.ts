@@ -161,7 +161,7 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
     for (const para of v.split('\n')) { pdf.font('r').fontSize(9); room(wrap(para, W).length * 13); y += text(para || ' ', side(L, W), y, W, { color: MUTED }); }
   }
   if (voucher) { room(70); y += 46; pdf.moveTo(side(335, 220), y).lineTo(side(335, 220) + 220, y).lineWidth(0.7).strokeColor('#9aa4b2').stroke(); text(w.signature, side(335, 220), y + 4, 220, { color: MUTED }); }
-  if (note) {
+  if (note || d.signature) {
     room(120);
     y += 24;
     text(`${w.signed}: ${d.received_by ?? ''}`, side(L, 250), y, 250);

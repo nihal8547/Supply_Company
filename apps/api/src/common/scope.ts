@@ -10,6 +10,12 @@ export function visible(me: Ctx, owner: 'salesman_id' | 'assigned_to' | null = '
   return and;
 }
 
+/** Customers a person may see: with own records only, their own and those on their route. */
+export function visibleCustomers(me: Ctx) {
+  const [first, ...rest] = visible({ ...me, ownRecordsOnly: false } as Ctx);
+  return [first!, ...rest, ...(me.ownRecordsOnly ? [{ OR: [{ salesman_id: me.userId }, { created_by: me.userId }, { route_stops: { some: { routes: { salesman_id: me.userId, is_active: true, deleted_at: null } } } }] }] : [])];
+}
+
 const COST = new Set(['unit_cost', 'average_cost', 'purchase_price', 'margin_percent', 'below_cost', 'landed_cost', 'stock_value']);
 /** Removes cost and margin at any depth for people who may not see them. */
 export function hideCost<T>(me: Ctx, value: T): T {

@@ -81,7 +81,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
 }
 
 /** Draws with a finger, pen or mouse. Gives the picture as a PNG once something is drawn. */
-function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) {
+export function SignaturePad({ onChange, optional }: { onChange: (png: string | null) => void; optional?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const drawing = useRef(false);
   const [empty, setEmpty] = useState(true);
@@ -95,7 +95,7 @@ function SignaturePad({ onChange }: { onChange: (png: string | null) => void }) 
   const at = (e: React.PointerEvent) => { const b = canvas.current!.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top] as const; };
   const g = () => canvas.current!.getContext('2d')!;
   const stop = () => { if (!drawing.current) return; drawing.current = false; onChange(canvas.current!.toDataURL('image/png')); };
-  return <div><div className="mb-1.5 flex items-center"><span className="me-auto text-red-700">Signature*</span>{!empty && <button type="button" className="text-brand" onClick={() => { g().clearRect(0, 0, canvas.current!.width, canvas.current!.height); setEmpty(true); onChange(null); }}>Clear</button>}</div>
+  return <div><div className="mb-1.5 flex items-center"><span className={optional ? 'me-auto' : 'me-auto text-red-700'}>Signature{!optional && '*'}</span>{!empty && <button type="button" className="text-brand" onClick={() => { g().clearRect(0, 0, canvas.current!.width, canvas.current!.height); setEmpty(true); onChange(null); }}>Clear</button>}</div>
     <canvas ref={canvas} role="img" aria-label="Sign here" className="h-44 w-full touch-none rounded-md border border-control bg-white"
       onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); if (empty) prepare(); drawing.current = true; g().beginPath(); g().moveTo(...at(e)); g().lineTo(...at(e)); g().stroke(); setEmpty(false); }}
       onPointerMove={(e) => { if (drawing.current) { g().lineTo(...at(e)); g().stroke(); } }} onPointerUp={stop} onPointerCancel={stop} /></div>;
@@ -110,9 +110,11 @@ export async function shrink(file: File): Promise<string> {
   for (const q of [0.75, 0.55, 0.35]) { const s = c.toDataURL('image/jpeg', q); if (s.length < 650_000) return s; }
   throw new Error('This photo is too large. Take another one.');
 }
-const place = () => new Promise<GeolocationPosition | null>((done) => { if (!navigator.geolocation) return done(null); navigator.geolocation.getCurrentPosition(done, () => done(null), { timeout: 6000, maximumAge: 60_000 }); });
-interface Signed { invoice: { id: string; number: string } | null; invoice_problem: string | null }
-function Sign({ d, onClose, onDone }: { d: Full; onClose: () => void; onDone: (r: Signed) => Promise<void> }) {
+/** Where this device is, or null when it does not say. */
+export const place = () => new Promise<GeolocationPosition | null>((done) => { if (!navigator.geolocation) return done(null); navigator.geolocation.getCurrentPosition(done, () => done(null), { timeout: 6000, maximumAge: 60_000 }); });
+export interface Signed { invoice: { id: string; number: string } | null; invoice_problem: string | null }
+/** What the customer signs. `lines` is only their number here. */
+export function Sign({ d, onClose, onDone }: { d: { id: string; number: string; status: string; customer: { name: string }; lines: { length: number } }; onClose: () => void; onDone: (r: Signed) => Promise<void> }) {
   const { t } = useMe();
   const [name, setName] = useState('');
   const [signature, setSignature] = useState<string | null>(null);

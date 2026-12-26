@@ -5,7 +5,7 @@ import { Badge, Button, Checkbox, Confirm, Dialog, ErrorNote, Field, Input, Load
 import { api } from '@/lib/api';
 
 type Details = Record<'name' | 'name_ar' | 'cr_number' | 'tax_number' | 'email' | 'phone' | 'address' | 'logo_url', string | null>;
-interface Prefs { currency: string; timezone: string; fiscal_year_start_month: number; document_language: 'en' | 'ar' }
+interface Prefs { currency: string; timezone: string; fiscal_year_start_month: number; document_language: 'en' | 'ar'; van_offline_credit_limit: string; location_interval_seconds: number; location_retention_days: number }
 interface Branch { id: string; name: string; code: string; address: string | null; phone: string | null; is_default: boolean }
 interface Sequence { id: string; document_type: string; prefix: string; next_number: number; padding: number }
 interface Data { company: Details; settings: Prefs; branches: Branch[]; sequences: Sequence[]; currencies: { code: string; name: string }[]; currency_locked: boolean; support: { reason: string; expires_at: string } | null }
@@ -17,7 +17,7 @@ export default function Company() {
   const { t } = useMe();
   const { data, error, reload } = useLoad<Data>('/company');
   if (!data) return <><PageHeader title={t('Company')} /><Loading error={error} /></>;
-  return <><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><Branches data={data} reload={reload} /><Taxes /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></>;
+  return <><PageHeader title={t('Company')} /><DetailsForm data={data} /><Currency data={data} reload={reload} /><Preferences data={data} /><VanSettings data={data} /><Branches data={data} reload={reload} /><Taxes /><Numbering data={data} reload={reload} /><Support data={data} reload={reload} /></>;
 }
 
 function DetailsForm({ data }: { data: Data }) {
@@ -77,6 +77,26 @@ function Preferences({ data }: { data: Data }) {
             <Field label="Financial year starts">{(p) => <Select {...p} value={v.fiscal_year_start_month} onChange={(e) => set({ ...v, fiscal_year_start_month: Number(e.target.value) })}>{MONTHS.map((m, i) => <option key={m} value={i + 1}>{m}</option>)}</Select>}</Field>
           </div>
           <ErrorNote error={error} />{can('company:edit') && <Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button>}
+        </fieldset>
+      </form>
+    </Section>
+  );
+}
+
+function VanSettings({ data }: { data: Data }) {
+  const { t, can, pages } = useMe();
+  const has = (k: string) => pages.some((p) => p.key === k);
+  const [v, set] = useState({ credit: String(Number(data.settings.van_offline_credit_limit)), seconds: String(data.settings.location_interval_seconds), days: String(data.settings.location_retention_days) });
+  const { run, busy, error, fields } = useAction();
+  const [saved, setSaved] = useState(false);
+  if (!has('van_sales') && !has('trips')) return null;
+  const f = (k: keyof typeof v, name: string, label: string, hint: string) => <Field label={label} hint={hint} error={fields[name]}>{(p) => <Input {...p} required inputMode="decimal" value={v[k]} onChange={(e) => { setSaved(false); set({ ...v, [k]: e.target.value }); }} />}</Field>;
+  return (
+    <Section title="Vans and drivers">
+      <form className="max-w-3xl" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('PATCH', '/company/settings', { ...(has('van_sales') && { van_offline_credit_limit: v.credit }), ...(has('trips') && { location_interval_seconds: Number(v.seconds), location_retention_days: Number(v.days) }) }); setSaved(true); }); }}>
+        <fieldset disabled={!can('company:edit')} className="space-y-4">
+          <div className="grid gap-4 sm:grid-cols-3">{has('van_sales') && f('credit', 'van_offline_credit_limit', `Credit without a connection (${data.settings.currency})`, 'The most a customer can leave unpaid while the salesperson’s phone is offline. 0 means cash only.')}{has('trips') && f('seconds', 'location_interval_seconds', 'Location every (seconds)', 'More often is more exact, and uses more battery.')}{has('trips') && f('days', 'location_retention_days', 'Keep locations for (days)', 'Older ones are deleted. Drivers see this before they agree.')}</div>
+          <ErrorNote error={error} />{saved && <p role="status" className="text-emerald-800">Saved</p>}{can('company:edit') && <Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button>}
         </fieldset>
       </form>
     </Section>
