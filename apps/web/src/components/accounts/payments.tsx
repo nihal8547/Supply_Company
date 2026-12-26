@@ -15,7 +15,7 @@ import { Reason } from '../sales/detail';
 import { SalespersonField } from '../sales/salesperson';
 import { dateOnly, isNumber, plain } from '../stock/parts';
 import { Button, Confirm, Dialog, ErrorNote, Fact, Field, FormFoot, Input, linkButton, Loading, Menu, NextStep, RecordHeader, Select, Status, Textarea, useAction, useLoad } from '../ui';
-import { method, METHODS, SIDES, type Payment, type PaymentRow, type Side } from './kinds';
+import { method, METHODS, OPENING, SIDES, type Payment, type PaymentRow, type Side } from './kinds';
 import { AccountField, RefundDialog, Refunds, sharesOf, SpreadTable, UseDialog, type Shares } from './settle';
 
 export function PaymentPage({ side }: { side: Side }) {
@@ -36,7 +36,7 @@ export function PaymentPage({ side }: { side: Side }) {
     ]}
     line={(r) => ({ title: r.party, end: money(r.foreign_amount ?? r.amount, !!r.foreign_amount, r.currency), sub: `${r.number} · ${date(r.payment_date)}`, subEnd: status(r) })}
     filter={{ name: 'status', whole: true, options: [['draft', side === 'customer' ? 'Payments to check' : 'Drafts'], ['unused', 'Not fully used'], ['posted', 'Recorded'], ['void', 'Void']] }}
-    filters={[{ name: 'party_id', label: x.party, pick: x.parties }, { name: 'method', label: 'How', options: METHODS }, ...(side === 'customer' ? [{ name: 'salesman_id', label: 'Salesperson', from: { path: '/customers/options', rows: (d: never) => (d as { salesmen: Named[] }).salesmen } }] : []), { name: 'from', label: 'From date', date: true }, { name: 'to', label: 'To date', date: true }]}
+    filters={[{ name: 'party_id', label: x.party, pick: x.parties }, { name: 'method', label: 'How', options: [...METHODS, OPENING] }, ...(side === 'customer' ? [{ name: 'salesman_id', label: 'Salesperson', from: { path: '/customers/options', rows: (d: never) => (d as { salesmen: Named[] }).salesmen } }] : []), { name: 'from', label: 'From date', date: true }, { name: 'to', label: 'To date', date: true }]}
     detail={(id, changed) => <PaymentDetail side={side} id={id} changed={changed} />} form={(id) => <PaymentForm key={id} side={side} id={id} />}
     empty={side === 'customer' ? 'Record the money customers pay you. One payment can cover several invoices, and what is left stays as credit.' : 'Record what you pay your suppliers. One payment can cover several bills.'} />;
 }

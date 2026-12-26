@@ -1,6 +1,6 @@
 import writeXlsxFile, { type Row } from 'write-excel-file/node';
 
-export const ENTITIES = ['items', 'customers', 'suppliers', 'price_lists', 'unpaid_invoices', 'unpaid_bills'] as const;
+export const ENTITIES = ['items', 'customers', 'suppliers', 'price_lists', 'unpaid_invoices', 'unpaid_bills', 'customer_advances', 'supplier_advances'] as const;
 export type Entity = (typeof ENTITIES)[number];
 /** name, required, other names people use in their files, what to write, example */
 interface Column { key: string; required: boolean; aliases: string[]; help: string; example: string }
@@ -60,6 +60,14 @@ export const COLUMNS: Record<Entity, Column[]> = {
   unpaid_bills: [
     c('supplier', true, ['supplier name', 'supplier code', 'vendor', 'name'], 'Name or code of a supplier that is already here', 'Gulf Packaging Factory'), c('number', true, ['bill number', 'invoice number', 'invoice no'], 'The number on the invoice of the supplier', 'F-2231'), c('date', true, ['bill date', 'invoice date'], 'Year-month-day', '2026-11-25'),
     c('due_date', false, ['due'], 'Year-month-day. Empty: from the payment terms of the supplier', '2026-12-25'), c('amount_due', true, ['balance', 'open amount', 'unpaid', 'balance due'], 'What you still have to pay', '1200.00'), c('full_amount', false, ['total', 'bill total'], 'The full amount of the bill, only to be shown', '2000.00'),
+  ],
+  customer_advances: [
+    c('customer', true, ['customer name', 'customer code', 'name'], 'Name or code of a customer that is already here', 'Al Noor Trading'), c('date', true, ['payment date', 'paid on'], 'Year-month-day', '2026-11-28'),
+    c('amount', true, ['advance', 'balance', 'credit'], 'What is still left of the advance', '500.00'), c('reference', false, ['receipt', 'receipt number', 'number'], 'Number of the old receipt or transfer', 'R-118'),
+  ],
+  supplier_advances: [
+    c('supplier', true, ['supplier name', 'supplier code', 'name'], 'Name or code of a supplier that is already here', 'Gulf Packaging Factory'), c('date', true, ['payment date', 'paid on'], 'Year-month-day', '2026-11-28'),
+    c('amount', true, ['advance', 'balance', 'credit'], 'What is still left of the advance', '500.00'), c('reference', false, ['receipt', 'receipt number', 'number'], 'Number of the old receipt or transfer', 'R-118'),
   ],
 };
 const bold = (value: string, extra: object = {}) => ({ value, type: String, fontWeight: 'bold' as const, ...extra });

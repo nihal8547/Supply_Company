@@ -9,9 +9,10 @@ import { nextNumber } from '../common/numbers.js';
 import { picture } from '../common/picture.js';
 import { contains, day, inBranch, today, visible } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
-import { base, issue, undo, warehouseFor, type StockLine } from '../inventory/stock.js';
+import { base, issue, receive, undo, warehouseFor, type StockLine } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
-import { post, reverse } from '../ledger/ledger.js';
+import { notify } from '../messaging/notify.js';
+import { openDay, post, reverse } from '../ledger/ledger.js';
 import { SalesDocuments } from './documents.js';
 
 const D = Prisma.Decimal;
@@ -24,6 +25,8 @@ export const deliveryList = page.extend({ status: z.string().max(30).optional(),
 
 export const signInput = z.strictObject({
   received_by: text(120), signature: picture(150), photo: picture(500).nullish(),
+  /** Lines the customer did not take in full, with what they took. Every other line was taken. */
+  accepted: z.array(z.strictObject({ line: z.uuid(), quantity })).max(300).default([]), refused_reason: optionalText(300),
   latitude: z.number().min(-90).max(90).nullish(), longitude: z.number().min(-180).max(180).nullish(),
 });
 type Sign = z.infer<typeof signInput>;
@@ -58,7 +61,8 @@ export class DeliveryNotes {
     const n = await this.load(tx, me, id);
     const lines = await tx.delivery_note_items.findMany({ where: { delivery_note_id: id }, orderBy: { line_no: 'asc' }, include: { units: { select: { symbol: true } }, items: { select: { name: true, name_ar: true, sku: true, part_number: true, warranty_months: true } }, batches: true } });
     // Which batches really left, per line.
-    const left = await tx.stock_movements.findMany({ where: { source_type: 'delivery_note', source_id: id, quantity: { lt: 0 }, batch_id: { not: null } }, include: { batches: true } });
+    const left = await tx.stock_movements.findMany({ where: { source_type: 'delivery_note', source_id: id, batch_id: { not: null } }, orderBy: { batches: { expires_on: 'asc' } }, include: { batches: true } });
+    const batchesOf = (line: string) => [...new Set(left.filter((m) => m.source_line === line).map((m) => m.batch_id))].map((b) => { const own = left.filter((m) => m.source_line === line && m.batch_id === b && (n.status !== 'void' || m.quantity.lt(0))); return { batch_number: own[0]?.batches!.batch_number ?? '', expires_on: own[0]?.batches!.expires_on ?? null, quantity: own.reduce((q, m) => q.minus(m.quantity), new D(0)) }; }).filter((b) => b.quantity.gt(0));
     const c = await tx.customers.findUniqueOrThrow({ where: { id: n.customer_id }, include: { addresses: { where: { is_default: true }, take: 1 } } });
     const w = await tx.warehouses.findUniqueOrThrow({ where: { id: n.warehouse_id }, select: { name: true } });
     const invoice = await tx.invoices.findFirst({ where: { delivery_note_id: id, status: { not: 'void' }, deleted_at: null }, select: { id: true, number: true, status: true } });
@@ -68,7 +72,7 @@ export class DeliveryNotes {
       invoice: me.permissions.has('invoices:view') ? invoice : null, invoiced: !!invoice, has_signature: files.some((f) => f.file_name === 'signature'), has_photo: files.some((f) => f.file_name === 'photo'),
       lines: lines.map(({ units, items, batches, ...l }) => ({
         ...l, unit: units?.symbol ?? '', description: items.name, name_ar: items.name_ar, sku: items.sku, part_number: items.part_number, warranty_months: items.warranty_months,
-        batches: left.filter((m) => m.source_line === l.id).map((m) => ({ batch_number: m.batches!.batch_number, expires_on: m.batches!.expires_on, quantity: m.quantity.neg() })).concat(n.status === 'draft' && batches ? [{ batch_number: batches.batch_number, expires_on: batches.expires_on, quantity: l.quantity.mul(l.unit_factor) }] : []),
+        batches: batchesOf(l.id).concat(n.status === 'draft' && batches ? [{ batch_number: batches.batch_number, expires_on: batches.expires_on, quantity: l.quantity.mul(l.unit_factor) }] : []),
       })),
       related: await related(tx, me, 'delivery_note', id), history: await history(tx, 'delivery_note', id),
     };
@@ -150,7 +154,7 @@ export class DeliveryNotes {
       const ok = await tx.$executeRaw`UPDATE sales_order_items SET delivered_quantity = delivered_quantity + ${l.quantity} WHERE id = ${l.sales_order_item_id}::uuid AND delivered_quantity + ${l.quantity} <= quantity`;
       if (!ok) throw new ConflictException(`${l.items.name}: this is more than the order has left to deliver`);
     }
-    const { total } = await issue(tx, me, n.warehouse_id, lines.map((l): StockLine => ({ item_id: l.item_id, line: l.id, batch_id: l.batch_id, quantity: base(l.quantity, l.unit_factor) })), { type: 'delivery_note', id: n.id, reason: 'Delivery' });
+    const { total } = await issue(tx, me, n.warehouse_id, lines.filter((l) => l.quantity.gt(0)).map((l): StockLine => ({ item_id: l.item_id, line: l.id, batch_id: l.batch_id, quantity: base(l.quantity, l.unit_factor) })), { type: 'delivery_note', id: n.id, reason: 'Delivery' });
     await post(tx, me, { date: n.doc_date, memo: `Delivery note ${n.number}`, type: 'delivery_note', id: n.id }, [{ account: 'cogs', debit: total }, { account: 'inventory', credit: total }]);
     await tx.delivery_notes.update({ where: { id: n.id }, data: { status: 'dispatched' } });
     if (n.sales_order_id) await this.sales.refreshOrder(tx, n.sales_order_id);
@@ -161,17 +165,45 @@ export class DeliveryNotes {
   sign(me: Ctx, id: string, b: Sign) {
     return this.db.tenant(me.companyId, async (tx) => {
       const n = await this.load(tx, me, id, true);
+      if (!['draft', 'dispatched'].includes(n.status)) throw new ConflictException(`This delivery note is ${n.status}`);
+      const refused = await this.refuse(tx, me, n, b.accepted);
       if (n.status === 'draft') await this.leave(tx, me, n);
-      else if (n.status !== 'dispatched') throw new ConflictException(`This delivery note is ${n.status}`);
       for (const [name, p] of [['signature', b.signature], ['photo', b.photo]] as const) {
         if (p) await tx.attachments.create({ data: { company_id: me.companyId, created_by: me.userId, entity_type: 'delivery_note', entity_id: id, file_name: name, mime_type: p.mime, size_bytes: p.content.length, storage_key: `db:${randomUUID()}`, content: new Uint8Array(p.content) } });
       }
-      await tx.delivery_notes.update({ where: { id }, data: { status: 'delivered', delivered_at: new Date(), received_by: b.received_by, latitude: b.latitude, longitude: b.longitude } });
+      await tx.delivery_notes.update({ where: { id }, data: { status: 'delivered', delivered_at: new Date(), received_by: b.received_by, refused_reason: refused.length ? b.refused_reason : null, latitude: b.latitude, longitude: b.longitude } });
       await tx.trip_stops.updateMany({ where: { delivery_note_id: id, status: { in: ['pending', 'arrived'] }, trips: { status: { in: ['planned', 'in_progress'] } } }, data: { status: 'done', done_at: new Date() } });
       await tx.outbox_events.create({ data: { company_id: me.companyId, created_by: me.userId, event_type: 'delivery_note.delivered', payload: { id, number: n.number }, idempotency_key: `delivery_note:${id}:delivered` } });
-      await audit(tx, me, 'deliver', 'delivery_note', id, `Delivery note ${n.number} signed by ${b.received_by}`);
+      await audit(tx, me, 'deliver', 'delivery_note', id, `Delivery note ${n.number} signed by ${b.received_by}${refused.length ? `. Not taken: ${refused.join(', ')}${b.refused_reason ? ` (${b.refused_reason})` : ''}` : ''}`.slice(0, 1000));
+      if (refused.length) await notify(tx, me.companyId, { kind: 'delivery', title: `${n.number}: the customer did not take everything`, body: `${refused.join(', ')}${b.refused_reason ? `. ${b.refused_reason}` : ''}`.slice(0, 500), link: `/delivery-notes/${id}`, needs: 'delivery_notes:edit' });
       return { ok: true, ...(me.modules.has('invoices') ? await this.autoInvoice(tx, me, id) : { invoice: null, invoice_problem: null }) };
     });
+  }
+  /** Takes off the note what the customer did not want. Goods that left already come back at the cost they left with. */
+  private async refuse(tx: Tx, me: Ctx, n: { id: string; number: string; status: string; sales_order_id: string | null; warehouse_id: string; doc_date: Date }, accepted: Sign['accepted']) {
+    if (!accepted.length) return [];
+    const lines = await tx.delivery_note_items.findMany({ where: { delivery_note_id: n.id }, orderBy: { line_no: 'asc' }, include: { items: { select: { name: true } }, units: { select: { symbol: true } } } });
+    const took = new Map(accepted.map((a) => [a.line, new D(a.quantity)]));
+    if ([...took.keys()].some((k) => !lines.some((l) => l.id === k))) throw new BadRequestException('One of these lines is not on this delivery note. Reload the page.');
+    const less = lines.flatMap((l) => { const q = took.get(l.id); if (!q || q.eq(l.quantity)) return []; if (q.gt(l.quantity)) throw new BadRequestException(`${l.items.name}: only ${l.quantity} were sent`); return [{ l, q, back: l.quantity.minus(q) }]; });
+    if (lines.every((l) => (took.get(l.id) ?? l.quantity).isZero())) throw new ConflictException('The customer took nothing. Void the delivery note instead.');
+    if (n.status === 'dispatched') {
+      const moved = await tx.stock_movements.findMany({ where: { source_type: 'delivery_note', source_id: n.id, quantity: { lt: 0 } }, include: { batches: { select: { expires_on: true } } } });
+      // Goods leave with the earliest expiry first, so those with the latest come back first.
+      moved.sort((p, q) => (q.batches?.expires_on?.getTime() ?? Infinity) - (p.batches?.expires_on?.getTime() ?? Infinity) || 0);
+      const back = less.flatMap(({ l, back }) => {
+        let left = base(back, l.unit_factor);
+        return moved.filter((m) => m.source_line === l.id).flatMap((m) => { const q = D.min(left, m.quantity.neg()); left = left.minus(q); return q.gt(0) ? [{ item_id: m.item_id, line: l.id, batch_id: m.batch_id, quantity: q, unit_cost: m.unit_cost }] : []; });
+      });
+      const total = await receive(tx, me, n.warehouse_id, back, { type: 'delivery_note', id: n.id, reason: 'Not taken by the customer' });
+      const { timezone } = await settings(tx);
+      const now = today(timezone);
+      await post(tx, me, { date: await openDay(tx, now > n.doc_date ? now : n.doc_date), memo: `Delivery note ${n.number}: not taken`, type: 'delivery_note', id: n.id }, [{ account: 'inventory', debit: total }, { account: 'cogs', credit: total }]);
+      for (const { l, back: q } of less) if (l.sales_order_item_id) await tx.sales_order_items.update({ where: { id: l.sales_order_item_id }, data: { delivered_quantity: { decrement: q } } });
+    }
+    for (const { l, q } of less) await tx.delivery_note_items.update({ where: { id: l.id }, data: { quantity: q, sent_quantity: l.quantity } });
+    if (n.status === 'dispatched' && n.sales_order_id) await this.sales.refreshOrder(tx, n.sales_order_id);
+    return less.map(({ l, back: q }) => `${q} ${l.units?.symbol ?? ''} ${l.items.name}`);
   }
   /** A problem with the invoice, such as an inactive customer, must not undo the signature. */
   private async autoInvoice(tx: Tx, me: Ctx, id: string) {
@@ -196,6 +228,7 @@ export class DeliveryNotes {
     const rows = await tx.delivery_note_items.findMany({ where: { delivery_note_id: id }, orderBy: { line_no: 'asc' }, include: { sales_order_items: true } });
     const room = new Map<string, Prisma.Decimal>();
     const lines = rows.flatMap((l) => {
+      if (l.quantity.isZero()) return [];
       const o = l.sales_order_items;
       if (!o) return [{ item_id: l.item_id, unit_id: l.unit_id!, quantity: l.quantity.toString(), discount_percent: '0' }];
       // Part of the order may have been invoiced before the goods went out.
@@ -218,9 +251,11 @@ export class DeliveryNotes {
       if (!['dispatched', 'delivered'].includes(n.status)) throw new ConflictException(n.status === 'draft' ? 'Delete the draft instead' : 'This delivery note is already void');
       const inv = await tx.invoices.findFirst({ where: { delivery_note_id: id, status: { not: 'void' }, deleted_at: null }, select: { number: true } });
       if (inv) throw new ConflictException(`Void invoice ${inv.number} first`);
-      await undo(tx, me, 'delivery_note', id, 'Void delivery');
+      const difference = await undo(tx, me, 'delivery_note', id, 'Void delivery');
       await tx.trip_stops.updateMany({ where: { delivery_note_id: id, status: { in: ['pending', 'arrived'] } }, data: { status: 'failed', notes: 'The delivery note was voided' } });
       await reverse(tx, me, 'delivery_note', id, n.doc_date, `Void delivery note ${n.number}`);
+      // Goods that the customer sent back at once came in at their old cost and leave at the average of today.
+      await post(tx, me, { date: await openDay(tx, n.doc_date), memo: `Void delivery note ${n.number}: cost difference`, type: 'delivery_note_void', id }, [{ account: 'cogs', debit: difference }, { account: 'inventory', credit: difference }]);
       await tx.$executeRaw`UPDATE sales_order_items o SET delivered_quantity = o.delivered_quantity - d.q FROM (SELECT sales_order_item_id, sum(quantity) q FROM delivery_note_items WHERE delivery_note_id = ${id}::uuid GROUP BY 1) d WHERE o.id = d.sales_order_item_id`;
       await tx.delivery_notes.update({ where: { id }, data: { status: 'void', void_reason: reason } });
       if (n.sales_order_id) await this.sales.refreshOrder(tx, n.sales_order_id);

@@ -36,7 +36,7 @@ export type SpreadInput = z.infer<typeof spreadInput>;
 export const openQuery = z.strictObject({ party: z.uuid(), of: z.uuid().optional() });
 export type Find = (tx: Tx) => Promise<Source>;
 export type PaymentInput = z.infer<typeof paymentInput>;
-export const paymentList = page.extend({ status: z.enum(['draft', 'posted', 'void', 'unused']).optional(), method: z.enum(['cash', 'cheque', 'bank', 'card']).optional(), party_id: z.uuid().optional(), salesman_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
+export const paymentList = page.extend({ status: z.enum(['draft', 'posted', 'void', 'unused']).optional(), method: z.enum(['cash', 'cheque', 'bank', 'card', 'opening']).optional(), party_id: z.uuid().optional(), salesman_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 export const refundInput = z.strictObject({ amount: positive, method: z.enum(['cash', 'bank', 'card']), bank_account_id: z.uuid().nullish(), refund_date: z.iso.date().optional(), reference: optionalText(100), /** What reached the bank, for a supplier in another currency. */ bank_amount: positive.nullish() });
 type Row = { id: string; number: string; status: string; amount: Prisma.Decimal; payment_date: Date; method: string; cheque_id: string | null; bank_account_id: string | null; currency: string; foreign_amount?: Prisma.Decimal | null; [k: string]: any };
 

@@ -10,6 +10,7 @@ import { Db, Prisma, type Tx } from '../db.js';
 import { checkLines } from '../inventory/stock.controller.js';
 import { move, warehouseFor } from '../inventory/stock.js';
 import { quantity } from '../items/items.controller.js';
+import { suggestLoad } from './suggest.js';
 import { notSettling, ownVans, vanFor } from './vans.js';
 
 const D = Prisma.Decimal;
@@ -20,6 +21,7 @@ const loadInput = z.strictObject({
 });
 type LoadInput = z.infer<typeof loadInput>;
 const loadList = page.extend({ status: z.string().max(30).optional(), vehicle_id: z.uuid().optional(), direction: z.enum(['load', 'unload']).optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
+const suggestFor = z.object({ vehicle_id: z.uuid().optional(), warehouse_id: z.uuid().optional(), date: z.iso.date().optional() });
 
 @Controller('van-loading')
 export class VanLoadsController {
@@ -46,6 +48,11 @@ export class VanLoadsController {
       vans: (await tx.vehicles.findMany({ where: { deleted_at: null, is_active: true, ...ownVans(me), warehouses: { deleted_at: null, is_active: true, ...(me.branchIds.length && { OR: [{ branch_id: { in: me.branchIds } }, { branch_id: null }] }) } }, orderBy: { name: 'asc' }, include: { users: { select: { name: true } }, warehouses: { select: { id: true } } } })).map(({ users, warehouses, ...v }) => ({ id: v.id, name: v.name, registration: v.registration, salesman: users?.name ?? null, warehouse_id: warehouses!.id })),
       warehouses: await tx.warehouses.findMany({ where: { deleted_at: null, is_active: true, vehicle_id: null, ...(me.branchIds.length && { OR: [{ branch_id: { in: me.branchIds } }, { branch_id: null }] }) }, orderBy: { created_at: 'asc' }, select: { id: true, name: true } }),
     }));
+  }
+  /** What this van will probably sell that day. A person looks at it and changes it before it is saved. */
+  @Allow('van_loading', 'create') @Get('suggestion')
+  suggestion(@Me() me: Ctx, @Query(new Zod(suggestFor)) q: z.infer<typeof suggestFor>) {
+    return this.db.tenant(me.companyId, async (tx) => suggestLoad(tx, await vanFor(tx, me, q.vehicle_id), await warehouseFor(tx, me, q.warehouse_id), q.date ?? today((await settings(tx)).timezone).toISOString().slice(0, 10)));
   }
   @Allow('van_loading', 'view') @Get(':id')
   one(@Me() me: Ctx, @Param('id', Id) id: string) {

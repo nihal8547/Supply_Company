@@ -21,6 +21,7 @@ export default function ImportExport() {
       <PageHeader title={t('Import & Export')} />
       {importable.includes('unpaid_invoices') && <Section title="Moving here from another program" description="In this order, once, before the daily work starts here. Every step can be checked and taken back.">
         <ol className="list-decimal space-y-1.5 ps-5"><li>Import your items with the stock you have now, then customers and suppliers.</li><li>Import the invoices that customers have not paid yet, and the bills that you still have to pay. They count as money to collect or to pay, never as sales.</li>
+          {importable.includes('customer_advances') && <li>Import what customers have paid in advance and did not use yet, and the advances you gave to suppliers. You can use them on the next invoices and bills.</li>}
           <li>Enter what is in the bank and in the cash box, and other balances such as loans or vehicles, in <Link className="text-brand hover:underline" href="/journals/new">a journal</Link>. Put the difference in Opening Balance Equity with the button there.</li><li>Compare the {can('financial_reports:view') ? <Link className="text-brand hover:underline" href="/financial-reports">Balance Sheet</Link> : 'Balance Sheet'} with the last one of your old program.</li></ol>
       </Section>}
       {!!importable.length && <>

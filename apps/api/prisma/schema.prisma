@@ -1268,6 +1268,7 @@ model delivery_note_items {
   created_at          DateTime           @default(now()) @db.Timestamptz(6)
   updated_at          DateTime           @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?          @db.Timestamptz(6)
+  sent_quantity       Decimal?           @db.Decimal(18, 4)
   batches             batches?           @relation(fields: [company_id, batch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "delivery_note_items_batch_id_fkey")
   companies           companies          @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   delivery_notes      delivery_notes     @relation(fields: [company_id, delivery_note_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "delivery_note_items_delivery_note_id_fkey")
@@ -1309,6 +1310,7 @@ model delivery_notes {
   created_at          DateTime              @default(now()) @db.Timestamptz(6)
   updated_at          DateTime              @default(now()) @db.Timestamptz(6)
   deleted_at          DateTime?             @db.Timestamptz(6)
+  refused_reason      String?
   delivery_note_items delivery_note_items[]
   companies           companies             @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   customers           customers             @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "delivery_notes_customer_id_fkey")

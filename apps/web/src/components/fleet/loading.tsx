@@ -1,5 +1,5 @@
 'use client';
-import { Pencil } from 'lucide-react';
+import { Pencil, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
@@ -64,6 +64,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
     {ask === 'void' && <Reason title={`Void ${d.number}?`} text={`The goods go back to ${from}.`} action="Void load" onClose={() => setAsk(null)} onSave={async (reason) => { await api('POST', `${url}/void`, { reason }); await refresh(); }} />}
   </>;
 }
+interface Plan { vehicle: string; stops: number; capacity_kg: string | null; weight_kg: string; without_weight: number; lines: { item: { id: string; name: string; sku: string; unit: { symbol: string } }; quantity: string; wanted: string; limit: 'stock' | 'weight' | null }[] }
 interface Line { key: number; item: Item | null; batch_id: string; quantity: string }
 let keys = 0;
 const blank = (): Line => ({ key: ++keys, item: null, batch_id: '', quantity: '1' });
@@ -78,6 +79,13 @@ function Form({ d, options }: { d: Full | null; options: Options }) {
   const [v, setV] = useState({ direction: d?.direction ?? 'load', vehicle_id: d?.vehicle_id ?? (options.vans.length === 1 ? options.vans[0]!.id : ''), from_warehouse_id: d?.from_warehouse_id ?? options.warehouses[0]?.id ?? '', load_date: dateOnly(d?.load_date) || today, notes: d?.notes ?? '' });
   const [lines, setLines] = useState<Line[]>(() => (d ? d.lines.map((l) => ({ key: ++keys, item: { id: l.item_id, name: l.description, sku: l.sku, unit: { symbol: l.unit } } as Item, batch_id: l.batch_id ?? '', quantity: plain(l.quantity) })) : [blank()]));
   const { run, busy, error, fields } = useAction();
+  const [plan, setPlan] = useState<Plan | null>(null);
+  const suggest = () => run(async () => {
+    const p = await api<Plan>('GET', `/van-loading/suggestion?${new URLSearchParams({ vehicle_id: v.vehicle_id, warehouse_id: v.from_warehouse_id, date: v.load_date || today })}`);
+    setPlan(p);
+    const good = p.lines.filter((l) => Number(l.quantity) > 0);
+    if (good.length) setLines((x) => { const own = x.filter((l) => l.item && !good.some((g) => g.item.id === l.item!.id)); return [...good.map((l) => ({ ...blank(), item: l.item as Item, quantity: plain(l.quantity) })), ...own, blank()]; });
+  });
   const change = (key: number, c: Partial<Line>) => setLines((x) => x.map((l) => (l.key === key ? { ...l, ...c } : l)));
   const source = v.direction === 'load' ? v.from_warehouse_id : options.vans.find((x) => x.id === v.vehicle_id)?.warehouse_id;
   const clear = () => setLines((x) => x.map((l) => ({ ...l, batch_id: '' })));
@@ -97,6 +105,10 @@ function Form({ d, options }: { d: Full | null; options: Options }) {
       <Field label="Date" error={fields.load_date}>{(p) => <Input {...p} type="date" value={v.load_date} onChange={(e) => setV({ ...v, load_date: e.target.value })} />}</Field>
     </div>
     <div>
+      {v.direction === 'load' && <div className="mb-4 max-w-5xl"><Button disabled={!v.vehicle_id || !v.from_warehouse_id} busy={busy} onClick={() => void suggest()}><Sparkles size={15} />Suggest what to load</Button>
+        {plan && <div role="status" className="mt-3 rounded-md border border-line p-4"><p>{plan.lines.some((l) => Number(l.quantity) > 0) ? <>From what {plan.vehicle} sold in the last 12 weeks{plan.stops > 0 && ` and what the ${plan.stops} customers of that day usually buy`}, less what is still in the van. Change anything before you save.</> : plan.lines.length ? 'The warehouse has none of the items this van usually sells.' : 'Nothing to suggest: the van still has enough, or it has not sold anything in the last 12 weeks.'}</p>
+          {plan.capacity_kg && Number(plan.weight_kg) > 0 && <p className="mt-1 text-muted">About {Number(plan.weight_kg)} of {Number(plan.capacity_kg)} kg{plan.without_weight > 0 && `, without ${plan.without_weight} items that have no weight`}.</p>}
+          {plan.lines.some((l) => l.limit) && <ul className="mt-2 space-y-0.5 text-amber-800">{plan.lines.filter((l) => l.limit).slice(0, 8).map((l) => <li key={l.item.id}>{l.item.name}: {Number(l.wanted)} would be good, {Number(l.quantity)} {l.limit === 'stock' ? 'in the warehouse' : 'fit by weight'}</li>)}</ul>}</div>}</div>}
       <ItemScan onItem={(s) => setLines((x) => { const same = x.find((l) => l.item?.id === s.item.id); if (same) return x.map((l) => (l === same ? { ...l, quantity: String((Number(l.quantity) || 0) + 1) } : l)); const free = x.findIndex((l) => !l.item); return free >= 0 ? x.map((l, i) => (i === free ? { ...l, item: s.item } : l)) : [...x, { ...blank(), item: s.item }]; })} />
       <LineTable cols="minmax(14rem,1fr) 15rem 8rem 5rem" heads={['Item', 'Batch', 'Quantity', 'Unit']} lines={lines} onRemove={(l) => setLines((x) => (x.length > 1 ? x.filter((y) => y.key !== l.key) : [blank()]))} onAdd={() => setLines((x) => [...x, blank()])}
         cells={(l, n) => [

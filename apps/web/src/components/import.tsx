@@ -11,6 +11,7 @@ import { Badge, Button, Checkbox, ErrorNote, Field, Loading, Section, Select, Ta
 export const IMPORTS = {
   items: { needs: ['items'], list: '/items', by: 'SKU' }, customers: { needs: ['customers'], list: '/customers', by: 'code' }, suppliers: { needs: ['suppliers'], list: '/suppliers', by: 'code' }, price_lists: { needs: ['price_lists'], list: '/price-lists', by: 'list, item and unit' },
   unpaid_invoices: { needs: ['invoices', 'journals'], list: '/invoices', by: '' }, unpaid_bills: { needs: ['bills', 'journals'], list: '/bills', by: '' },
+  customer_advances: { needs: ['payments_received', 'journals'], list: '/payments-received', by: '' }, supplier_advances: { needs: ['payments_made', 'journals'], list: '/payments-made', by: '' },
 } as const;
 export type Entity = keyof typeof IMPORTS;
 export const isEntity = (s: string): s is Entity => s in IMPORTS;
@@ -101,7 +102,7 @@ export function ImportPage({ entity }: { entity: Entity }) {
           <div className="mt-5 flex gap-2"><Button variant="primary" busy={busy} disabled={!good} onClick={() => run(async () => { setDone(await api('POST', `/imports/${job.id}/confirm`, {})); await past.reload(); })}>Import {good} {many}</Button><Button onClick={reset}>Choose another file</Button></div>
         </Section>}
         {done && <Section title="Import finished"><p className="text-base">{done.added} added, {done.updated} updated, {done.skipped} skipped.</p><div className="mt-4 flex gap-2"><Link href={list} className={primaryLink}>Open the list</Link><Button onClick={reset}>Import another file</Button></div></Section>}
-        {!!past.data?.filter((p) => p.entity === entity).length && <Section title="Earlier imports" description={entity.startsWith('unpaid') ? 'An import can be undone until something is paid on one of them.' : 'An import can be undone until one of its records is used in a document.'}><Table head={['Date', 'File', 'Rows', 'Status', '']}>{past.data.filter((p) => p.entity === entity).map((p) => <tr key={p.id}><Td>{date(p.created_at, true)}</Td><Td>{p.file_name}</Td><Td>{p.ok_rows} / {p.total_rows}</Td><Td><Badge>{words(p.status)}</Badge></Td><Td className="text-end">{p.status === 'imported' && can(`${IMPORTS[entity].needs[0]}:delete`) && <Button disabled={busy} onClick={() => run(async () => { await api('POST', `/imports/${p.id}/undo`, {}); await past.reload(); })}>Undo</Button>}</Td></tr>)}</Table></Section>}
+        {!!past.data?.filter((p) => p.entity === entity).length && <Section title="Earlier imports" description={entity.startsWith('unpaid') ? 'An import can be undone until something is paid on one of them.' : entity.endsWith('advances') ? 'An import can be undone until one of the advances is used.' : 'An import can be undone until one of its records is used in a document.'}><Table head={['Date', 'File', 'Rows', 'Status', '']}>{past.data.filter((p) => p.entity === entity).map((p) => <tr key={p.id}><Td>{date(p.created_at, true)}</Td><Td>{p.file_name}</Td><Td>{p.ok_rows} / {p.total_rows}</Td><Td><Badge>{words(p.status)}</Badge></Td><Td className="text-end">{p.status === 'imported' && can(`${IMPORTS[entity].needs[0]}:delete`) && <Button disabled={busy} onClick={() => run(async () => { await api('POST', `/imports/${p.id}/undo`, {}); await past.reload(); })}>Undo</Button>}</Td></tr>)}</Table></Section>}
       </div>
     </FormPage>
   );

@@ -17,8 +17,8 @@ import { Reason } from './detail';
 interface Row { id: string; number: string; status: string; doc_date: string; customer: string; warehouse: string; sales_order: string | null; driver_name: string | null }
 interface Full extends Omit<Row, 'customer' | 'sales_order'> {
   customer: Party; company: Letterhead; sales_order_id: string | null; warehouse_id: string; notes: string | null; void_reason: string | null; received_by: string | null; delivered_at: string | null; latitude: string | null; longitude: string | null;
-  invoiced: boolean; has_signature: boolean; has_photo: boolean; related: Related[]; history: Event[];
-  lines: { id: string; item_id: string; unit_id: string; unit: string; description: string; sku: string; part_number?: string | null; warranty_months?: number | null; quantity: string; batch_id: string | null; sales_order_item_id: string | null; batches: { batch_number: string; expires_on: string | null; quantity: string }[] }[];
+  refused_reason: string | null; invoiced: boolean; has_signature: boolean; has_photo: boolean; related: Related[]; history: Event[];
+  lines: { id: string; item_id: string; unit_id: string; unit: string; description: string; sku: string; part_number?: string | null; warranty_months?: number | null; quantity: string; sent_quantity?: string | null; batch_id: string | null; sales_order_item_id: string | null; batches: { batch_number: string; expires_on: string | null; quantity: string }[] }[];
 }
 export function DeliveriesPage() {
   const { date } = useMe();
@@ -66,10 +66,10 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
       {(failed || message) && <div className="px-5 pt-4">{failed ? <ErrorNote error={failed} /> : <p role="status" className="rounded-md bg-amber-50 px-3 py-2 text-amber-900">{message}</p>}</div>}
       {step && <NextStep action={action}>{step}</NextStep>}
       {d.status === 'void' && d.void_reason && <Stopped>Void: {d.void_reason}</Stopped>}
-      <DocFacts related={d.related}><Fact label={t('Status')}><Status value={d.status} /></Fact><Fact label="Received by">{d.received_by}</Fact><Fact label="Signed">{d.delivered_at && date(d.delivered_at, true)}</Fact>{d.latitude && d.longitude && <Fact label="Place"><a className="text-brand hover:underline" target="_blank" rel="noopener noreferrer" href={`https://www.google.com/maps?q=${Number(d.latitude)},${Number(d.longitude)}`}>Open map</a></Fact>}</DocFacts>
+      <DocFacts related={d.related}><Fact label={t('Status')}><Status value={d.status} /></Fact><Fact label="Received by">{d.received_by}</Fact><Fact label="Signed">{d.delivered_at && date(d.delivered_at, true)}</Fact>{d.refused_reason && <Fact label="Not taken because">{d.refused_reason}</Fact>}{d.latitude && d.longitude && <Fact label="Place"><a className="text-brand hover:underline" target="_blank" rel="noopener noreferrer" href={`https://www.google.com/maps?q=${Number(d.latitude)},${Number(d.longitude)}`}>Open map</a></Fact>}</DocFacts>
       <Paper company={d.company} one="delivery note" number={d.number} status={d.status} party={d.customer} partyLabel="Deliver to" partyPath="/customers" notes={d.notes}
         facts={[['Date', date(d.doc_date)], ['Driver', d.driver_name], ['From', d.warehouse]]} heads={['#', 'Item', 'Qty']}
-        rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{under(l)}</p>{l.batches.map((b) => <p key={b.batch_number} className="text-xs text-muted">Batch {b.batch_number}{b.expires_on && `, expires ${date(b.expires_on)}`}{l.batches.length > 1 && `: ${Number(b.quantity)}`}</p>)}</td><td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p></td></tr>)}>
+        rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{under(l)}</p>{l.batches.map((b) => <p key={b.batch_number} className="text-xs text-muted">Batch {b.batch_number}{b.expires_on && `, expires ${date(b.expires_on)}`}{l.batches.length > 1 && `: ${Number(b.quantity)}`}</p>)}</td><td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{l.sent_quantity && <p className="text-xs text-red-700">{+(Number(l.sent_quantity) - Number(l.quantity)).toFixed(4)} not taken</p>}</td></tr>)}>
         {(d.has_signature || d.has_photo) && <div className="mt-8 flex flex-wrap gap-8">{d.has_signature && <div><p className="text-muted">Received by {d.received_by}</p><img src={`/api/v1${url}/files/signature`} alt={`Signature of ${d.received_by}`} className="mt-1 h-20 border-b border-line object-contain" /></div>}{d.has_photo && <div><p className="text-muted">Photo of the delivery</p><img src={`/api/v1${url}/files/photo`} alt="Delivered goods" className="mt-1 max-h-48 rounded-md border border-line" /></div>}</div>}
       </Paper>
       <History events={d.history} />
@@ -147,15 +147,25 @@ export function Sign({ d, onClose, onDone }: { d: { id: string; number: string; 
   const [name, setName] = useState('');
   const [signature, setSignature] = useState<string | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
+  /** Only when the customer did not take everything: each line with what they took. */
+  const [taken, setTaken] = useState<{ id: string; name: string; unit: string; sent: string; quantity: string }[] | null>(null);
+  const [reason, setReason] = useState('');
   const { run, busy, error, fields } = useAction();
   return <Dialog title={`Delivery to ${d.customer.name}`} onClose={onClose}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => {
     if (!signature) throw new Error('Ask the customer to sign in the box');
+    const bad = taken?.find((l) => !isNumber(l.quantity || '0', true) || Number(l.quantity || 0) > Number(l.sent));
+    if (bad) throw new Error(`${bad.name}: enter a quantity from 0 to ${bad.sent}`);
     const p = await place();
-    const r = await api<Signed>('POST', `/delivery-notes/${d.id}/sign`, { received_by: name, signature, photo, ...(p && { latitude: p.coords.latitude, longitude: p.coords.longitude }) });
+    const r = await api<Signed>('POST', `/delivery-notes/${d.id}/sign`, { received_by: name, signature, photo, ...(taken && { accepted: taken.map((l) => ({ line: l.id, quantity: l.quantity || '0' })), refused_reason: reason || null }), ...(p && { latitude: p.coords.latitude, longitude: p.coords.longitude }) });
     onClose();
     await onDone(r);
   }); }}>
     <p className="text-muted">{d.lines.length} {d.lines.length === 1 ? 'item' : 'items'} on {d.number}.{d.status === 'draft' && ' The goods leave the stock when you save.'}</p>
+    {taken ? <fieldset className="space-y-2"><legend className="mb-1.5 font-medium">What did the customer take?</legend>
+      <ul className="max-h-60 divide-y divide-line overflow-y-auto border-y border-line">{taken.map((l) => <li key={l.id} className="flex items-center gap-3 py-2"><span className="min-w-0 flex-1">{l.name}</span><Input className="w-20! text-end" inputMode="decimal" aria-label={`Taken of ${l.name}`} value={l.quantity} onChange={(e) => setTaken(taken.map((x) => (x.id === l.id ? { ...x, quantity: e.target.value } : x)))} /><span className="w-24 text-muted">of {l.sent} {l.unit}</span></li>)}</ul>
+      <Field label="Why not everything?" error={fields.refused_reason}>{(p) => <Input {...p} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />}</Field>
+      <p className="text-muted">The rest goes back to the stock, and the invoice is only for what they took.</p></fieldset>
+      : <button type="button" className="text-brand hover:underline" onClick={() => void run(async () => { const full = await api<Full>('GET', `/delivery-notes/${d.id}`); setTaken(full.lines.map((l) => ({ id: l.id, name: l.description, unit: l.unit, sent: plain(l.quantity), quantity: plain(l.quantity) }))); })}>The customer did not take everything</button>}
     <Field label="Name of the person who receives the goods" required error={fields.received_by}>{(p) => <Input {...p} required maxLength={120} autoComplete="off" value={name} onChange={(e) => setName(e.target.value)} />}</Field>
     <SignaturePad onChange={setSignature} />
     <div className="flex items-center gap-4"><label className={`${linkButton} cursor-pointer`}><Camera size={16} />{photo ? 'Take another photo' : 'Add a photo'}<input type="file" accept="image/*" capture="environment" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; if (f) void run(async () => setPhoto(await shrink(f))); }} /></label>{photo && <img src={photo} alt="Delivered goods" className="h-16 rounded border border-line" />}</div>

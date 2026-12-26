@@ -58,3 +58,37 @@ export async function dropOld(tx: Tx, me: Ctx, side: 'invoice' | 'bill', ids: st
     if (side === 'invoice') await tx.invoices.update({ where: { id: d.id }, data }); else await tx.bills.update({ where: { id: d.id }, data });
   }
 }
+
+export interface Advance { party_id: string; doc_date: string; amount: string; reference: string | null }
+const paid = (side: 'customer' | 'supplier', a: Advance) => ({ method: 'opening', status: { not: 'void' }, payment_date: day(a.doc_date), reference: a.reference, ...(side === 'customer' ? { amount: a.amount } : { OR: [{ amount: a.amount }, { foreign_amount: a.amount }] }) });
+export const advanceExists = async (tx: Tx, side: 'customer' | 'supplier', a: Advance) =>
+  !!(side === 'customer' ? await tx.payments_received.count({ where: { ...paid(side, a), customer_id: a.party_id } }) : await tx.payments_made.count({ where: { ...paid(side, a), supplier_id: a.party_id } }));
+/** Money that was paid in advance before the start here. It can be used on invoices like any other payment, but no cash box or bank here took it. */
+export async function advance(tx: Tx, me: Ctx, side: 'customer' | 'supplier', a: Advance) {
+  const s = await settings(tx);
+  const own = { company_id: me.companyId, created_by: me.userId, payment_date: day(a.doc_date), method: 'opening', reference: a.reference, status: 'posted' };
+  let p;
+  if (side === 'customer') {
+    const c = await tx.customers.findUniqueOrThrow({ where: { id: a.party_id } });
+    p = await tx.payments_received.create({ data: { ...own, number: await nextNumber(tx, 'payment_received'), customer_id: c.id, amount: a.amount, currency: s.currency, salesman_id: c.salesman_id } });
+  } else {
+    const fx = await fxFor(tx, await tx.suppliers.findUniqueOrThrow({ where: { id: a.party_id } }), s, null, day(a.doc_date));
+    p = await tx.payments_made.create({ data: { ...own, number: await nextNumber(tx, 'payment_made'), supplier_id: a.party_id, currency: fx?.currency ?? s.currency, amount: fx ? new D(a.amount).mul(fx.rate).toDecimalPlaces(s.decimals, D.ROUND_HALF_UP) : a.amount, ...(fx && { exchange_rate: fx.rate, foreign_amount: a.amount }) } });
+  }
+  const type = side === 'customer' ? 'payment_received' : 'payment_made';
+  const sign = side === 'customer' ? 1 : -1;
+  await post(tx, me, { date: p.payment_date, memo: `Paid in advance before the start: ${p.number}`, type, id: p.id }, [{ account: 'opening_equity', debit: p.amount.mul(sign) }, { account: side === 'customer' ? 'receivable' : 'payable', credit: p.amount.mul(sign), [`${side}_id`]: a.party_id }]);
+  await audit(tx, me, 'create', type, p.id, `Brought over the advance ${p.number}`);
+  return p.id;
+}
+export async function dropAdvances(tx: Tx, me: Ctx, side: 'customer' | 'supplier', ids: string[]) {
+  const where = { where: { id: { in: ids }, status: 'posted' } };
+  const rows = side === 'customer' ? await tx.payments_received.findMany(where) : await tx.payments_made.findMany(where);
+  for (const p of rows) {
+    const used = side === 'customer' ? (await tx.payment_allocations.count({ where: { payment_id: p.id } })) + (await tx.refunds.count({ where: { payment_received_id: p.id, status: 'posted' } })) : (await tx.bill_allocations.count({ where: { payment_id: p.id } })) + (await tx.refunds.count({ where: { payment_made_id: p.id, status: 'posted' } }));
+    if (used) throw new ConflictException(`${p.number} was already used or given back`);
+    await reverse(tx, me, side === 'customer' ? 'payment_received' : 'payment_made', p.id, p.payment_date, `Import undone: ${p.number}`);
+    const data = { status: 'void', void_reason: 'Import undone' };
+    if (side === 'customer') await tx.payments_received.update({ where: { id: p.id }, data }); else await tx.payments_made.update({ where: { id: p.id }, data });
+  }
+}

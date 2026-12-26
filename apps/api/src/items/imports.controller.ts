@@ -14,7 +14,7 @@ import { openDay } from '../ledger/ledger.js';
 import { saveSupplier, supplierFields, supplierUsed } from '../purchases/suppliers.controller.js';
 import { COLUMNS, ENTITIES, template, type Entity } from './import-columns.js';
 import { itemFields, itemUsed, price as anyPrice, saveItem } from './items.controller.js';
-import { dropOld, oldBill, oldBillExists, oldInvoice, oldInvoiceExists, type Old } from './opening.js';
+import { advance, advanceExists, dropAdvances, dropOld, oldBill, oldBillExists, oldInvoice, oldInvoiceExists, type Advance, type Old } from './opening.js';
 
 const cell = z.union([z.string().max(2000), z.number(), z.boolean(), z.null()]).transform((v) => (v === null ? '' : String(v).trim()));
 const upload = z.strictObject({ file_name: text(200), on_existing: z.enum(['skip', 'update']), rows: z.array(z.record(z.string().max(60), cell)).min(1, 'The file has no rows').max(2000, 'Import at most 2,000 rows at a time') });
@@ -38,7 +38,7 @@ const problems = (e: z.ZodError) => e.issues.map((i) => `${String(i.path[0] ?? '
 
 const Entities = Object.fromEntries(ENTITIES.map((e) => [e, e])) as { [E in Entity]: E };
 /** Which rights an import needs. Old invoices and bills change the books, so they also need the right to enter journals. */
-const NEEDS: Record<Entity, string[]> = { items: ['items'], customers: ['customers'], suppliers: ['suppliers'], price_lists: ['price_lists'], unpaid_invoices: ['invoices', 'journals'], unpaid_bills: ['bills', 'journals'] };
+const NEEDS: Record<Entity, string[]> = { items: ['items'], customers: ['customers'], suppliers: ['suppliers'], price_lists: ['price_lists'], unpaid_invoices: ['invoices', 'journals'], unpaid_bills: ['bills', 'journals'], customer_advances: ['payments_received', 'journals'], supplier_advances: ['payments_made', 'journals'] };
 const may = (me: Ctx, entity: string, action: 'create' | 'edit' | 'delete') => !!NEEDS[entity as Entity]?.every((m) => me.permissions.has(`${m}:${m === 'journals' ? 'create' : action}`));
 const COUNT = /^\d{1,12}(\.\d{1,4})?$/;
 /** Finds one record by its full name. Two with the same name are not guessed between. */
@@ -206,7 +206,11 @@ export class ImportsController {
   checkInvoices(@Me() me: Ctx, @Body(new Zod(upload)) b: Upload) { return this.check(me, 'unpaid_invoices', b, (tx) => this.old(tx, 'customer')); }
   @Allow('bills', 'create') @Post('unpaid_bills')
   checkBills(@Me() me: Ctx, @Body(new Zod(upload)) b: Upload) { return this.check(me, 'unpaid_bills', b, (tx) => this.old(tx, 'supplier')); }
-  private async old(tx: Tx, side: 'customer' | 'supplier') {
+  @Allow('payments_received', 'create') @Post('customer_advances')
+  checkCustomerAdvances(@Me() me: Ctx, @Body(new Zod(upload)) b: Upload) { return this.check(me, 'customer_advances', b, (tx) => this.old(tx, 'customer', true)); }
+  @Allow('payments_made', 'create') @Post('supplier_advances')
+  checkSupplierAdvances(@Me() me: Ctx, @Body(new Zod(upload)) b: Upload) { return this.check(me, 'supplier_advances', b, (tx) => this.old(tx, 'supplier', true)); }
+  private async old(tx: Tx, side: 'customer' | 'supplier', advances = false) {
     const s = await settings(tx);
     const now = today(s.timezone);
     const find = { where: { deleted_at: null }, select: { id: true, code: true, name: true, payment_terms_days: true } };
@@ -223,11 +227,24 @@ export class ImportsController {
       else if (!party) errors.push(`${side}: “${r[side]}” is not in your ${side}s yet`);
       else if (party === 'two') errors.push(`${side}: Two ${side}s are called “${r[side]}”. Write the code`);
       const number = (r.number ?? '').slice(0, 60);
-      if (!number) errors.push('number: Required');
+      if (!number && !advances) errors.push('number: Required');
       const date = isoDate(r.date ?? '');
       if (!date) errors.push(`date: ${r.date ? 'Write it as year-month-day' : 'Required'}`);
       else if (day(date) > now) errors.push('date: Is in the future');
       else if (day(date) < first) errors.push('date: The books of this day are closed');
+      if (advances) {
+        const v = num(blank(r.amount));
+        if (v === undefined || v === null) errors.push('amount: Required');
+        else if (!COUNT.test(v) || Number(v) <= 0) errors.push('amount: Enter an amount, more than 0');
+        else if ((v.split('.')[1]?.replace(/0+$/, '').length ?? 0) > s.decimals) errors.push(`amount: At most ${s.decimals} decimals`);
+        if (errors.length) return { errors, existing: null };
+        const a: Advance = { party_id: (party as { id: string }).id, doc_date: date!, amount: v!, reference: r.reference?.slice(0, 100) || null };
+        const key = JSON.stringify(a);
+        if (seen.has(key)) errors.push('reference: This advance is in the file twice. Write a reference on each');
+        seen.add(key);
+        if (await advanceExists(tx, side, a)) errors.push('amount: This advance was already entered');
+        return { input: errors.length ? undefined : a, errors, existing: null };
+      }
       const due = r.due_date ? isoDate(r.due_date) : date && party && party !== 'two' ? addDays(day(date), party.payment_terms_days).toISOString().slice(0, 10) : null;
       if (r.due_date && !due) errors.push('due date: Write it as year-month-day');
       if (due && date && due < date) errors.push('due date: Is before the date');
@@ -313,6 +330,7 @@ export class ImportsController {
         } else if (job.entity === 'customers') recordId = (await saveCustomer(tx, me, existing, input)).customer.id;
         else if (job.entity === 'suppliers') recordId = await this.supplier(tx, me, existing, input);
         else if (job.entity === 'price_lists') recordId = await this.price(tx, me, existing, input);
+        else if (job.entity === 'customer_advances' || job.entity === 'supplier_advances') recordId = await advance(tx, me, job.entity === 'customer_advances' ? 'customer' : 'supplier', input);
         else recordId = await (job.entity === 'unpaid_invoices' ? oldInvoice : oldBill)(tx, me, input);
         if (existing) updated++; else added++;
         await tx.import_rows.update({ where: { id: r.id }, data: { status: 'imported', record_id: recordId } });
@@ -356,6 +374,7 @@ export class ImportsController {
       else if (job.entity === 'suppliers') await tx.suppliers.deleteMany({ where: { id: { in: added } } });
       else if (job.entity === 'price_lists') await tx.price_list_items.deleteMany({ where: { id: { in: added } } });
       else if (job.entity === 'unpaid_invoices' || job.entity === 'unpaid_bills') await dropOld(tx, me, job.entity === 'unpaid_invoices' ? 'invoice' : 'bill', added);
+      else if (job.entity === 'customer_advances' || job.entity === 'supplier_advances') await dropAdvances(tx, me, job.entity === 'customer_advances' ? 'customer' : 'supplier', added);
       else await tx.customers.deleteMany({ where: { id: { in: added } } });
       await tx.import_jobs.update({ where: { id }, data: { status: 'undone' } });
       await audit(tx, me, 'import_undo', job.entity, id, `Undid the import of ${job.file_name} (${added.length} records)`);

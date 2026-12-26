@@ -7,7 +7,9 @@ export const SIDES = {
   supplier: { payments: { module: 'payments_made', path: '/payments-made', title: 'Payments Made', one: 'payment' }, credits: { module: 'supplier_credits', path: '/supplier-credits', title: 'Supplier Credits', one: 'supplier credit' }, party: 'Supplier', parties: '/suppliers', doc: 'bill', docs: '/bills' },
 } as const;
 export const METHODS: [string, string][] = [['cash', 'Cash'], ['bank', 'Bank transfer'], ['card', 'Card'], ['cheque', 'Cheque']];
-export const method = (m: string) => METHODS.find(([k]) => k === m)?.[1] ?? m;
+/** Paid in advance before the company started here. It only comes from an import. */
+export const OPENING: [string, string] = ['opening', 'Opening balance'];
+export const method = (m: string) => [...METHODS, OPENING].find(([k]) => k === m)?.[1] ?? m;
 
 export interface Account { id: string; name: string; kind: string }
 export interface OpenDoc { id: string; number: string; doc_date: string; due_date: string; total: string; balance: string; reference: string | null }

@@ -90,8 +90,8 @@ export async function daySummary(tx: Tx, date: Date) {
   const n = (v: Dec | null | undefined) => v ?? new D(0);
   const inv = await tx.invoices.aggregate({ where: { doc_date: date, status: 'posted', is_opening: false }, _sum: { total: true }, _count: true });
   const credit = await tx.credit_notes.aggregate({ where: { doc_date: date, status: 'posted' }, _sum: { total: true } });
-  const received = await tx.payments_received.groupBy({ by: ['method'], where: { payment_date: date, status: 'posted' }, _sum: { amount: true } });
-  const paid = await tx.payments_made.aggregate({ where: { payment_date: date, status: 'posted' }, _sum: { amount: true } });
+  const received = await tx.payments_received.groupBy({ by: ['method'], where: { method: { not: 'opening' }, payment_date: date, status: 'posted' }, _sum: { amount: true } });
+  const paid = await tx.payments_made.aggregate({ where: { method: { not: 'opening' }, payment_date: date, status: 'posted' }, _sum: { amount: true } });
   const spent = await tx.expenses.aggregate({ where: { expense_date: date, status: 'posted' }, _sum: { amount: true } });
   const refunds = await tx.refunds.aggregate({ where: { refund_date: date, status: 'posted' }, _sum: { amount: true } });
   const owed = await tx.$queryRaw<{ k: string; b: Dec }[]>`SELECT a.system_key AS k, sum(l.debit - l.credit) AS b FROM journal_lines l JOIN journals j ON j.id = l.journal_id JOIN accounts a ON a.id = l.account_id WHERE a.system_key IN ('receivable','payable') AND j.status = 'posted' AND j.journal_date <= ${date}::date GROUP BY 1`;
