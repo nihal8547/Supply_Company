@@ -23,6 +23,14 @@ pnpm dev                   # web on :3000, API on :4000
 
 Sign in as the platform admin (the Superadmin), create a company, and give its owner the temporary password.
 
+### Demo data
+
+```sh
+pnpm demo                  # with the app stopped; takes less than a minute
+```
+
+It makes the company **Demo Supplies Trading** with half a year of business on every page, a user for each role, and five more companies for the Superadmin pages, then prints the sign-ins. Other companies are not touched. It refuses to run with `NODE_ENV=production`, because its passwords are public. `pnpm demo --again` suspends the old demo companies and makes new ones; nothing is deleted. Use a separate database if you do not want them beside your own companies.
+
 ### Superadmin
 
 Everyone signs in on the same page. A platform admin lands on **Platform** and can: add a company with its first owner, choose its plan (users, WhatsApp numbers, AI budget and modules are enforced) and the day it is paid until, suspend and activate it, give its owner a new password or email, add more platform admins, and set the name, logo and colour of the product. Every step is written down in Activity, and in the company's own audit log.

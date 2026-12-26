@@ -27,6 +27,8 @@ jobs:
       - run: pnpm --filter api generate
       - run: pnpm typecheck
       - run: pnpm test
+      - run: pnpm db:setup && pnpm demo
+        env: { PLATFORM_ADMIN_EMAIL: admin@example.com, PLATFORM_ADMIN_PASSWORD: first-Secret-77 }
       - run: pnpm --filter web build
   driver:
     runs-on: ubuntu-latest
