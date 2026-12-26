@@ -48,8 +48,11 @@ describe('every address', () => {
     expect(routes.filter((r) => !r.access)).toEqual([]);
     expect(routes.filter((r) => r.access.kind === 'public').map((r) => `${r.method} ${r.path}`).sort()).toMatchInlineSnapshot(`
       [
+        "GET /auth/branding",
         "GET /health",
+        "POST /auth/forgot",
         "POST /auth/login",
+        "POST /auth/reset",
         "POST /trips/positions",
       ]
     `);

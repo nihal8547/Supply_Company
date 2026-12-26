@@ -5,14 +5,16 @@ import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { forget } from '@/lib/offline';
+import { leaveSupport } from '@/lib/support';
 import { AskBubble } from './ai/ask';
 import { useMe } from './me';
 import { Bell } from './notifications';
-import { cx, Dialog, Input, Sheet } from './ui';
+import { Button, cx, Dialog, Input, Sheet } from './ui';
 
 const ICONS: Record<string, LucideIcon> = { home: Home, crm: Users, sales: ShoppingBag, purchases: ShoppingCart, inventory: Package, van: Truck, accounts: Landmark, reports: BarChart3, ai: Bot, automation: Zap, settings: Settings, platform: Building2 };
-const PLATFORM_ICONS: Record<string, LucideIcon> = { Companies: Building2, Plans: LayoutGrid, Usage: BarChart3, Branding: Settings };
-const PLATFORM = { key: 'platform', name: 'Platform', items: ['Companies', 'Plans', 'Usage', 'Branding'].map((name) => ({ key: name, name, path: `/platform/${name.toLowerCase()}`, phase: 1 })) };
+/** The pages a phone shows at the bottom; the others are in its menu. */
+const PLATFORM_ICONS: Record<string, LucideIcon> = { Dashboard: Home, Companies: Building2, Plans: LayoutGrid, Usage: BarChart3 };
+const PLATFORM = { key: 'platform', name: 'Platform', items: ['Dashboard', 'Companies', 'Plans', 'Usage', 'Admins', 'Activity', 'Branding'].map((name) => ({ key: name, name, path: `/platform/${name.toLowerCase()}`, phase: 1 })) };
 
 /** Lists that the search box in the top bar can search. */
 const SEARCHABLE = ['customers', 'items', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'enquiries', 'suppliers', 'purchase_orders', 'goods_receipts', 'bills', 'stock', 'batches', 'transfers', 'stock_counts', 'price_lists', 'payments_received', 'payments_made', 'credit_notes', 'supplier_credits', 'expenses', 'cheques', 'vehicles', 'van_loading', 'van_sales', 'van_settlement', 'routes', 'trips', 'van_reports', 'journals', 'chart_of_accounts', 'ageing_reports', 'sales_reports', 'inventory_reports', 'inbox', 'message_log', 'recurring_invoices', 'recurring_journals'];
@@ -30,7 +32,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
   const address = usePathname();
   const path = PART_OF[`/${address.split('/')[1]}`] ?? address;
   const router = useRouter();
-  const groups = useMemo(() => (me.user.is_platform_admin ? [PLATFORM] : me.sidebar), [me]);
+  const groups = useMemo(() => (me.platform ? [PLATFORM] : me.sidebar), [me]);
   const current = groups.find((g) => g.items.some((i) => path.startsWith(i.path)))?.key;
   const [open, setOpen] = useState<string | undefined>(current);
   /** What the bar at the bottom of a phone has opened: a group's pages, the whole menu or the list of new records. */
@@ -42,7 +44,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
     addEventListener('keydown', onKey);
     return () => removeEventListener('keydown', onKey);
   }, []);
-  const signOut = async () => { await api('POST', '/auth/logout').catch(() => {}); await forget(me.user.id); router.replace('/login'); };
+  const signOut = async () => { leaveSupport(); await api('POST', '/auth/logout').catch(() => {}); await forget(me.user.id); router.replace('/login'); };
 
   const [small, setSmall] = useState(false);
   useEffect(() => { setSmall(localStorage.getItem('sidebar') === 'small'); }, []);
@@ -100,9 +102,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
             </div>
           </details>
         </div>
+        {me.support && <Notice><span className="me-auto">{t('Support view: you see this company as it is, but cannot change anything.')}</span><Button onClick={() => { leaveSupport(); location.assign('/platform/companies'); }}>{t('Leave')}</Button></Notice>}
+        {me.company?.plan_ends_on && !me.support && <Notice><span>{t(me.company.plan_ends_on.slice(0, 10) < me.today ? 'Your plan ended on' : 'Your plan ends on')} <b>{me.date(`${me.company.plan_ends_on.slice(0, 10)}T12:00:00Z`)}</b>. {t('Contact us to renew it.')} {me.branding.support_email && <a dir="ltr" className="underline" href={`mailto:${me.branding.support_email}`}>{me.branding.support_email}</a>}</span></Notice>}
         <main className="flex-1 overflow-y-auto">{children}</main>
         <nav aria-label={t('Main')} className="flex shrink-0 border-t border-line bg-white pb-[env(safe-area-inset-bottom)] md:hidden print:hidden">
-          {me.user.is_platform_admin ? PLATFORM.items.map((i) => <Tab key={i.key} icon={PLATFORM_ICONS[i.key]!} label={t(i.name)} on={path.startsWith(i.path)} href={i.path} />) : <>
+          {me.platform ? <>{PLATFORM.items.filter((i) => PLATFORM_ICONS[i.key]).map((i) => <Tab key={i.key} icon={PLATFORM_ICONS[i.key]!} label={t(i.name)} on={path.startsWith(i.path)} href={i.path} />)}<Tab icon={Menu} label={t('Menu')} on={path.startsWith('/platform/') && !PLATFORM.items.some((i) => PLATFORM_ICONS[i.key] && path.startsWith(i.path))} onClick={() => setSheet('menu')} /></> : <>
             <Tab icon={Home} label={t('Home')} on={path.startsWith('/dashboard') && !sheet} href="/dashboard" />
             {tabs[0] && <Tab icon={ICONS[tabs[0].key]!} label={t(tabs[0].name)} on={current === tabs[0].key} onClick={() => setSheet(tabs[0]!.key)} />}
             {!!quick.length && <button aria-label={t('Create new')} onClick={() => setSheet('new')} className="grid flex-1 place-items-center"><span className="grid size-11 place-items-center rounded-full bg-brand text-white"><Plus size={22} /></span></button>}
@@ -115,10 +119,12 @@ export function Shell({ children }: { children: React.ReactNode }) {
           : groups.filter((g) => sheet === 'menu' || g.key === sheet).map((g) => <SheetGroup key={g.key} name={sheet === 'menu' ? t(g.name) : undefined}>{g.items.map((i) => <SheetLink key={i.key} href={i.path} on={path === i.path || path.startsWith(`${i.path}/`)} onClick={() => setSheet(null)}>{t(i.name)}</SheetLink>)}</SheetGroup>)}
       </Sheet>}
       <AskBubble />
-      {finder && <Finder onClose={() => setFinder(false)} pages={me.user.is_platform_admin ? PLATFORM.items : me.pages} />}
+      {finder && <Finder onClose={() => setFinder(false)} pages={me.platform ? PLATFORM.items : me.pages} />}
     </div>
   );
 }
+
+const Notice = ({ children }: { children: React.ReactNode }) => <div role="status" className="flex shrink-0 items-center gap-3 border-b border-amber-200 bg-amber-50 px-4 py-2 text-amber-900 print:hidden">{children}</div>;
 
 function Tab({ icon: Icon, label, on, href, onClick }: { icon: LucideIcon; label: string; on: boolean; href?: string; onClick?: () => void }) {
   const className = cx('flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 pt-2 pb-1.5 text-[11px]', on ? 'font-medium text-brand' : 'text-muted');

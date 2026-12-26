@@ -3,14 +3,16 @@ import { useRouter } from 'next/navigation';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { translate } from '@/lib/i18n';
-import { ErrorNote, Spinner } from './ui';
+import { Button, ErrorNote, Spinner } from './ui';
 
 export interface NavItem { key: string; name: string; path: string; phase: number }
 export interface Link { key: string; label: string; kind: 'button' | 'tab' | 'card' | 'agent'; module: string }
 export interface Me {
   user: { id: string; name: string; email: string; language: 'en' | 'ar'; is_platform_admin: boolean; is_owner: boolean; must_change_password: boolean };
-  branding: { product_name: string; logo_url: string | null; primary_color: string };
-  company: { id: string; name: string; logo_url: string | null; timezone: string; paper_size: string; currency: { code: string; symbol: string; decimals: number } } | null;
+  branding: { product_name: string; logo_url: string | null; primary_color: string; support_email: string | null };
+  /** The platform's support is looking at a company that allowed it. Nothing can be changed. */
+  support: boolean;
+  company: { id: string; name: string; logo_url: string | null; timezone: string; paper_size: string; currency: { code: string; symbol: string; decimals: number }; /** Told to the owner when the paid time ends soon or is over. */ plan_ends_on: string | null } | null;
   sidebar: { key: string; name: string; items: NavItem[] }[];
   pages: NavItem[];
   /** Everything that is switched on, also when this person may not open it. */
@@ -20,6 +22,8 @@ export interface Me {
   links: Record<string, Link[]>;
 }
 interface Value extends Me {
+  /** Signed in to run the platform, not to look at a company. */
+  platform: boolean;
   reload: () => Promise<void>;
   can: (permission: string) => boolean;
   t: (s: string) => string;
@@ -54,6 +58,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!me) return;
     const html = document.documentElement;
+    localStorage.setItem('language', me.user.language); // the sign-in page speaks the same language next time
     html.lang = me.user.language;
     html.dir = me.user.language === 'ar' ? 'rtl' : 'ltr';
     html.style.setProperty('--brand', me.branding.primary_color);
@@ -68,7 +73,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     const whole = (s: string) => (me.user.language === 'ar' ? `\u2066${s}\u2069` : s);
     const { decimals = 2, code = '' } = me.company?.currency ?? {};
     return {
-      ...me, reload, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
+      ...me, reload, platform: me.user.is_platform_admin && !me.support, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
       today: new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date()),
       money: (v, withCode) => v == null ? '–' : whole(`${(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${withCode ? ` ${code}` : ''}`),
       clock: (d) => whole(new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: zone }).format(new Date(d))),
@@ -78,6 +83,7 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
 
   if (error && !me) return <div className="mx-auto mt-32 max-w-sm px-4"><ErrorNote error={error} /></div>;
   if (!value) return <div className="grid h-dvh place-items-center"><Spinner /></div>;
+  if (!value.company && !value.user.is_platform_admin) return <div className="mx-auto mt-32 max-w-sm space-y-4 px-4 text-center"><p className="text-base font-medium">{value.t('Your company’s account is paused')}</p><p className="text-muted">{value.t('Nothing is lost. Contact us to open it again.')} {value.branding.support_email && <a dir="ltr" className="text-brand" href={`mailto:${value.branding.support_email}`}>{value.branding.support_email}</a>}</p><Button onClick={async () => { await api('POST', '/auth/logout').catch(() => {}); router.replace('/login'); }}>{value.t('Sign out')}</Button></div>;
   // Pages printed straight from the browser use the company's paper too.
   return <Context value={value}><style>{`@page { size: ${value.company?.paper_size ?? 'A4'}; margin: 12mm }`}</style>{children}</Context>;
 }

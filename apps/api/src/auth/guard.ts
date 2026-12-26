@@ -11,6 +11,8 @@ import { loadAccess } from './access.js';
 import { ACCESS, SAVES_NOTHING, type Access, type AuthedRequest, type Ctx } from './context.js';
 import { SessionService } from './sessions.js';
 
+/** Which company platform support has open. */
+const SUPPORT = 'support';
 const UNSAFE = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 @Injectable()
@@ -50,7 +52,10 @@ export class AccessGuard implements CanActivate {
     const quota = await this.limiter.hit(`user:${identity.userId}:${write ? 'w' : 'r'}`, write ? 60 : 300, 60);
     res.setHeader('X-RateLimit-Remaining', quota.remaining);
 
+    // A platform admin who opened a company that allowed it. The cookie only names the company; the permission is looked up every time.
+    const supportFor = identity.isPlatformAdmin ? String(req.headers['x-support-company'] ?? (req.cookies as Record<string, unknown> | undefined)?.[SUPPORT] ?? '') : '';
     if (access.kind === 'signed-in') {
+      if (supportFor && (await this.supportAllowed(supportFor, req.method))) req.ctx = await this.db.tenant(supportFor, (tx) => loadAccess(tx, identity, supportFor, true));
       if (companyId && companyActive) req.ctx = await this.db.tenant(companyId, (tx) => loadAccess(tx, identity, companyId));
       return true;
     }
@@ -61,9 +66,8 @@ export class AccessGuard implements CanActivate {
       return true;
     }
 
-    const supportFor = identity.isPlatformAdmin ? String(req.headers['x-support-company'] ?? '') : '';
     const target = supportFor || companyId;
-    if (!target || (identity.isPlatformAdmin && !(await this.supportAllowed(target, req.method)))) throw new ForbiddenException('No access to this company');
+    if (!target || (identity.isPlatformAdmin && !(await this.supportAllowed(target, req.method)))) throw new ForbiddenException(supportFor && unsafe ? 'Support can only look, not change anything' : 'No access to this company');
     if (!supportFor && !companyActive) throw new ForbiddenException({ message: 'This company account is suspended', code: 'COMPANY_SUSPENDED' });
 
     const ctx = await this.db.tenant(target, async (tx) => {

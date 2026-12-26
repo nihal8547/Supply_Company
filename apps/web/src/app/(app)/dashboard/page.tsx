@@ -18,11 +18,11 @@ const STEPS = [
   { need: 'approval_rules:view', href: '/approval-rules', title: 'Approval Rules', text: 'Everything needs a person’s approval until you add rules here.' },
 ];
 export default function Dashboard() {
-  const { user, company, can, t, money, date } = useMe();
+  const { user, platform, company, can, t, money, date } = useMe();
   const router = useRouter();
-  const { data, error } = useLoad<Data>(user.is_platform_admin ? null : '/dashboard');
-  useEffect(() => { if (user.is_platform_admin) router.replace('/platform/companies'); }, [user, router]);
-  if (user.is_platform_admin) return null;
+  const { data, error } = useLoad<Data>(platform ? null : '/dashboard');
+  useEffect(() => { if (platform) router.replace('/platform/dashboard'); }, [platform, router]);
+  if (platform) return null;
   if (!data) return <Loading error={error} />;
   const steps = data.set_up ? [] : STEPS.filter((s) => can(s.need));
   const open = ([['Open enquiries', data.enquiries, '/enquiries'], ['Quotations waiting for an answer', data.quotations, '/quotations'], ['Orders to deliver or invoice', data.sales_orders, '/sales-orders'], ['Deliveries on the way', data.deliveries, '/delivery-notes?status=open'], ['Purchase orders to receive', data.purchase_orders, '/purchase-orders?status=open'], ['Payments to check', data.to_confirm, '/payments-received?status=draft'], ['Cheques due within 7 days', data.cheques_due, '/cheques?status=open'], ['Batches that expire within 30 days', data.expiring, '/batches?show=expiring&days=30']] as const).filter(([, n]) => n !== undefined);

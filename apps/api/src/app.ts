@@ -19,6 +19,7 @@ import { DailyAgents } from './ai/daily.js';
 import { Engine } from './ai/engine.js';
 import { Inside } from './ai/inside.js';
 import { ApprovalsController } from './approvals/approvals.controller.js';
+import { ResetController } from './auth/reset.js';
 import { AuthController } from './auth/auth.controller.js';
 import { Public } from './auth/context.js';
 import { AccessGuard } from './auth/guard.js';
@@ -63,6 +64,7 @@ import { RateLimiter } from './common/rate-limit.js';
 import { SafeSaves } from './common/saves.js';
 import { config } from './config.js';
 import { Db } from './db.js';
+import { PlatformAdminController } from './platform/admin.controller.js';
 import { PlatformController } from './platform/platform.controller.js';
 import { CompanyController } from './settings/company.controller.js';
 import { ModulesController } from './settings/modules.controller.js';
@@ -79,7 +81,7 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, PlatformController, CompanyController, ModulesController, UsersController, ApprovalsController,
+  controllers: [HealthController, AuthController, ResetController, PlatformController, PlatformAdminController, CompanyController, ModulesController, UsersController, ApprovalsController,
     ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,

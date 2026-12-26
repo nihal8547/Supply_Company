@@ -23,7 +23,7 @@ const STEPS: Record<string, string> = { list_records: 'Looking through the recor
 export function AskProvider({ children }: { children: React.ReactNode }) {
   const me = useMe();
   const path = usePathname();
-  const { data: state, reload } = useLoad<State>(me.company && me.can('ask:view') ? '/ai/state' : null);
+  const { data: state, reload } = useLoad<State>(me.company && !me.support && me.can('ask:view') ? '/ai/state' : null);
   const [chat, setChat] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [turns, setTurns] = useState<Turn[] | null>([]);

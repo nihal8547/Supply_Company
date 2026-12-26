@@ -45,6 +45,7 @@ export class AuthController {
       const who = { companyId: user.company_id, userId: user.id, userName: user.name, ip };
       await this.db.tenant(user.company_id, (tx) => audit(tx, who, 'login', 'user', user.id, `${user.name} signed in`));
     }
+    else await this.db.platform((tx) => tx.platform_logs.create({ data: { user_id: user.id, user_name: user.name, action: 'login', summary: `${user.name} signed in`, ip } }));
     if (body.token) return { token }; // mobile apps
     res.cookie(COOKIE, token, cookieOptions);
     return { ok: true };
@@ -105,12 +106,14 @@ export class AuthController {
     const ctx = req.ctx;
     const branding = await this.db.platform((tx) => tx.platform_settings.findUniqueOrThrow({ where: { id: 1 } }));
     const user = { id: who.userId, name: who.userName, email: who.email, language: who.language, is_platform_admin: who.isPlatformAdmin, is_owner: ctx?.isOwner ?? false, must_change_password: who.mustChangePassword };
-    const base = { user, branding: { product_name: branding.product_name, logo_url: branding.logo_url, primary_color: branding.primary_color } };
+    const base = { user, branding: { product_name: branding.product_name, logo_url: branding.logo_url, primary_color: branding.primary_color, support_email: branding.support_email }, support: ctx?.support ?? false };
     if (!ctx || who.mustChangePassword) return { ...base, company: null, sidebar: [], pages: [], modules: [], permissions: [], links: {} };
     const company = await this.db.tenant(ctx.companyId, async (tx) => {
       const c = await tx.companies.findUniqueOrThrow({ where: { id: ctx.companyId } });
       const s = await tx.company_settings.findFirstOrThrow({ include: { currencies: true } });
-      return { id: c.id, name: c.name, logo_url: c.logo_url, timezone: s.timezone, paper_size: s.paper_size, currency: s.currencies };
+      // Only the owner is told that the paid time ends.
+      const ends = ctx.isOwner ? (await tx.subscriptions.findFirst({ select: { ends_on: true } }))?.ends_on : null;
+      return { id: c.id, name: c.name, logo_url: c.logo_url, timezone: s.timezone, paper_size: s.paper_size, currency: s.currencies, plan_ends_on: ends && ends.getTime() < Date.now() + 14 * 86_400_000 ? ends : null };
     });
     return { ...base, company, ...navigation(ctx), can_see_cost: ctx.canSeeCost, approve_limit: ctx.approveLimit };
   }

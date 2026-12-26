@@ -3587,6 +3587,8 @@ model users {
   created_by                                                        String?             @db.Uuid
   created_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
   updated_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
+  password_resets                                                   password_resets[]
+  platform_logs                                                     platform_logs[]
   deleted_at                                                        DateTime?           @db.Timestamptz(6)
   agent_actions                                                     agent_actions[]
   ai_chats                                                          ai_chats[]
@@ -4084,4 +4086,32 @@ model saved_requests {
 
   @@id([company_id, user_id, key])
   @@index([company_id, created_at], map: "saved_requests_age")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model platform_logs {
+  id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String?  @db.Uuid
+  user_name  String
+  action     String
+  subject    String?
+  summary    String
+  ip         String?
+  created_at DateTime @default(now()) @db.Timestamptz(6)
+  users      users?   @relation(fields: [user_id], references: [id], onUpdate: NoAction)
+
+  @@index([created_at(sort: Desc)], map: "platform_logs_recent")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model password_resets {
+  id         String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  user_id    String    @db.Uuid
+  token_hash String    @unique
+  expires_at DateTime  @db.Timestamptz(6)
+  used_at    DateTime? @db.Timestamptz(6)
+  created_at DateTime  @default(now()) @db.Timestamptz(6)
+  users      users     @relation(fields: [user_id], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@index([user_id], map: "password_resets_user")
 }

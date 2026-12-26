@@ -21,7 +21,15 @@ pnpm db:setup              # migrations, reference data, first platform admin; s
 pnpm dev                   # web on :3000, API on :4000
 ```
 
-Sign in as the platform admin, create a company, and give its owner the temporary password.
+Sign in as the platform admin (the Superadmin), create a company, and give its owner the temporary password.
+
+### Superadmin
+
+Everyone signs in on the same page. A platform admin lands on **Platform** and can: add a company with its first owner, choose its plan (users, WhatsApp numbers, AI budget and modules are enforced) and the day it is paid until, suspend and activate it, give its owner a new password or email, add more platform admins, and set the name, logo and colour of the product. Every step is written down in Activity, and in the company's own audit log.
+
+Nothing stops by itself when a plan ends: the dashboard lists it, the owner is told from 14 days before, and the platform admin suspends the company if it does not pay. A platform admin cannot see a company's business, unless its owner allows it for some hours in Settings, Support access; then it can be opened to look, not to change.
+
+Forgotten passwords: with email connected (see Messages), the sign-in page offers a link by email that works once, for an hour. Without it, the company admin resets passwords, the platform admin resets an owner's, and `deploy/reset-admin.sh` (or `node dist/reset-admin.js` in `apps/api`) resets a platform admin's.
 
 ### Driver app
 
