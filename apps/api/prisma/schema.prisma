@@ -521,6 +521,7 @@ model bills {
   created_at              DateTime           @default(now()) @db.Timestamptz(6)
   updated_at              DateTime           @default(now()) @db.Timestamptz(6)
   deleted_at              DateTime?          @db.Timestamptz(6)
+  is_opening              Boolean            @default(false)
   bill_allocations        bill_allocations[]
   bill_items              bill_items[]
   branches                branches?          @relation(fields: [company_id, branch_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bills_branch_id_fkey")
@@ -1719,6 +1720,7 @@ model invoices {
   updated_at                                                                 DateTime              @default(now()) @db.Timestamptz(6)
   deleted_at                                                                 DateTime?             @db.Timestamptz(6)
   received_by                                                                String?
+  is_opening                                                                 Boolean               @default(false)
   credit_notes                                                               credit_notes[]
   follow_ups                                                                 follow_ups[]
   invoice_items                                                              invoice_items[]

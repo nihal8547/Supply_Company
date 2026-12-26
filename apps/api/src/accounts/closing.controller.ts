@@ -90,7 +90,7 @@ const closeInput = z.strictObject({ date: z.iso.date().optional(), counts: z.arr
 /** The figures of a day, for the closing screen and the owner's report. */
 export async function daySummary(tx: Tx, date: Date) {
   const n = (v: Dec | null | undefined) => v ?? new D(0);
-  const inv = await tx.invoices.aggregate({ where: { doc_date: date, status: 'posted' }, _sum: { total: true }, _count: true });
+  const inv = await tx.invoices.aggregate({ where: { doc_date: date, status: 'posted', is_opening: false }, _sum: { total: true }, _count: true });
   const credit = await tx.credit_notes.aggregate({ where: { doc_date: date, status: 'posted' }, _sum: { total: true } });
   const received = await tx.payments_received.groupBy({ by: ['method'], where: { payment_date: date, status: 'posted' }, _sum: { amount: true } });
   const paid = await tx.payments_made.aggregate({ where: { payment_date: date, status: 'posted' }, _sum: { amount: true } });

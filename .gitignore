@@ -10,3 +10,4 @@ apps/api/storage
 coverage
 dump.rdb
 infra/n8n/out/
+deploy/backups/

@@ -62,7 +62,7 @@ export function Section({ title, description, action, children }: { title: strin
   return <section className="border-b border-line px-5 py-6"><div className="mb-4 flex flex-wrap items-start gap-3"><div className="me-auto"><h2 className="text-base font-semibold">{title}</h2>{description && <p className="mt-1 max-w-2xl text-muted">{description}</p>}</div>{action}</div>{children}</section>;
 }
 export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: [T, string][] }) {
-  return <div role="tablist" className="flex gap-6 border-b border-line px-5">{tabs.map(([k, label]) => <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={cx('-mb-px border-b-2 py-3 font-medium', value === k ? 'border-brand text-ink' : 'border-transparent text-muted hover:text-ink')}>{label}</button>)}</div>;
+  return <div role="tablist" className="flex gap-6 overflow-x-auto overflow-y-hidden border-b border-line px-5">{tabs.map(([k, label]) => <button key={k} role="tab" aria-selected={value === k} onClick={() => onChange(k)} className={cx('border-b-2 py-3 font-medium whitespace-nowrap', value === k ? 'border-brand text-ink' : 'border-transparent text-muted hover:text-ink')}>{label}</button>)}</div>;
 }
 /** Small capital headings on a tinted row, the same on every table. */
 export const thead = 'border-y border-line bg-side text-[11px] tracking-wide text-muted uppercase [&_th]:whitespace-nowrap';

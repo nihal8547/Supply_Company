@@ -147,7 +147,7 @@ export class JournalsController {
     });
   }
   @Allow('journals', 'view') @Get('options')
-  options(@Me() me: Ctx) { return this.db.tenant(me.companyId, async (tx) => (await tx.accounts.findMany({ where: { deleted_at: null, is_active: true }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, type: true, system_key: true } })).map(({ system_key, ...a }) => ({ ...a, by_hand: !CONTROL.includes(system_key ?? '') }))); }
+  options(@Me() me: Ctx) { return this.db.tenant(me.companyId, async (tx) => (await tx.accounts.findMany({ where: { deleted_at: null, is_active: true }, orderBy: { code: 'asc' }, select: { id: true, code: true, name: true, type: true, system_key: true } })).map(({ system_key, ...a }) => ({ ...a, by_hand: !CONTROL.includes(system_key ?? ''), opening: system_key === 'opening_equity' }))); }
   /** The totals while someone types. */
   @Allow('journals', 'view') @SavesNothing() @Post('check') @HttpCode(200)
   check(@Body(new Zod(z.strictObject({ lines: z.array(z.strictObject({ debit: amount.default('0'), credit: amount.default('0') })).max(200) }))) b: { lines: { debit: string; credit: string }[] }) {

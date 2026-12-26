@@ -46,7 +46,7 @@ export async function checkBooks(company: string) {
     expect(-(await account('pdc_payable')) + 0, 'cheques given out').toBe(await one(`SELECT sum(c.amount) AS v FROM cheques c JOIN payments_made p ON p.cheque_id = c.id WHERE p.status = 'posted' AND c.status IN ('pending','deposited')`));
     const tax = await one(`SELECT coalesce((SELECT sum(tax_total) FROM invoices WHERE status = 'posted'), 0) - coalesce((SELECT sum(tax_total) FROM credit_notes WHERE status = 'posted'), 0) - coalesce((SELECT sum(tax_total) FROM bills WHERE status = 'posted'), 0) + coalesce((SELECT sum(tax_total) FROM supplier_credits WHERE status = 'posted'), 0) - coalesce((SELECT sum(tax_amount) FROM expenses WHERE status = 'posted'), 0) AS v`);
     expect(-(await account('tax_payable')), 'tax to pay').toBeCloseTo(tax, 4);
-    expect(-(await account('sales')), 'sales').toBeCloseTo(await one(`SELECT sum(total - tax_total) AS v FROM invoices WHERE status = 'posted'`), 4);
+    expect(-(await account('sales')), 'sales').toBeCloseTo(await one(`SELECT sum(total - tax_total) AS v FROM invoices WHERE status = 'posted' AND NOT is_opening`), 4);
     expect(await account('sales_returns'), 'returns').toBeCloseTo(await one(`SELECT sum(total - tax_total) AS v FROM credit_notes WHERE status = 'posted'`), 4);
     // Money: what came in less what went out, document by document.
     const cash = await one(`SELECT coalesce((SELECT sum(amount) FROM payments_received WHERE status = 'posted' AND method <> 'cheque'), 0) + coalesce((SELECT sum(c.amount) FROM cheques c WHERE direction = 'received' AND status = 'cleared'), 0) - coalesce((SELECT sum(amount) FROM payments_made WHERE status = 'posted' AND method <> 'cheque'), 0)

@@ -15,7 +15,7 @@ import { dateOnly, isNumber, LineTable, plain } from '../stock/parts';
 import { Badge, Button, Checkbox, Confirm, cx, Dialog, Empty, ErrorNote, Fact, Field, FormFoot, Input, linkButton, Loading, Menu, NextStep, PageHeader, RecordHeader, Select, Status, Table, Td, Textarea, useAction, useDebounced, useLoad, words } from '../ui';
 
 const DATES: Filter[] = [{ name: 'from', label: 'From date', date: true }, { name: 'to', label: 'To date', date: true }];
-interface Acc { id: string; code: string; name: string; type?: string; by_hand?: boolean }
+interface Acc { id: string; code: string; name: string; type?: string; by_hand?: boolean; opening?: boolean }
 
 // Expenses
 interface Expense { id: string; number: string; expense_date: string; account_id: string; account: string; bank_account_id: string | null; paid_from: string | null; supplier_id: string | null; supplier: string | null; amount: string; tax_amount: string; description: string; status: string; void_reason?: string | null; has_receipt?: boolean; history: Event[] }
@@ -124,6 +124,14 @@ function JournalEditor({ d, accounts }: { d: Journal | null; accounts: Acc[] }) 
   const request = useDebounced(JSON.stringify({ lines: used.filter((l) => (!l.debit || isNumber(l.debit)) && (!l.credit || isNumber(l.credit))).map((l) => ({ debit: l.debit || '0', credit: l.credit || '0' })) }), 250);
   const [sum, setSum] = useState<{ debit: string; credit: string; difference: string; balanced: boolean } | null>(null);
   useEffect(() => { let gone = false; api<NonNullable<typeof sum>>('POST', '/journals/check', JSON.parse(request)).then((r) => { if (!gone) setSum(r); }, () => {}); return () => { gone = true; }; }, [request]);
+  const opening = accounts.find((a) => a.opening);
+  /** For balances from an old program: the other side goes to Opening Balance Equity, in place of what is there already. */
+  const fill = () => run(async () => {
+    const rest = used.filter((l) => l.account_id !== opening!.id);
+    const s = await api<NonNullable<typeof sum>>('POST', '/journals/check', { lines: rest.map((l) => ({ debit: l.debit || '0', credit: l.credit || '0' })) });
+    const more = Number(s.debit) > Number(s.credit);
+    setLines([...rest, ...(s.balanced ? [] : [{ ...blank(), account_id: opening!.id, [more ? 'credit' : 'debit']: plain(s.difference) }])]);
+  });
   const save = (draft: boolean) => run(async () => {
     const r = await api<{ id: string }>(d ? 'PATCH' : 'POST', d ? `/journals/${d.id}` : '/journals', { ...v, draft, lines: used.map((l) => ({ account_id: l.account_id, description: l.description, debit: l.debit || '0', credit: l.credit || '0' })) });
     router.push(`/journals/${r.id}`);
@@ -132,7 +140,7 @@ function JournalEditor({ d, accounts }: { d: Journal | null; accounts: Acc[] }) 
     <div className="grid max-w-5xl gap-x-10 gap-y-4 lg:grid-cols-2"><Field label="What" required error={fields.memo}>{(p) => <Input {...p} autoFocus required maxLength={300} value={v.memo} onChange={(e) => setV({ ...v, memo: e.target.value })} />}</Field><Field label="Date" error={fields.journal_date}>{(p) => <Input {...p} type="date" value={v.journal_date} onChange={(e) => setV({ ...v, journal_date: e.target.value })} />}</Field></div>
     <LineTable title="Entries" cols="minmax(14rem,1fr) minmax(10rem,1fr) 8rem 8rem" heads={['Account', 'Description', 'Debit', 'Credit']} lines={lines} onAdd={() => setLines((x) => [...x, blank()])} onRemove={(l) => setLines((x) => (x.length > 2 ? x.filter((y) => y.key !== l.key) : x.map((y) => (y.key === l.key ? blank() : y))))}
       cells={(l, n) => [<Select key="a" aria-label={`Account on line ${n + 1}`} value={l.account_id} onChange={(e) => change(l.key, { account_id: e.target.value })}><option value="">Choose an account</option>{accounts.map((a) => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}</Select>, <Input key="t" aria-label={`Description on line ${n + 1}`} maxLength={300} value={l.description} onChange={(e) => change(l.key, { description: e.target.value })} />, <Input key="d" aria-label={`Debit on line ${n + 1}`} inputMode="decimal" value={l.debit} onChange={(e) => change(l.key, { debit: e.target.value, credit: '' })} />, <Input key="c" aria-label={`Credit on line ${n + 1}`} inputMode="decimal" value={l.credit} onChange={(e) => change(l.key, { credit: e.target.value, debit: '' })} />]} />
-    {sum && <dl className="ms-auto w-full max-w-sm space-y-2 rounded-lg bg-side p-5" aria-live="polite"><div className="flex justify-between"><dt>Debit</dt><dd className="tabular-nums">{money(sum.debit)}</dd></div><div className="flex justify-between"><dt>Credit</dt><dd className="tabular-nums">{money(sum.credit)}</dd></div><div className={cx('flex justify-between border-t border-line pt-2 font-semibold', !sum.balanced && 'text-red-700')}><dt>{sum.balanced ? 'Balanced' : 'Difference'}</dt><dd className="tabular-nums">{money(sum.difference)}</dd></div></dl>}
+    {sum && <dl className="ms-auto w-full max-w-sm space-y-2 rounded-lg bg-side p-5" aria-live="polite"><div className="flex justify-between"><dt>Debit</dt><dd className="tabular-nums">{money(sum.debit)}</dd></div><div className="flex justify-between"><dt>Credit</dt><dd className="tabular-nums">{money(sum.credit)}</dd></div><div className={cx('flex justify-between border-t border-line pt-2 font-semibold', !sum.balanced && 'text-red-700')}><dt>{sum.balanced ? 'Balanced' : 'Difference'}</dt><dd className="tabular-nums">{money(sum.difference)}</dd></div>{!sum.balanced && Number(sum.difference) > 0 && opening && <Button className="w-full" busy={busy} onClick={fill}>Put the difference in {opening.name}</Button>}</dl>}
     <ErrorNote error={error} /><FormFoot><Button type="submit" busy={busy}>Save as draft</Button><Button variant="primary" busy={busy} onClick={() => save(false)}>Save and post</Button><Button onClick={() => router.back()}>{t('Cancel')}</Button></FormFoot></form></FormPage>;
 }
 

@@ -199,7 +199,7 @@ export class SalesReportsController {
       const part = (docs: string, lines: string, parent: string, sign: number, cost: string) => Prisma.sql`
         SELECT ${raw(key)} AS id, ${raw(name)} AS name, ${raw(sign > 0 ? 'count(DISTINCT d.id)' : '0')} AS documents, ${raw(String(sign))} * sum(l.quantity * l.unit_factor) AS quantity, ${raw(sign > 0 ? 'sum(l.line_total)' : '0')} AS sold, ${raw(sign < 0 ? 'sum(l.line_total)' : '0')} AS returned, ${raw(cost)} AS cost
         FROM ${raw(docs)} d JOIN ${raw(lines)} l ON l.${raw(parent)} = d.id JOIN customers c ON c.id = d.customer_id LEFT JOIN items i ON i.id = l.item_id LEFT JOIN categories g ON g.id = i.category_id LEFT JOIN users u ON u.id = d.salesman_id
-        WHERE d.status = 'posted' AND d.deleted_at IS NULL AND d.doc_date BETWEEN ${from}::date AND ${to}::date ${mine(me, 'd')} GROUP BY ${raw(key)}`;
+        WHERE d.status = 'posted' ${raw(sign > 0 ? 'AND NOT d.is_opening' : '')} AND d.deleted_at IS NULL AND d.doc_date BETWEEN ${from}::date AND ${to}::date ${mine(me, 'd')} GROUP BY ${raw(key)}`;
       const got = await tx.$queryRaw<{ id: string; name: string; documents: number; quantity: Dec; sold: Dec; returned: Dec; net: Dec; cost: Dec }[]>`
         SELECT id, max(name) AS name, sum(documents)::int AS documents, sum(quantity) AS quantity, sum(sold) AS sold, sum(returned) AS returned, sum(sold) - sum(returned) AS net, sum(cost) AS cost
         FROM (${part('invoices', 'invoice_items', 'invoice_id', 1, 'sum(l.unit_cost * l.quantity)')} UNION ALL ${part('credit_notes', 'credit_note_items', 'credit_note_id', -1, '-coalesce(sum(l.unit_cost * l.quantity) FILTER (WHERE d.restock), 0)')}) t

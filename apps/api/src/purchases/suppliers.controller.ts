@@ -10,17 +10,17 @@ import { credits } from '../accounts/settle.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { price, quantity } from '../items/items.controller.js';
 
-const supplier = z.strictObject({
+export const supplierFields = z.strictObject({
   code: z.string().trim().max(30).optional(), name: text(200), email, phone, whatsapp: phone, cr_number: optionalText(50), tax_number: optionalText(50), address: optionalText(500), group_name: optionalText(100),
   payment_terms_days: z.int().min(0).max(365).default(0), lead_time_days: z.int().min(0).max(365).default(0), notes: optionalText(2000), is_active: z.boolean().default(true),
   contacts: z.array(z.strictObject({ name: text(120), designation: optionalText(80), email, phone, whatsapp: phone, is_primary: z.boolean().default(false) })).max(20).default([]),
   /** What this supplier sells, priced per base unit. One supplier per item can be the preferred one. */
   items: z.array(z.strictObject({ item_id: z.uuid(), supplier_code: optionalText(60), price: price.nullish(), min_quantity: quantity.refine((v) => Number(v) > 0, 'Must be more than 0').default('1'), is_preferred: z.boolean().default(false) })).max(2000).default([]),
 });
-type Input = z.infer<typeof supplier>;
+type Input = z.infer<typeof supplierFields>;
 const listQuery = page.extend({ active: z.enum(['true', 'false']).optional(), item_id: z.uuid().optional() });
 
-async function save(tx: Tx, me: Ctx, id: string | null, { contacts, items, code, ...data }: Input) {
+export async function saveSupplier(tx: Tx, me: Ctx, id: string | null, { contacts, items, code, ...data }: Input) {
   const before = id ? await tx.suppliers.findFirst({ where: { id, deleted_at: null } }) : null;
   if (id && !before) throw new NotFoundException('Supplier not found');
   if (new Set(items.map((i) => i.item_id)).size !== items.length) throw new BadRequestException('An item is listed twice');
@@ -73,18 +73,18 @@ export class SuppliersController {
     });
   }
   @Allow('suppliers', 'create') @Post()
-  create(@Me() me: Ctx, @Body(new Zod(supplier)) b: Input) {
+  create(@Me() me: Ctx, @Body(new Zod(supplierFields)) b: Input) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const { supplier: s } = await save(tx, me, null, b);
+      const { supplier: s } = await saveSupplier(tx, me, null, b);
       await audit(tx, me, 'create', 'supplier', s.id, `Added supplier ${s.name}`, { after: s });
       return s;
     });
   }
   @Allow('suppliers', 'edit') @Patch(':id')
-  edit(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(supplier)) b: Input) {
+  edit(@Me() me: Ctx, @Param('id', Id) id: string, @Body(new Zod(supplierFields)) b: Input) {
     if (!me.canSeeCost) throw new BadRequestException('Editing suppliers needs permission to see cost prices');
     return this.db.tenant(me.companyId, async (tx) => {
-      const { before, supplier: s } = await save(tx, me, id, b);
+      const { before, supplier: s } = await saveSupplier(tx, me, id, b);
       await audit(tx, me, 'update', 'supplier', id, `Changed supplier ${s.name}`, { before, after: s });
       return s;
     });

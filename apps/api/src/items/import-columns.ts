@@ -1,6 +1,7 @@
 import writeXlsxFile, { type Row } from 'write-excel-file/node';
 
-export type Entity = 'items' | 'customers';
+export const ENTITIES = ['items', 'customers', 'suppliers', 'price_lists', 'unpaid_invoices', 'unpaid_bills'] as const;
+export type Entity = (typeof ENTITIES)[number];
 /** name, required, other names people use in their files, what to write, example */
 interface Column { key: string; required: boolean; aliases: string[]; help: string; example: string }
 const c = (key: string, required: boolean, aliases: string[], help: string, example: string): Column => ({ key, required, aliases, help, example });
@@ -35,6 +36,24 @@ export const COLUMNS: Record<Entity, Column[]> = {
     c('address', false, [], '', 'Street 15'), c('city', false, [], '', 'Doha'), c('cr_number', false, ['cr', 'cr no'], 'Commercial registration', '12345'), c('tax_number', false, ['vat number', 'trn'], '', ''),
     c('credit_limit', false, ['limit'], 'Amount in your currency', '5000'), c('payment_terms_days', false, ['payment terms', 'credit days'], 'Days to pay', '30'), c('name_ar', false, ['arabic name'], '', 'النور للتجارة'), c('notes', false, ['remarks'], '', ''),
   ],
+  suppliers: [
+    c('name', true, ['supplier', 'supplier name', 'vendor', 'company'], 'Text, up to 200 letters', 'Gulf Packaging Factory'), c('code', false, ['supplier code', 'vendor code'], 'Your own code, once per supplier. Made automatically when empty', 'S-001'),
+    c('phone', false, ['mobile', 'telephone'], 'With country code', '+974 4444 1234'), c('whatsapp', false, [], 'With country code', '+974 5555 1234'), c('email', false, ['e-mail'], '', 'sales@example.com'), c('address', false, [], '', 'Industrial Area, Doha'),
+    c('cr_number', false, ['cr', 'cr no'], 'Commercial registration', '12345'), c('tax_number', false, ['vat number', 'trn'], '', ''), c('payment_terms_days', false, ['payment terms', 'credit days'], 'Days you have to pay', '30'),
+    c('lead_time_days', false, ['lead time', 'delivery days'], 'Days from order to delivery', '7'), c('group_name', false, ['group'], '', 'Packaging'), c('notes', false, ['remarks'], '', ''),
+  ],
+  price_lists: [
+    c('price_list', true, ['list', 'list name', 'price list name'], 'Name of the list. A new one is added when it does not exist', 'Hotels'), c('sku', true, ['item code', 'code', 'item'], 'The SKU of the item, or its full name', 'CUP-500'), c('unit', false, ['uom'], 'One of the units the item is sold in. Empty: its smallest unit', 'Carton'),
+    c('price', true, ['rate', 'selling price'], 'Price of one of these units, more than 0', '30'), c('min_quantity', false, ['from quantity', 'min qty'], 'The price counts from this quantity on. Empty: 1', '1'),
+  ],
+  unpaid_invoices: [
+    c('customer', true, ['customer name', 'customer code', 'name'], 'Name or code of a customer that is already here', 'Al Noor Trading'), c('number', true, ['invoice number', 'invoice no', 'invoice'], 'The number the invoice had', '1045'), c('date', true, ['invoice date'], 'Year-month-day', '2026-11-20'),
+    c('due_date', false, ['due'], 'Year-month-day. Empty: from the payment terms of the customer', '2026-12-20'), c('amount_due', true, ['balance', 'open amount', 'unpaid', 'balance due'], 'What is still to be paid, not the full amount', '750.00'), c('full_amount', false, ['total', 'invoice total'], 'The full amount of the invoice, only to be shown', '1000.00'),
+  ],
+  unpaid_bills: [
+    c('supplier', true, ['supplier name', 'supplier code', 'vendor', 'name'], 'Name or code of a supplier that is already here', 'Gulf Packaging Factory'), c('number', true, ['bill number', 'invoice number', 'invoice no'], 'The number on the invoice of the supplier', 'F-2231'), c('date', true, ['bill date', 'invoice date'], 'Year-month-day', '2026-11-25'),
+    c('due_date', false, ['due'], 'Year-month-day. Empty: from the payment terms of the supplier', '2026-12-25'), c('amount_due', true, ['balance', 'open amount', 'unpaid', 'balance due'], 'What you still have to pay', '1200.00'), c('full_amount', false, ['total', 'bill total'], 'The full amount of the bill, only to be shown', '2000.00'),
+  ],
 };
 const bold = (value: string, extra: object = {}) => ({ value, type: String, fontWeight: 'bold' as const, ...extra });
 const cell = (value: string) => ({ value, type: String });
@@ -46,7 +65,7 @@ export async function template(entity: Entity): Promise<Buffer> {
   const widths = cols.map((x) => ({ width: Math.max(14, x.key.length + 4, x.example.length + 2) }));
   const guide: Row[] = [[bold('Column'), bold('Required'), bold('What to write'), bold('Example')], ...cols.map((x): Row => [cell(x.key), cell(x.required ? 'Yes' : 'No'), cell(x.help), cell(x.example)])];
   return writeXlsxFile([
-    { data: [head], sheet: entity === 'items' ? 'Items' : 'Customers', columns: widths, stickyRowsCount: 1 },
+    { data: [head], sheet: entity[0]!.toUpperCase() + entity.slice(1).replaceAll('_', ' '), columns: widths, stickyRowsCount: 1 },
     { data: [head, cols.map((x) => cell(x.example))], sheet: 'Example', columns: widths },
     { data: guide, sheet: 'Guide', columns: [{ width: 22 }, { width: 10 }, { width: 80 }, { width: 24 }] },
   ]).toBuffer();

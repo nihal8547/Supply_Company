@@ -2,17 +2,16 @@
 import { Download, Upload } from 'lucide-react';
 import Link from 'next/link';
 import { useState } from 'react';
-import type { ImportColumn } from '@/components/import';
+import { IMPORTS, importPath, mayImport, type Entity, type ImportColumn } from '@/components/import';
 import { useMe } from '@/components/me';
 import { Badge, buttonLink, Empty, PageHeader, primaryLink, Section, Table, Tabs, Td, useLoad, words } from '@/components/ui';
 
-type Entity = 'items' | 'customers';
 /** Lists that can be downloaded, in the order of the menu. */
 const EXPORTS = ['items', 'customers', 'suppliers', 'stock', 'batches', 'enquiries', 'quotations', 'sales_orders', 'delivery_notes', 'invoices', 'purchase_orders', 'goods_receipts', 'bills'];
 
 export default function ImportExport() {
   const { t, can, pages } = useMe();
-  const importable = (['items', 'customers'] as const).filter((e) => can(`${e}:create`));
+  const importable = (Object.keys(IMPORTS) as Entity[]).filter((e) => mayImport(can, e));
   const [entity, setEntity] = useState<Entity>(importable[0] ?? 'items');
   const { data: columns } = useLoad<ImportColumn[]>(importable.length ? `/imports/${entity}/columns` : null);
   const lists = EXPORTS.flatMap((k) => pages.filter((p) => p.key === k && can(`${k}:export`)));
@@ -20,11 +19,15 @@ export default function ImportExport() {
   return (
     <>
       <PageHeader title={t('Import & Export')} />
+      {importable.includes('unpaid_invoices') && <Section title="Moving here from another program" description="In this order, once, before the daily work starts here. Every step can be checked and taken back.">
+        <ol className="list-decimal space-y-1.5 ps-5"><li>Import your items with the stock you have now, then customers and suppliers.</li><li>Import the invoices that customers have not paid yet, and the bills that you still have to pay. They count as money to collect or to pay, never as sales.</li>
+          <li>Enter what is in the bank and in the cash box, and other balances such as loans or vehicles, in <Link className="text-brand hover:underline" href="/journals/new">a journal</Link>. Put the difference in Opening Balance Equity with the button there.</li><li>Compare the {can('financial_reports:view') ? <Link className="text-brand hover:underline" href="/financial-reports">Balance Sheet</Link> : 'Balance Sheet'} with the last one of your old program.</li></ol>
+      </Section>}
       {!!importable.length && <>
         <Tabs value={entity} onChange={setEntity} tabs={importable.map((e) => [e, t(words(e))])} />
-        <Section title={`Import ${entity}`} description="Download the template, fill it in Excel and import it. Every row is checked before anything is added, and an import can be undone.">
+        <Section title={`Import ${words(entity).toLowerCase()}`} description="Download the template, fill it in Excel and import it. Every row is checked before anything is added, and an import can be undone.">
           <div className="flex flex-wrap gap-2">
-            <Link href={`/${entity}/import`} className={primaryLink}><Upload size={15} />Import a file</Link>
+            <Link href={importPath(entity)} className={primaryLink}><Upload size={15} />Import a file</Link>
             <a href={`/api/v1/imports/${entity}/template`} download className={buttonLink}><Download size={15} />Download Excel template</a>
           </div>
         </Section>

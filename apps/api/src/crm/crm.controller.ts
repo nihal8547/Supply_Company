@@ -189,8 +189,8 @@ export class DashboardController {
         result.overdue = await sum({ ...posted, due_date: { lt: today }, amount_paid: { lt: tx.invoices.fields.total } });
         const [all, late] = [result.receivable, result.overdue] as { open: Prisma.Decimal }[];
         result.current = { open: all!.open.minus(late!.open), late_percent: all!.open.gt(0) ? late!.open.div(all!.open).mul(100).toDecimalPlaces(1) : 0 };
-        result.sales_today = await sum({ ...posted, doc_date: today });
-        result.sales_month = await sum({ ...posted, doc_date: { gte: new Date(`${today.toISOString().slice(0, 7)}-01`) } });
+        result.sales_today = await sum({ ...posted, is_opening: false, doc_date: today });
+        result.sales_month = await sum({ ...posted, is_opening: false, doc_date: { gte: new Date(`${today.toISOString().slice(0, 7)}-01`) } });
       }
       if (can('enquiries')) result.enquiries = await tx.enquiries.count({ where: { AND: visible(me, 'assigned_to', false), status: { in: ['new', 'in_progress'] } } });
       if (can('quotations')) result.quotations = await tx.quotations.count({ where: { AND: seen as Prisma.quotationsWhereInput[], status: { in: ['approved', 'sent'] } } });

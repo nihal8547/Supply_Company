@@ -42,7 +42,7 @@ async function figures(tx: Tx, me: Ctx, from: Date, to: Date) {
   const payer = me.branchIds.length ? Prisma.sql`AND EXISTS (SELECT 1 FROM customers c WHERE c.id = d.customer_id AND (c.branch_id IS NULL OR c.branch_id = ANY (${me.branchIds}::uuid[])))` : Prisma.empty;
   const rows = await tx.$queryRaw<({ id: string | null; month: string } & Figures)[]>`
     SELECT id, month, coalesce(sum(sales), 0) AS sales, coalesce(sum(sales - cost), 0) AS profit, coalesce(sum(collected), 0) AS collected, sum(invoices)::int AS invoices, sum(quotations)::int AS quotations, sum(won)::int AS won FROM (
-      SELECT d.salesman_id AS id, to_char(d.doc_date, 'YYYY-MM') AS month, d.total - d.tax_total AS sales, (SELECT coalesce(sum(l.unit_cost * l.quantity), 0) FROM invoice_items l WHERE l.invoice_id = d.id) AS cost, 0 AS collected, 1 AS invoices, 0 AS quotations, 0 AS won FROM invoices d WHERE ${where('d.doc_date')} AND d.status = 'posted' ${branch}
+      SELECT d.salesman_id AS id, to_char(d.doc_date, 'YYYY-MM') AS month, d.total - d.tax_total AS sales, (SELECT coalesce(sum(l.unit_cost * l.quantity), 0) FROM invoice_items l WHERE l.invoice_id = d.id) AS cost, 0 AS collected, 1 AS invoices, 0 AS quotations, 0 AS won FROM invoices d WHERE ${where('d.doc_date')} AND d.status = 'posted' AND NOT d.is_opening ${branch}
       UNION ALL SELECT d.salesman_id, to_char(d.doc_date, 'YYYY-MM'), -(d.total - d.tax_total), CASE WHEN d.restock THEN -(SELECT coalesce(sum(l.unit_cost * l.quantity), 0) FROM credit_note_items l WHERE l.credit_note_id = d.id) ELSE 0 END, 0, 0, 0, 0 FROM credit_notes d WHERE ${where('d.doc_date')} AND d.status = 'posted' ${branch}
       UNION ALL SELECT d.salesman_id, to_char(d.payment_date, 'YYYY-MM'), 0, 0, d.amount, 0, 0, 0 FROM payments_received d WHERE ${where('d.payment_date')} ${payer}
       UNION ALL SELECT p.salesman_id, to_char(d.refund_date, 'YYYY-MM'), 0, 0, -d.amount, 0, 0, 0 FROM refunds d JOIN payments_received p ON p.id = d.payment_received_id WHERE ${where('d.refund_date', 'p.salesman_id')} ${payer}
@@ -124,7 +124,7 @@ export class SalesPerformanceController {
       const own = me.branchIds.length ? Prisma.sql`AND (d.branch_id IS NULL OR d.branch_id = ANY (${me.branchIds}::uuid[]))` : Prisma.empty;
       const customers = await tx.$queryRaw<{ id: string; name: string; sales: Dec }[]>`
         SELECT c.id, c.name, sum(d.v) AS sales FROM (
-          SELECT customer_id, salesman_id, branch_id, doc_date, total - tax_total AS v FROM invoices WHERE status = 'posted' UNION ALL SELECT customer_id, salesman_id, branch_id, doc_date, tax_total - total FROM credit_notes WHERE status = 'posted'
+          SELECT customer_id, salesman_id, branch_id, doc_date, total - tax_total AS v FROM invoices WHERE status = 'posted' AND NOT is_opening UNION ALL SELECT customer_id, salesman_id, branch_id, doc_date, tax_total - total FROM credit_notes WHERE status = 'posted'
         ) d JOIN customers c ON c.id = d.customer_id WHERE d.salesman_id = ${id}::uuid AND d.doc_date BETWEEN ${p.start}::date AND ${p.end}::date ${own} GROUP BY c.id ORDER BY sales DESC, c.name LIMIT 10`;
       return { ...user, month: label(p.start), running: p.running, compared_with: { from: p.before, to: p.compareTo }, cost: me.canSeeCost, now: months.at(-1), months, customers };
     });

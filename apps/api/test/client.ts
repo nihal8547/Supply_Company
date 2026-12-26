@@ -22,7 +22,7 @@ export function client(token?: string): Call {
       headers: { 'content-type': 'application/json', 'x-forwarded-for': ip, 'x-requested-with': 'webbea', ...(token && { authorization: `Bearer ${token}` }), ...headers },
     });
     const text = await r.text();
-    return { status: r.status, headers: r.headers, body: text ? JSON.parse(text) : null };
+    return { status: r.status, headers: r.headers, body: !text ? null : r.headers.get('content-type')?.includes('json') ? JSON.parse(text) : text };
   };
 }
 export async function signIn(email: string, password: string): Promise<Call> {

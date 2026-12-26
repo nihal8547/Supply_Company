@@ -39,3 +39,13 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npx expo export --platform android
+  # The system as it runs on a real server: starts, answers over HTTPS, and a backup can be read back.
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: deploy/setup.sh localhost admin@example.com
+      - run: deploy/update.sh
+      - run: curl --fail --silent --insecure --retry 5 --retry-all-errors https://localhost/api/v1/health
+      - run: deploy/restore.sh --test "$(sudo ls deploy/backups | tail -1)"

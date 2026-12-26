@@ -57,9 +57,31 @@ pnpm test                  # creates and drops its own database, supply_test
 
 ## In production
 
-Live Tracking uses the public OpenStreetMap tiles unless `NEXT_PUBLIC_MAP_TILES` names another tile server at build time. OpenStreetMap's own servers are not meant for commercial traffic, so choose a tile provider before going live. A standalone web build also needs `apps/web/public` and `.next/static` copied beside `server.js`.
+One Linux server with Docker is enough to start: 2 processors, 4 GB of memory and 40 GB of disk. Open only the ports 80 and 443 (and SSH for yourself).
 
-Put an edge proxy (Caddy, nginx, a load balancer) in front that serves HTTPS and replaces `X-Forwarded-For`, and set `TRUST_PROXY=1`. Without one, keep `TRUST_PROXY=0`; otherwise callers can fake their address and avoid the sign-in limits. After every update run `pnpm db:setup` before starting the API; it applies new migrations and registers new modules. Set `NODE_ENV=production` so cookies are sent over HTTPS only.
+```bash
+git clone https://github.com/nihal8547/Supply_Company.git && cd Supply_Company
+deploy/setup.sh erp.example.com you@example.com   # writes deploy/.env with new random passwords
+# point the domain to the server, fill in the AI and message lines of deploy/.env if you have them
+deploy/update.sh                                  # builds, prepares the database, starts everything with HTTPS
+```
+
+| To | Run |
+| --- | --- |
+| Bring in a new version (a backup is made first) | `git pull && deploy/update.sh` |
+| Make a backup now | `docker compose -f deploy/compose.yaml exec backup bash /backup.sh now` |
+| Prove that a backup is good | `deploy/restore.sh --test <file>` |
+| Put a backup back | `deploy/restore.sh <file>` |
+| See what is happening | `docker compose -f deploy/compose.yaml ps` and `... logs -f api` |
+
+- **Backups** are made every night into `deploy/backups` and kept 30 days, the first of each month for a year. Uploaded files are inside the database, so one file holds everything. They are on the same disk as the data: copy the folder to another place every day (rclone, rsync, or the snapshots of your hosting company), together with one copy of `deploy/.env`. Test a restore every month.
+- **DDoS:** the app limits each address and each user, and drops slow and oversized requests. A flood that fills the line of the server itself can only be stopped before it: put Cloudflare or the protection of your hosting company in front, set `TRUSTED_PROXIES` in `deploy/.env` to its addresses, and let the firewall accept 80 and 443 only from those.
+- **Maps:** OpenStreetMap's own servers are not meant for commercial traffic. Set `NEXT_PUBLIC_MAP_TILES` to the address a map company gives you, then run `deploy/update.sh`.
+- **Without Docker:** put a proxy with HTTPS in front that replaces `X-Forwarded-For`, and only then set `TRUST_PROXY=1`; otherwise callers can fake their address. Set `NODE_ENV=production`, run `pnpm db:setup` before every start of a new version, and copy `apps/web/public` and `.next/static` beside `server.js` of the standalone web build.
+
+### Moving from another program
+
+Import & Export has the steps: items with stock, customers, suppliers, price lists, then unpaid invoices and bills, and at the end a journal for bank, cash and the rest. Old invoices are numbered `OLD-…`, stand against Opening Balance Equity, and never count as sales.
 
 ### WhatsApp and email
 
@@ -90,4 +112,4 @@ One API server at least needs `WORKER=on`: it sends the queue and does the daily
 5. **Van sales and fleet: done.** Vehicles, drivers, papers with expiry, fuel and repairs, van loading confirmed by both sides, selling from the van with signature and without a connection, credit within the limit, returns, collections, settlement with differences, routes, trips, driver page and driver app, live map, van reports.
 6. **WhatsApp and n8n: done.** Numbers with QR code, inbox, message log, rules for sending with approval, follow-ups and reminders, payment proofs marked for checking, daily report to the owner, recurring invoices and journals, notifications. Tried with a real n8n; not yet with a real WhatsApp number.
 7. **AI agents: done.** The Ask button on every page (text, voice, photos and PDFs) that finds figures and prepares drafts within the rights of who asks, agents that read customer chats and prepare enquiries, quotations, orders and answers for approval, morning checks of stock and books, a log of everything they did with its cost, and a monthly budget by plan. Tested against a stand-in for the AI service; not yet with a real key.
-8. Go live
+8. **Go live: done.** Docker setup with HTTPS, nightly backups with a tested restore, one command for updates, opening balances from another program (suppliers, price lists, unpaid invoices and bills).

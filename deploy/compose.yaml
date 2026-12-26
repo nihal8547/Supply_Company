@@ -1,0 +1,111 @@
+# The whole system on one server. `deploy/setup.sh` writes deploy/.env and `deploy/update.sh` starts everything.
+name: supply
+
+x-safe: &safe
+  restart: unless-stopped
+  init: true
+  security_opt: ['no-new-privileges:true']
+  logging: { driver: json-file, options: { max-size: 10m, max-file: '5' } }
+x-locked: &locked
+  <<: *safe
+  read_only: true
+  cap_drop: [ALL]
+  tmpfs: [/tmp]
+
+services:
+  # The only door to the outside: HTTPS with a certificate it gets and renews by itself.
+  proxy:
+    <<: *safe
+    image: caddy:2-alpine
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment: { DOMAIN: '${DOMAIN:?run deploy/setup.sh first}', TRUSTED_PROXIES: '${TRUSTED_PROXIES:-127.0.0.1/32}' }
+    volumes: ['./Caddyfile:/etc/caddy/Caddyfile:ro', 'caddy:/data', 'caddy-config:/config']
+    networks: [front]
+    depends_on: { web: { condition: service_healthy }, api: { condition: service_healthy } }
+    mem_limit: 256m
+
+  web:
+    <<: *locked
+    build: { context: .., dockerfile: deploy/Dockerfile, target: web, args: { NEXT_PUBLIC_MAP_TILES: '${NEXT_PUBLIC_MAP_TILES:-}' } }
+    tmpfs: [/tmp, '/app/apps/web/.next/cache:uid=1000,gid=1000']
+    networks: [front]
+    mem_limit: 768m
+
+  api:
+    <<: *locked
+    build: { context: .., dockerfile: deploy/Dockerfile, target: api }
+    environment:
+      NO_COLOR: '1'
+      DATABASE_URL: 'postgres://supply_app:${APP_DB_PASSWORD}@postgres:5432/supply'
+      REDIS_URL: 'redis://:${REDIS_PASSWORD}@redis:6379'
+      WEB_ORIGIN: 'https://${DOMAIN}'
+      # The proxy above replaces X-Forwarded-For with the one address it saw.
+      TRUST_PROXY: '1'
+      MESSAGE_GATEWAY_URL: '${MESSAGE_GATEWAY_URL:-}'
+      MESSAGE_GATEWAY_KEY: '${MESSAGE_GATEWAY_KEY:-}'
+      MESSAGE_HOOK_KEY: '${MESSAGE_HOOK_KEY:-}'
+      ANTHROPIC_API_KEY: '${ANTHROPIC_API_KEY:-}'
+      AI_MODEL: '${AI_MODEL:-}'
+      SPEECH_URL: '${SPEECH_URL:-}'
+      SPEECH_KEY: '${SPEECH_KEY:-}'
+      SPEECH_MODEL: '${SPEECH_MODEL:-}'
+    networks: [front, data]
+    depends_on: { setup: { condition: service_completed_successfully }, redis: { condition: service_healthy } }
+    # Work in progress is finished before the server goes down.
+    stop_grace_period: 30s
+    mem_limit: 1g
+
+  # Runs once at every start: brings the database up to this version, as its owner. Nothing else knows the owner's password.
+  setup:
+    build: { context: .., dockerfile: deploy/Dockerfile, target: setup }
+    environment:
+      DATABASE_ADMIN_URL: 'postgres://supply_owner:${OWNER_DB_PASSWORD}@postgres:5432/supply'
+      DATABASE_URL: 'postgres://supply_app:${APP_DB_PASSWORD}@postgres:5432/supply'
+      PLATFORM_ADMIN_EMAIL: '${PLATFORM_ADMIN_EMAIL}'
+      PLATFORM_ADMIN_PASSWORD: '${PLATFORM_ADMIN_PASSWORD}'
+    networks: [data]
+    depends_on: { postgres: { condition: service_healthy } }
+
+  postgres:
+    <<: *safe
+    image: postgres:16-bookworm
+    command: [postgres, -c, shared_buffers=512MB, -c, effective_cache_size=1536MB, -c, work_mem=16MB, -c, random_page_cost=1.1, -c, max_connections=60, -c, log_min_duration_statement=2000]
+    environment: { POSTGRES_USER: supply_owner, POSTGRES_PASSWORD: '${OWNER_DB_PASSWORD}', POSTGRES_DB: supply }
+    volumes: ['postgres:/var/lib/postgresql/data']
+    networks: [data]
+    healthcheck: { test: [CMD-SHELL, 'pg_isready -h 127.0.0.1 -U supply_owner -d supply'], interval: 5s, retries: 20 }
+    shm_size: 256m
+    stop_grace_period: 60s
+
+  # Counts requests for the limits. It keeps nothing that must survive a restart.
+  redis:
+    <<: *safe
+    image: redis:7-alpine
+    command: [sh, -c, 'exec redis-server --requirepass "$$REDIS_PASSWORD" --save "" --appendonly no --maxmemory 128mb --maxmemory-policy volatile-ttl']
+    environment: { REDIS_PASSWORD: '${REDIS_PASSWORD}' }
+    networks: [data]
+    healthcheck: { test: [CMD-SHELL, 'REDISCLI_AUTH="$$REDIS_PASSWORD" redis-cli ping | grep -q PONG'], interval: 5s, retries: 20 }
+    mem_limit: 256m
+
+  # Every night, and once at the first start. Files land in deploy/backups on the server: copy that folder to another place too.
+  backup:
+    <<: *safe
+    image: postgres:16-bookworm
+    entrypoint: [bash, /backup.sh, daily]
+    environment: { PGHOST: postgres, PGUSER: supply_owner, PGPASSWORD: '${OWNER_DB_PASSWORD}', PGDATABASE: supply, BACKUP_HOUR: '${BACKUP_HOUR:-23}', KEEP_DAYS: '${BACKUP_KEEP_DAYS:-30}' }
+    volumes: ['./backup.sh:/backup.sh:ro', './backups:/backups']
+    networks: [data]
+    depends_on: { api: { condition: service_healthy } }
+    # Unhealthy when the last good backup is older than 26 hours.
+    healthcheck: { test: [CMD-SHELL, 'test -n "$$(find /backups -name "supply-*.dump" -mmin -1560 | head -1)"'], interval: 60s, start_period: 120s }
+
+networks:
+  front:
+  # No way in or out of this one.
+  data: { internal: true }
+volumes:
+  postgres:
+  caddy:
+  caddy-config:

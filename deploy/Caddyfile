@@ -1,0 +1,35 @@
+{
+	servers {
+		# With Cloudflare or a load balancer in front, TRUSTED_PROXIES holds its addresses. Only then is its word on the visitor's address taken.
+		trusted_proxies static {$TRUSTED_PROXIES}
+		trusted_proxies_strict
+		timeouts {
+			read_header 10s
+			read_body 60s
+			idle 2m
+		}
+		max_header_size 32KB
+	}
+}
+
+{$DOMAIN} {
+	encode zstd gzip
+	# The largest request the app takes is a file for the AI, 7 MB.
+	request_body {
+		max_size 8MB
+	}
+	header {
+		-Server
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+	handle /api/* {
+		reverse_proxy api:4000 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+	handle {
+		reverse_proxy web:3000 {
+			header_up X-Forwarded-For {client_ip}
+		}
+	}
+}
