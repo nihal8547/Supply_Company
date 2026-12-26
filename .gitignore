@@ -1,13 +1,56 @@
-node_modules
-dist
-.next
-.env
-.env.local
+# Installed packages
+node_modules/
+.pnpm-store/
+
+# What a build makes
+dist/
+.next/
+.turbo/
 *.tsbuildinfo
 next-env.d.ts
-apps/api/src/generated
-apps/api/storage
-coverage
-dump.rdb
+apps/api/src/generated/
+coverage/
+
+# Passwords and keys. Only the example, which holds none, belongs in the repository.
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p8
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.mobileprovision
+credentials*.json
+service-account*.json
+google-services.json
+GoogleService-Info.plist
+# n8n workflows with their keys, made by infra/n8n/make.mjs
 infra/n8n/out/
+
+# Company data: backups, database files and uploads
 deploy/backups/
+apps/api/storage/
+*.dump
+*.sql.gz
+*.rdb
+*.aof
+
+# Logs and test results
+*.log
+test-results/
+playwright-report/
+
+# Own settings of a computer or an editor
+docker-compose.override.yml
+compose.override.yaml
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp
+*~
+.claude/settings.local.json

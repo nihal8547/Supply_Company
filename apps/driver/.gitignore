@@ -1,6 +1,10 @@
-node_modules
-.expo
-dist
-android
-ios
-*.tsbuildinfo
+# The top .gitignore covers the rest. These belong to the driver app only.
+.expo/
+# Made by `expo prebuild`
+/android/
+/ios/
+.metro-health-check*
+*.apk
+*.aab
+*.ipa
+*.orig.*
