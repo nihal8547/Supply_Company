@@ -34,10 +34,10 @@ function planRoutes(kind: keyof typeof KINDS): Type {
         return { total: await model(tx, x.module).count({ where }), rows: rows.map((r: any) => this.plain(r)) };
       });
     }
-    private include = kind === 'invoice' ? { invoices: { select: { number: true, total: true, currency: true, customers: { select: { name: true } } } } } : { journals: { select: { number: true, memo: true, journal_lines: { select: { debit: true } } } } };
+    private include = kind === 'invoice' ? { invoices: { select: { number: true, total: true, customers: { select: { name: true } } } } } : { journals: { select: { number: true, memo: true, journal_lines: { select: { debit: true } } } } };
     private plain(r: any) {
       const { [x.source]: t, company_id: _c, ...p } = r;
-      return { ...p, template_id: p[x.template], template_number: t.number, ...(kind === 'invoice' ? { party: t.customers.name, amount: t.total, currency: t.currency } : { memo: t.memo, amount: t.journal_lines.reduce((n: number, l: any) => l.debit.plus(n), 0) }), title: p.name ?? (kind === 'invoice' ? t.customers.name : (t.memo ?? t.number)) };
+      return { ...p, template_id: p[x.template], template_number: t.number, ...(kind === 'invoice' ? { party: t.customers.name, amount: t.total } : { memo: t.memo, amount: t.journal_lines.reduce((n: number, l: any) => l.debit.plus(n), 0) }), title: p.name ?? (kind === 'invoice' ? t.customers.name : (t.memo ?? t.number)) };
     }
     private async load(tx: Tx, me: Ctx, id: string, lock = false): Promise<any> {
       if (lock) await model(tx, x.module).updateMany({ where: { id }, data: { updated_at: new Date() } });

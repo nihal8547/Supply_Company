@@ -4,12 +4,15 @@ import type { Response } from 'express';
 import { z } from 'zod';
 import { Allow, Me, Member, ownerOnly, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
-import { companyLogo } from '../common/links.js';
+import { companyLogo, settings as preferences } from '../common/links.js';
+import { today } from '../common/scope.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { Db, Prisma } from '../db.js';
 import { amount } from '../purchases/costing.js';
 import { picture } from '../sales/deliveries.js';
 import { PAPER } from '../sales/pdf.js';
+import { credits } from '../accounts/settle.js';
+import { holdLedger, openDay, post } from '../ledger/ledger.js';
 import { GCC } from '../platform/platform.controller.js';
 
 const company = z.strictObject({
@@ -27,7 +30,7 @@ const templates = z.strictObject({ document_language: z.enum(['en', 'ar']), pape
 const taxRate = z.strictObject({ name: text(60), percent: z.string().regex(/^\d{1,2}(\.\d{1,4})?$/, 'Enter a percentage below 100'), is_default: z.boolean().default(false), is_active: z.boolean().default(true) });
 const branch = z.strictObject({ name: text(100), code: text(20).toUpperCase(), address: optionalText(300), phone: optionalText(40), is_default: z.boolean().default(false) });
 const sequence = z.strictObject({ prefix: z.string().trim().max(12).regex(/^[A-Za-z0-9/_-]*$/, 'Letters, numbers, / - _ only'), next_number: z.int().min(1).max(2_000_000_000), padding: z.int().min(1).max(10) }).partial();
-const currency = z.strictObject({ currency: z.enum(GCC), rate: z.string().regex(/^\d{1,8}(\.\d{1,8})?$/, 'Enter a rate').optional(), effective_on: z.iso.date().optional() });
+const currency = z.strictObject({ currency: z.enum(GCC), rate: z.string().regex(/^\d{1,8}(\.\d{1,8})?$/, 'Enter a rate').optional() });
 const support = z.strictObject({ reason: text(300), hours: z.int().min(1).max(72) });
 
 @Controller('company')
@@ -109,36 +112,41 @@ export class CompanyController {
     return !!row?.found;
   }
 
-  /** Converts prices and credit limits. Documents keep the currency they were issued in. */
+  /**
+   * The whole company moves to another currency today: the books, prices, limits and what is still open. Documents that
+   * were already given to someone keep the amounts they were printed with. The work is done by change_currency() in the database.
+   */
   @Member() @Post('currency')
   changeCurrency(@Me() me: Ctx, @Body(new Zod(currency)) b: z.infer<typeof currency>) {
     ownerOnly(me);
     return this.db.tenant(me.companyId, async (tx) => {
-      const s = await tx.company_settings.findFirstOrThrow();
-      if (s.currency === b.currency) return s;
-      if (await tx.journals.findFirst({ select: { id: true } })) {
-        throw new ConflictException('This company already has ledger entries. Changing currency needs a balance conversion, which is not available yet.');
-      }
-      if ((await this.hasTransactions(tx)) && !(b.rate && b.effective_on)) throw new BadRequestException('Transactions exist: enter the exchange rate and the date it applies from');
+      await tx.$executeRaw`SET LOCAL statement_timeout = 0`;
+      // Nothing can be posted, and no other change of currency can start, until this is done.
+      await holdLedger(tx);
+      const s = await preferences(tx);
+      if (s.currency === b.currency) return { currency: s.currency };
+      const used = await this.hasTransactions(tx);
+      if (used && !b.rate) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'rate', message: 'Transactions exist: enter the exchange rate' }] });
       const rate = new Prisma.Decimal(b.rate ?? 1);
       if (rate.lte(0)) throw new BadRequestException('The rate must be more than 0');
-      if (!rate.eq(1)) {
-        const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: b.currency } });
-        // A positive price must stay positive after rounding.
-        const least = new Prisma.Decimal(10).pow(-decimals);
-        await tx.$executeRaw`UPDATE items SET selling_price = greatest(round(selling_price * ${rate}, ${decimals}::int), ${least}), purchase_price = greatest(round(purchase_price * ${rate}, ${decimals}::int), ${least}), average_cost = average_cost * ${rate}`;
-        await tx.$executeRaw`UPDATE item_variants SET selling_price = greatest(round(selling_price * ${rate}, ${decimals}::int), ${least}), purchase_price = greatest(round(purchase_price * ${rate}, ${decimals}::int), ${least})`;
-        await tx.$executeRaw`UPDATE item_unit_prices SET selling_price = greatest(round(selling_price * ${rate}, ${decimals}::int), ${least})`;
-        await tx.$executeRaw`UPDATE price_list_items SET price = greatest(round(price * ${rate}, ${decimals}::int), ${least})`;
-        await tx.$executeRaw`UPDATE customers SET credit_limit = round(credit_limit * ${rate}, ${decimals}::int)`;
-        await tx.$executeRaw`UPDATE roles SET approve_limit = round(approve_limit * ${rate}, ${decimals}::int)`;
+      const trip = await tx.trips.findFirst({ where: { status: 'in_progress', deleted_at: null }, select: { number: true } });
+      if (trip) throw new ConflictException(`Trip ${trip.number} is on the road with prices in ${s.currency}. End it first.`);
+      for (const p of await tx.suppliers.findMany({ where: { currency: b.currency }, select: { id: true, name: true } })) {
+        if ((await credits(tx, 'supplier', p.id)).length) throw new ConflictException(`${p.name} is paid in ${b.currency} and has an advance or credit that was not used. Use it or get it back first.`);
       }
-      await tx.price_lists.updateMany({ data: { currency: b.currency } });
-      const after = await tx.company_settings.update({ where: { id: s.id }, data: { currency: b.currency } });
-      await tx.currency_changes.create({ data: { company_id: me.companyId, created_by: me.userId, from_currency: s.currency, to_currency: b.currency, rate, effective_on: new Date(b.effective_on ?? new Date().toISOString().slice(0, 10)) } });
-      await audit(tx, me, 'update', 'company_settings', s.id, `Changed currency from ${s.currency} to ${b.currency} at ${rate}`);
-      return after;
-    });
+      const now = today(s.timezone);
+      await tx.$executeRaw`SELECT change_currency(${s.currency}::char(3), ${b.currency}::char(3), ${rate}::numeric, ${now}::date)`;
+      const change = await tx.currency_changes.create({ data: { company_id: me.companyId, created_by: me.userId, from_currency: s.currency, to_currency: b.currency, rate, effective_on: now } });
+      // Cash is counted in coins, so what is less than one is a gain or a loss of the change.
+      const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: b.currency } });
+      const banks = await tx.bank_accounts.findMany({ select: { account_id: true } });
+      const held = await tx.journal_lines.groupBy({ by: ['account_id'], where: { account_id: { in: banks.map((a) => a.account_id) }, journals: { status: 'posted' } }, _sum: { debit: true, credit: true } });
+      const off = held.map((h) => { const v = new Prisma.Decimal(h._sum.debit ?? 0).minus(h._sum.credit ?? 0); return { account: h.account_id, debit: v.toDecimalPlaces(decimals, Prisma.Decimal.ROUND_HALF_UP).minus(v) }; });
+      const total = off.reduce((n, o) => n.plus(o.debit), new Prisma.Decimal(0));
+      if (off.some((o) => !o.debit.isZero())) await post(tx, me, { date: await openDay(tx, now), memo: `Rounding of the change from ${s.currency} to ${b.currency}`, type: 'currency_change', id: change.id }, [...off, { account: 'exchange', credit: total }]);
+      await audit(tx, me, 'update', 'company_settings', me.companyId, `Changed currency from ${s.currency} to ${b.currency} at ${rate}`);
+      return { currency: b.currency };
+    }, 600_000);
   }
 
   @Allow('company', 'view') @Get('tax-rates')

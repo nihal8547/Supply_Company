@@ -2,6 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { checkBooks, checkReports } from './books.js';
 import { newCompany, signIn, start, type Call } from './client.js';
+import { moveTo } from './currency.js';
 
 /**
  * A second set of books. Everything typed into the app is also worked out here, with whole numbers only and none of
@@ -110,5 +111,7 @@ describe.each([['QAR', 2], ['SAR', 2], ['AED', 2], ['KWD', 3], ['BHD', 3], ['OMR
       expect(Number(r.balance), `${currency} ${p.name} balance`).toBeCloseTo(Number(text(owed(k))), 6);
     }
     await checkBooks(co.id); await checkReports(get);
+    // The same company goes on in another currency.
+    await moveTo(co, currency === 'KWD' ? 'QAR' : 'KWD', currency === 'KWD' ? '11.8523' : '0.7941');
   }, 120_000);
 });

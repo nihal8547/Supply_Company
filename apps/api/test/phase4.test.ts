@@ -2,6 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { checkBooks, checkReports } from './books.js';
 import { addUser, asApi, client, newCompany, signIn, start, type Call } from './client.js';
+import { moveTo } from './currency.js';
 
 let app: NestExpressApplication;
 let a: Awaited<ReturnType<typeof newCompany>>;
@@ -602,4 +603,11 @@ describe('figures shown while someone types', () => {
     const names = (await get('/chart-of-accounts?type=income&sort=-code')).map((r: any) => r.code);
     expect(names).toEqual([...names].sort().reverse());
   });
+});
+
+describe('another currency for the company', () => {
+  it('converts everything that was done here, and work goes on', async () => {
+    await moveTo(a, 'KWD', '0.08437');
+    await moveTo(a, 'AED', '11.9633');
+  }, 120_000);
 });

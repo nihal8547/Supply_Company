@@ -2,6 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { checkBooks, checkReports } from './books.js';
 import { asApi, newCompany, signIn, start } from './client.js';
+import { moveTo } from './currency.js';
 
 let app: NestExpressApplication;
 let a: Awaited<ReturnType<typeof newCompany>>;
@@ -126,4 +127,10 @@ describe('suppliers in another currency', () => {
     await post(`/imports/${u.id}/confirm`);
     const b = (await get('/bills?q=OLD-9')).rows[0]; expect(b).toMatchObject({ currency: 'USD', foreign_total: '100' }); expect(Number(b.total)).toBeGreaterThan(300);
   });
+});
+
+describe('another currency for the company', () => {
+  it('converts everything that was done here, and work goes on', async () => {
+    await moveTo(a, 'AED', '1.0089');
+  }, 120_000);
 });

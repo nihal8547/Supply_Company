@@ -32,6 +32,9 @@ export async function post(tx: Tx, me: Pick<Ctx, 'companyId' | 'userId'>, j: { d
   return journal;
 }
 
+/** Every posting takes a journal number, so holding that row means nothing is posted until this is done. */
+export const holdLedger = (tx: Tx) => tx.$queryRaw`SELECT 1 FROM number_sequences WHERE document_type = 'journal' FOR UPDATE`;
+
 /** The given day, or the first day after it that is still open: a closed day and a locked month take no more entries. */
 export async function openDay(tx: Tx, date: Date): Promise<Date> {
   const closed = await tx.day_closings.findFirst({ where: { deleted_at: null }, orderBy: { closing_date: 'desc' }, select: { closing_date: true } });

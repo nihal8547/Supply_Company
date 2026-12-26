@@ -37,14 +37,15 @@ export async function moneyOf(tx: Tx, supplier: { currency: string | null }, hom
 /** A document with the amounts as they were agreed, in its own currency, for printing and for messages. */
 export function agreed<T extends Record<string, any>>(d: T, home: string): T {
   if (!d.currency || d.currency === home) return d;
-  const own = (v: any, foreign: any) => foreign ?? (v == null ? v : new D(v).div(d.exchange_rate ?? 1));
-  const total = own(d.total, d.foreign_total), subtotal = own(d.subtotal, d.foreign_subtotal), tax_total = own(d.tax_total, d.foreign_tax);
+  // `original` is what a document said before the company itself changed its currency.
+  const own = (v: any, foreign: any, original?: any) => foreign ?? original ?? (v == null ? v : new D(v).div(d.exchange_rate ?? 1));
+  const total = own(d.total, d.foreign_total, d.original_total), subtotal = own(d.subtotal, d.foreign_subtotal, d.original_subtotal), tax_total = own(d.tax_total, d.foreign_tax, d.original_tax);
   return {
-    ...d, ...(d.total !== undefined && { total, subtotal, tax_total, discount_total: d.foreign_total ? new D(subtotal).plus(tax_total).minus(total) : own(d.discount_total, null) }),
-    ...(d.amount !== undefined && { amount: own(d.amount, d.foreign_amount) }), ...(d.amount_paid !== undefined && { amount_paid: own(d.amount_paid, d.foreign_total ? d.foreign_paid : null) }),
+    ...d, ...(d.total !== undefined && { total, subtotal, tax_total, discount_total: d.foreign_total ?? d.original_total ? new D(subtotal).plus(tax_total).minus(total) : own(d.discount_total, null) }),
+    ...(d.amount !== undefined && { amount: own(d.amount, d.foreign_amount, d.original_amount) }), ...(d.amount_paid !== undefined && { amount_paid: own(d.amount_paid, d.foreign_total ? d.foreign_paid : null) }),
     ...(d.unused !== undefined && { unused: own(d.unused, d.foreign_unused) }),
-    ...(d.lines && { lines: d.lines.map((l: any) => ({ ...l, unit_price: own(l.unit_price, l.foreign_price), line_total: own(l.line_total, l.foreign_total), tax_amount: own(l.tax_amount, l.foreign_tax) })) }),
-    ...(d.allocations && { allocations: d.allocations.map((a: any) => ({ ...a, amount: own(a.amount, a.foreign_amount), total: own(a.total, a.foreign_total) })) }),
+    ...(d.lines && { lines: d.lines.map((l: any) => ({ ...l, unit_price: own(l.unit_price, l.foreign_price, l.original_price), line_total: own(l.line_total, l.foreign_total, l.original_total), tax_amount: own(l.tax_amount, l.foreign_tax, l.original_tax) })) }),
+    ...(d.allocations && { allocations: d.allocations.map((a: any) => ({ ...a, amount: own(a.amount, a.foreign_amount), total: own(a.total, a.foreign_total, a.original_total) })) }),
     ...(d.refunds && { refunds: d.refunds.map((r: any) => ({ ...r, amount: own(r.amount, r.foreign_amount) })) }),
   };
 }

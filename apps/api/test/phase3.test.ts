@@ -2,6 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { checkBooks } from './books.js';
 import { addUser, asApi, client, newCompany, signIn, start, type Call } from './client.js';
+import { moveTo } from './currency.js';
 
 let app: NestExpressApplication;
 let a: Awaited<ReturnType<typeof newCompany>>;
@@ -405,4 +406,10 @@ describe('modules, lists and other companies', () => {
     expect((await a.owner('PATCH', '/company/templates', { paper_size: 'A9' })).status).toBe(400);
     await ok(a.owner('PATCH', '/company/templates', { paper_size: 'A4' }));
   });
+});
+
+describe('another currency for the company', () => {
+  it('converts everything that was done here, and work goes on', async () => {
+    await moveTo(a, 'SAR', '1.03021978');
+  }, 120_000);
 });

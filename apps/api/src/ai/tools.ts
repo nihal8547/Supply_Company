@@ -22,11 +22,15 @@ export interface Tool {
 export class Refused extends Error { constructor(readonly answer: Answer) { super(answer.body?.message ?? `The server answered ${answer.status}`); } }
 export const ok = (a: Answer) => { if (a.status >= 300) throw new Refused(a); return a.body; };
 
-const NOISE = new Set(['company_id', 'updated_at', 'deleted_at', 'created_by', 'import_job_id', 'company', 'history', 'name_ar', 'exchange_rate', 'client_ref', 'photo_url', 'hs_code', 'previous_version_id']);
+const NOISE = new Set(['company_id', 'updated_at', 'deleted_at', 'created_by', 'import_job_id', 'company', 'history', 'name_ar', 'exchange_rate', 'original_total', 'original_subtotal', 'original_tax', 'original_price', 'original_amount', 'client_ref', 'photo_url', 'hs_code', 'previous_version_id']);
 const MOST = 30_000;
 /** Empty fields and internal ones cost money and help nobody. */
 export function compact(v: unknown): string {
-  const text = JSON.stringify(v, (k, x) => (NOISE.has(k) || x === null || x === '' || (Array.isArray(x) && !x.length) ? undefined : x)) ?? 'null';
+  const text = JSON.stringify(v, (k, x) => {
+    if (NOISE.has(k) || x === null || x === '' || (Array.isArray(x) && !x.length)) return undefined;
+    // Made before the company changed its currency: the amounts are in the new one.
+    return x?.original_total || x?.original_amount ? { ...x, currency: undefined } : x;
+  }) ?? 'null';
   return text.length > MOST ? `${text.slice(0, MOST)}… (cut: ask for fewer rows, a filter or the next page)` : text;
 }
 

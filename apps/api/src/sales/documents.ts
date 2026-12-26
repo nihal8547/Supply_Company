@@ -159,7 +159,7 @@ export class SalesDocuments {
     if (me.branchIds.length && branch_id && !me.branchIds.includes(branch_id)) throw new ForbiddenException('You do not work in this branch');
     const { lines: _, max_discount: __, below_cost: ___, margin_percent, ...totals } = priced;
     const warehouse_id = type !== 'quotation' && me.modules.has('stock') ? await warehouseFor(tx, me, b.warehouse_id ?? before?.warehouse_id, branch_id) : null;
-    const shared = { customer_id: customer.id, doc_date, branch_id, salesman_id, currency: s.currency, notes: b.notes, ...totals };
+    const shared = { customer_id: customer.id, doc_date, branch_id, salesman_id, currency: s.currency, exchange_rate: 1, notes: b.notes, ...totals };
     const due = b.due_date ? day(b.due_date) : addDays(doc_date, customer.payment_terms_days);
     const valid = b.valid_until ? day(b.valid_until) : addDays(doc_date, s.quotation_valid_days);
     if (type === 'invoice' && due < doc_date) throw new BadRequestException('The due date is before the invoice date');

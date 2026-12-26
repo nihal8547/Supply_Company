@@ -53,9 +53,9 @@ export async function saveCustomer(tx: Tx, me: Ctx, id: string | null, b: Custom
 /** What the customer owes now, and what approved orders will add. */
 export async function creditPosition(tx: Tx, customerId: string) {
   const [r] = await tx.$queryRaw<{ owed: Prisma.Decimal; ordered: Prisma.Decimal; overdue: Prisma.Decimal }[]>`
-    SELECT (SELECT coalesce(sum((total - amount_paid) * exchange_rate), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted') AS owed,
-      (SELECT coalesce(sum((total - amount_paid) * exchange_rate), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted' AND due_date < (now() AT TIME ZONE (SELECT timezone FROM company_settings))::date) AS overdue,
-      (SELECT coalesce(sum(o.exchange_rate * i.line_total * (i.quantity - i.invoiced_quantity) / i.quantity), 0) FROM sales_orders o JOIN sales_order_items i ON i.sales_order_id = o.id
+    SELECT (SELECT coalesce(sum(total - amount_paid), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted') AS owed,
+      (SELECT coalesce(sum(total - amount_paid), 0) FROM invoices WHERE customer_id = ${customerId}::uuid AND status = 'posted' AND due_date < (now() AT TIME ZONE (SELECT timezone FROM company_settings))::date) AS overdue,
+      (SELECT coalesce(sum(i.line_total * (i.quantity - i.invoiced_quantity) / i.quantity), 0) FROM sales_orders o JOIN sales_order_items i ON i.sales_order_id = o.id
         WHERE o.customer_id = ${customerId}::uuid AND o.status IN ('approved','partially_delivered','delivered') AND o.deleted_at IS NULL) AS ordered`;
   // Advances and credit notes that were not used yet belong to the customer.
   const [left] = await credits(tx, 'customer', customerId);

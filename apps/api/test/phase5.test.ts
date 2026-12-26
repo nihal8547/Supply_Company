@@ -2,6 +2,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { checkBooks, checkReports } from './books.js';
 import { addUser, asApi, client, newCompany, signIn, start, type Call } from './client.js';
+import { moveTo } from './currency.js';
 
 let app: NestExpressApplication;
 let a: Awaited<ReturnType<typeof newCompany>>;
@@ -400,6 +401,12 @@ describe('borders', () => {
     await ok(a.owner('PUT', '/modules/van_sales', { state: 'enabled' }));
     expect((await get('/van-sales')).total).toBeGreaterThan(0);
   });
+});
+
+describe('another currency for the company', () => {
+  it('converts everything that was done here, and work goes on', async () => {
+    await moveTo(a, 'OMR', '0.1055');
+  }, 120_000);
 });
 
 /** Time passes: only the owner of the tables can write this. */

@@ -7,7 +7,7 @@ import { Id, optionalText, page, text, Zod } from '../common/http.js';
 import { settings } from '../common/links.js';
 import { day, today } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
-import { post, reverse } from '../ledger/ledger.js';
+import { holdLedger, post, reverse } from '../ledger/ledger.js';
 import { amount } from '../purchases/costing.js';
 import { balances } from './banking.js';
 
@@ -15,8 +15,6 @@ const D = Prisma.Decimal;
 type Dec = Prisma.Decimal;
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const monthEnd = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0));
-/** Every posting takes a journal number, so holding that row means nothing is posted while a day or month is closed. */
-const holdLedger = (tx: Tx) => tx.$queryRaw`SELECT 1 FROM number_sequences WHERE document_type = 'journal' FOR UPDATE`;
 
 const month = z.strictObject({ month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/) });
 @Controller('period-closing')

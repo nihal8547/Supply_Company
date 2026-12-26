@@ -214,6 +214,6 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
 
 /** Open invoices as a list for a message, with their sum. */
 function lines(open: { number: string; total: Prisma.Decimal; amount_paid: Prisma.Decimal; currency: string; due_date: Date | null }[], s: { currency: string; decimals: number }) {
-  const list = open.slice(0, 20).map((i) => `• ${i.number}: ${money(i.total.minus(i.amount_paid), i.currency, s.decimals)} (${date(i.due_date)})`).join('\n') + (open.length > 20 ? `\n… +${open.length - 20}` : '');
+  const list = open.slice(0, 20).map((i) => `• ${i.number}: ${money(i.total.minus(i.amount_paid), s.currency, s.decimals)} (${date(i.due_date)})`).join('\n') + (open.length > 20 ? `\n… +${open.length - 20}` : '');
   return { list, balance: money(open.reduce((n, i) => n.plus(i.total).minus(i.amount_paid), new Prisma.Decimal(0)), s.currency, s.decimals) };
 }

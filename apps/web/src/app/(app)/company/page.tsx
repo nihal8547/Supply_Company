@@ -65,17 +65,17 @@ function Logo({ now }: { now: string | null }) {
 function Currency({ data, reload }: { data: Data; reload: () => Promise<void> }) {
   const me = useMe();
   const [open, setOpen] = useState(false);
-  const [v, set] = useState({ currency: data.settings.currency, rate: '', effective_on: new Date().toLocaleDateString('en-CA') });
+  const [v, set] = useState({ currency: data.settings.currency, rate: '' });
   const { run, busy, error, fields } = useAction();
   return (
     <Section title={me.t('Currency')} description="Used on every page and document, for everyone in this company." action={me.user.is_owner && <Button onClick={() => setOpen(true)}>Change currency</Button>}>
       <p className="text-base font-medium">{data.settings.currency} · {data.currencies.find((c) => c.code === data.settings.currency)?.name}</p>
       {!me.user.is_owner && <p className="mt-1 text-muted">Only the owner can change it.</p>}
       {open && <Dialog title="Change currency" onClose={() => setOpen(false)}>
-        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', '/company/currency', { currency: v.currency, ...(v.rate && { rate: v.rate }), ...(data.currency_locked && { effective_on: v.effective_on }) }); await reload(); await me.reload(); setOpen(false); }); }}>
+        <form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', '/company/currency', { currency: v.currency, ...(v.rate && { rate: v.rate }) }); await reload(); await me.reload(); setOpen(false); }); }}>
           <Field label="New currency">{(p) => <Select {...p} value={v.currency} onChange={(e) => set({ ...v, currency: e.target.value })}>{data.currencies.map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</Select>}</Field>
-          <Field label={`1 ${data.settings.currency} = how many ${v.currency}?`} required={data.currency_locked} error={fields.rate} hint="Prices, price lists and credit limits are converted at this rate. Leave empty to keep the numbers as they are. Issued documents never change.">{(p) => <Input {...p} inputMode="decimal" required={data.currency_locked} value={v.rate} onChange={(e) => set({ ...v, rate: e.target.value })} />}</Field>
-          {data.currency_locked && <Field label="From date" required>{(p) => <Input {...p} type="date" required value={v.effective_on} onChange={(e) => set({ ...v, effective_on: e.target.value })} />}</Field>}
+          <Field label={`1 ${data.settings.currency} = how many ${v.currency}?`} required={data.currency_locked} error={fields.rate} hint={data.currency_locked ? `From today the accounts, prices, limits and open balances are all in ${v.currency}, converted at this rate. PDFs of documents you already gave out keep their old amounts.` : 'Prices, price lists and credit limits are converted at this rate. Leave empty to keep the numbers as they are.'}>{(p) => <Input {...p} inputMode="decimal" required={data.currency_locked} value={v.rate} onChange={(e) => set({ ...v, rate: e.target.value })} />}</Field>
+          {data.currency_locked && <p className="rounded bg-amber-50 px-3 py-2 text-amber-900">Do this when nobody else is working. It cannot be undone, only changed again.</p>}
           <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={() => setOpen(false)}>{me.t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy} disabled={v.currency === data.settings.currency}>Change currency</Button></div>
         </form>
       </Dialog>}

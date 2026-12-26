@@ -127,7 +127,7 @@ async function recentDocuments(tx: Tx, type: Doc) {
 
   return rows.map(({ d, items, partyId, name, group, margin }) => {
     const facts: Facts = {
-      amount: d.total.mul(d.exchange_rate).toString(), marginPercent: margin?.toString() ?? null,
+      amount: d.total.toString(), marginPercent: margin?.toString() ?? null,
       discountPercent: items.reduce((max, i) => Math.max(max, Number(i.discount_percent)), 0).toString(),
       partyId, partyGroup: group, createdByKind: d.ai_generated ? 'agent' : 'user', createdBy: d.created_by, creatorRoles: roles.get(d.created_by ?? '') ?? [],
       // The credit position of a past day is not stored, so the preview cannot apply that stop.

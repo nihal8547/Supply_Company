@@ -47,6 +47,11 @@ export async function facts(tx: Tx, type: SendDoc, id: string, period: Period = 
   const s = await settings(tx);
   const company = (await tx.companies.findFirstOrThrow({ select: { name: true } })).name;
   const m = (v: Prisma.Decimal, currency: string) => money(v, currency, s.decimals);
+  /** As it is printed on the document, which can be in a currency of its own. */
+  const printed = async (d: { currency: string; exchange_rate: Prisma.Decimal; total?: Prisma.Decimal; amount?: Prisma.Decimal }) => {
+    const { total, amount } = agreed(d, s.currency);
+    return money((total ?? amount)!, d.currency, d.currency === s.currency ? s.decimals : (await tx.currencies.findUniqueOrThrow({ where: { code: d.currency } })).decimals);
+  };
   if (type === 'statement') { // the id is the customer's
     const c = await tx.customers.findFirst({ where: { id, deleted_at: null }, select: { code: true, salesman_id: true } });
     if (!c) return null;
@@ -60,31 +65,30 @@ export async function facts(tx: Tx, type: SendDoc, id: string, period: Period = 
     const d = await tx.purchase_orders.findFirst({ where: { id, deleted_at: null } });
     if (!d) return null;
     const party = await supplierParty(tx, d.supplier_id);
-    const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: d.currency } });
-    return { party, number: d.number, owner: d.created_by, ready: ['approved', 'sent', 'partially_received'].includes(d.status), values: { customer: party.name, number: d.number, total: money(agreed(d, s.currency).total, d.currency, decimals), company } };
+    return { party, number: d.number, owner: d.created_by, ready: ['approved', 'sent', 'partially_received'].includes(d.status), values: { customer: party.name, number: d.number, total: await printed(d), company } };
   }
   if (type === 'payment_received') {
     const d = await tx.payments_received.findFirst({ where: { id, deleted_at: null } });
     if (!d) return null;
     const party = await customerParty(tx, d.customer_id);
-    return { party, number: d.number, owner: d.salesman_id, ready: d.status === 'posted', values: { customer: party.name, number: d.number, total: m(d.amount, d.currency), company } };
+    return { party, number: d.number, owner: d.salesman_id, ready: d.status === 'posted', values: { customer: party.name, number: d.number, total: await printed(d), company } };
   }
   if (type === 'invoice') {
     const d = await tx.invoices.findFirst({ where: { id, deleted_at: null } });
     if (!d) return null;
     const party = await customerParty(tx, d.customer_id);
-    return { party, number: d.number, owner: d.salesman_id, ready: d.status === 'posted', values: { customer: party.name, number: d.number, total: m(d.total, d.currency), balance: m(d.total.minus(d.amount_paid), d.currency), due_date: date(d.due_date), company } };
+    return { party, number: d.number, owner: d.salesman_id, ready: d.status === 'posted', values: { customer: party.name, number: d.number, total: await printed(d), balance: m(d.total.minus(d.amount_paid), s.currency), due_date: date(d.due_date), company } };
   }
   if (type === 'sales_order') {
     const d = await tx.sales_orders.findFirst({ where: { id, deleted_at: null } });
     if (!d) return null;
     const party = await customerParty(tx, d.customer_id);
-    return { party, number: d.number, owner: d.salesman_id, ready: !['draft', 'pending_approval', 'cancelled'].includes(d.status), values: { customer: party.name, number: d.number, total: m(d.total, d.currency), company } };
+    return { party, number: d.number, owner: d.salesman_id, ready: !['draft', 'pending_approval', 'cancelled'].includes(d.status), values: { customer: party.name, number: d.number, total: await printed(d), company } };
   }
   const d = await tx.quotations.findFirst({ where: { id, deleted_at: null } });
   if (!d) return null;
   const party = await customerParty(tx, d.customer_id);
-  return { party, number: d.number, owner: d.salesman_id, ready: ['approved', 'sent', 'accepted'].includes(d.status) && (!d.valid_until || d.valid_until >= today(s.timezone)), values: { customer: party.name, number: d.number, total: m(d.total, d.currency), valid_until: date(d.valid_until), company } };
+  return { party, number: d.number, owner: d.salesman_id, ready: ['approved', 'sent', 'accepted'].includes(d.status) && (!d.valid_until || d.valid_until >= today(s.timezone)), values: { customer: party.name, number: d.number, total: await printed(d), valid_until: date(d.valid_until), company } };
 }
 
 export interface NewMessage {

@@ -83,7 +83,7 @@ export class Payments {
     const p = await this.load(tx, me, side, id);
     const party = await model(tx, x.parties).findUniqueOrThrow({ where: { id: p[x.party] }, select: { id: true, name: true, phone: true, email: true, tax_number: true, ...(side === 'customer' ? { name_ar: true, document_language: true } : { address: true }) } });
     const account = p.bank_account_id ? await tx.bank_accounts.findUnique({ where: { id: p.bank_account_id }, select: { name: true } }) : null;
-    const allocations: any[] = await model(tx, x.alloc).findMany({ where: { payment_id: id }, include: { [x.docs]: { select: { number: true, total: true, doc_date: true, ...(side === 'supplier' && { foreign_total: true }) } } }, orderBy: { created_at: 'asc' } });
+    const allocations: any[] = await model(tx, x.alloc).findMany({ where: { payment_id: id }, include: { [x.docs]: { select: { number: true, total: true, original_total: true, doc_date: true, ...(side === 'supplier' && { foreign_total: true }) } } }, orderBy: { created_at: 'asc' } });
     const collector = p.collected_by ? await tx.users.findUnique({ where: { id: p.collected_by }, select: { name: true } }) : null;
     return {
       ...p, party, account: account?.name ?? null, collector: collector?.name ?? null, salesman: p.salesman_id ? ((await tx.users.findUnique({ where: { id: p.salesman_id }, select: { name: true } }))?.name ?? null) : null, cheque: p.cheque_id ? await tx.cheques.findUnique({ where: { id: p.cheque_id } }) : null, unused: p.status === 'posted' ? await unused(tx, side, this.source(side, p)) : '0', foreign_unused: p.status === 'posted' ? await unusedForeign(tx, this.source(side, p)) : null,
