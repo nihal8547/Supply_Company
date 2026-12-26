@@ -37,5 +37,6 @@ export async function settings(tx: Tx) {
   const s = await tx.company_settings.findFirstOrThrow({ include: { currencies: true } });
   return { ...s, decimals: s.currencies.decimals };
 }
+export const companyLogo = (tx: Tx, companyId: string) => tx.attachments.findFirst({ where: { entity_type: 'company', entity_id: companyId, file_name: 'logo', deleted_at: null }, orderBy: { created_at: 'desc' }, select: { mime_type: true, content: true } });
 /** The company as printed on its documents. */
 export const letterhead = (tx: Tx, me: Ctx) => tx.companies.findUniqueOrThrow({ where: { id: me.companyId }, select: { name: true, address: true, phone: true, email: true, cr_number: true, tax_number: true, logo_url: true } });

@@ -1,7 +1,8 @@
+import { crc32, deflateSync } from 'node:zlib';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { checkBooks, checkReports } from './books.js';
-import { addUser, newCompany, signIn, start, type Call } from './client.js';
+import { addUser, client, newCompany, signIn, start, type Call } from './client.js';
 
 let app: NestExpressApplication;
 let a: Awaited<ReturnType<typeof newCompany>>;
@@ -152,6 +153,27 @@ describe('moving here from another program', () => {
     await fail(a.owner('POST', `/imports/${j.id}/confirm`, {}), 409);
     expect((await bring('unpaid_invoices', [{ customer: 'T1', number: '77', date: last, amount_due: 5 }])).problems[0].errors).toEqual(['date: The books of this day are closed']);
     expect((await get('/invoices?q=OLD-77')).total).toBe(0);
+  });
+});
+
+describe('company logo', () => {
+  it('is printed on documents, and a picture that would stop them is refused', async () => {
+    const chunk = (type: string, data: Buffer) => { const size = Buffer.alloc(4); size.writeUInt32BE(data.length); const body = Buffer.concat([Buffer.from(type), data]); const sum = Buffer.alloc(4); sum.writeUInt32BE(crc32(body)); return Buffer.concat([size, body, sum]); };
+    const png = (w: number, h: number, data = deflateSync(Buffer.alloc((w * 4 + 1) * h, 0))) => { const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 6; return `data:image/png;base64,${Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', data), chunk('IEND', Buffer.alloc(0))]).toString('base64')}`; };
+    const invoice = (await get('/invoices')).rows[0];
+    const { token } = await ok(client()('POST', '/auth/login', { email: a.email, password: 'Own-Secret-2041', token: true }));
+    const size = async () => { const url = `${await app.getUrl()}/api/v1/invoices/${invoice.id}/pdf`; const r = await fetch(url, { headers: { authorization: `Bearer ${token}` } }); expect(r.headers.get('content-type')).toBe('application/pdf'); return (await r.arrayBuffer()).byteLength; };
+    const before = await size();
+    for (const logo of [png(20, 20, Buffer.from('broken')), png(50_000, 50_000, deflateSync(Buffer.alloc(9))), 'data:image/svg+xml;base64,PHN2Zy8+', 'https://example.com/logo.png']) await fail(a.owner('PUT', '/company/logo', { logo }), 400);
+    const { logo_url } = await ok(a.owner('PUT', '/company/logo', { logo: png(200, 60) }));
+    expect(logo_url).toMatch(/^\/api\/v1\/company\/logo\?v=/);
+    expect((await get(`/invoices/${invoice.id}`)).company.logo_url).toBe(logo_url);
+    expect(await size()).toBeGreaterThan(before + 100);
+    await ok(a.owner('PATCH', '/company', { phone: '1234' })); // other details leave it as it is
+    expect((await get('/company')).company.logo_url).toBe(logo_url);
+    await ok(a.owner('DELETE', '/company/logo'));
+    await fail(a.owner('GET', '/company/logo'), 404);
+    expect(await size()).toBeLessThan(before + 100);
   });
 });
 

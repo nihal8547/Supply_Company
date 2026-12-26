@@ -110,6 +110,21 @@ export async function shrink(file: File): Promise<string> {
   for (const q of [0.75, 0.55, 0.35]) { const s = c.toDataURL('image/jpeg', q); if (s.length < 650_000) return s; }
   throw new Error('This photo is too large. Take another one.');
 }
+/** A logo at the size documents need. It stays see-through unless that makes it too large. */
+export async function smallLogo(file: File): Promise<string> {
+  const img = await createImageBitmap(file).catch(() => { throw new Error('Choose a PNG or JPEG picture'); });
+  for (const width of [720, 540, 360]) {
+    const scale = Math.min(1, width / img.width, 240 / img.height);
+    const c = document.createElement('canvas');
+    [c.width, c.height] = [Math.max(1, Math.round(img.width * scale)), Math.max(1, Math.round(img.height * scale))];
+    const g = c.getContext('2d')!;
+    g.drawImage(img, 0, 0, c.width, c.height);
+    const s = c.toDataURL('image/png'); if (s.length < 180_000) return s;
+    g.globalCompositeOperation = 'destination-over'; g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+    const j = c.toDataURL('image/jpeg', 0.9); if (j.length < 180_000) return j;
+  }
+  throw new Error('This picture is too large. Choose a simpler one.');
+}
 /** Where this device is, or null when it does not say. */
 export const place = () => new Promise<GeolocationPosition | null>((done) => { if (!navigator.geolocation) return done(null); navigator.geolocation.getCurrentPosition(done, () => done(null), { timeout: 6000, maximumAge: 60_000 }); });
 export interface Signed { invoice: { id: string; number: string } | null; invoice_problem: string | null }

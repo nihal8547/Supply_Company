@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import { useMe } from '@/components/me';
 import { Badge, Button, Checkbox, Confirm, Dialog, ErrorNote, Field, Input, Loading, PageHeader, Section, Select, Table, Td, Textarea, useAction, useLoad } from '@/components/ui';
+import { smallLogo } from '@/components/sales/deliveries';
 import { Unsaved } from '@/components/unsaved';
 import { api } from '@/lib/api';
 
@@ -29,17 +30,35 @@ function DetailsForm({ data }: { data: Data }) {
   return (
     <Section title={t('Company details')} description="Printed on quotations, invoices and other documents.">
       <form className="max-w-3xl" onSubmit={(e) => { e.preventDefault(); void run(async () => {
-        const { name, name_ar, cr_number, tax_number, email, phone, address, logo_url } = v;
-        await api('PATCH', '/company', { name, name_ar, cr_number, tax_number, email, phone, address, logo_url: logo_url || null }); await reload();
+        const { name, name_ar, cr_number, tax_number, email, phone, address } = v;
+        await api('PATCH', '/company', { name, name_ar, cr_number, tax_number, email, phone, address }); await reload();
       }); }}>
         <fieldset disabled={!can('company:edit')} className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">{f('name', t('Name'), true)}{f('name_ar', 'Name in Arabic')}{f('cr_number', 'CR number')}{f('tax_number', 'Tax number')}{f('email', t('Email'))}{f('phone', t('Phone'))}</div>
           <Field label="Address" error={fields.address}>{(p) => <Textarea {...p} value={v.address ?? ''} onChange={(e) => set({ ...v, address: e.target.value })} />}</Field>
-          {f('logo_url', 'Logo link (https)')}
           <ErrorNote error={error} />{can('company:edit') && <Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button>}
         </fieldset>
       </form>
+      <Logo now={data.company.logo_url} />
     </Section>
+  );
+}
+
+function Logo({ now }: { now: string | null }) {
+  const { t, can, reload } = useMe();
+  const [url, setUrl] = useState(now);
+  const { run, busy, error } = useAction();
+  const save = (file?: File) => run(async () => { setUrl((await api<{ logo_url: string | null }>(file ? 'PUT' : 'DELETE', '/company/logo', file && { logo: await smallLogo(file) })).logo_url); await reload(); });
+  return (
+    <div className="mt-6 max-w-3xl border-t border-line pt-5">
+      <p className="font-medium">Logo</p>
+      <div className="mt-2 flex flex-wrap items-center gap-4">
+        {url ? <img src={url} alt="Company logo" className="max-h-14 max-w-56 object-contain" /> : <p className="text-muted">No logo yet. It is printed at the top of every document.</p>}
+        {can('company:edit') && <label className="inline-flex cursor-pointer items-center rounded border border-line px-3 py-1.5 font-medium hover:bg-side has-focus-visible:outline-2">{url ? 'Change logo' : 'Choose a logo'}<input type="file" accept="image/png,image/jpeg" className="sr-only" disabled={busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void save(f); }} /></label>}
+        {url && can('company:edit') && <Button variant="quiet" busy={busy} onClick={() => void save()}>{t('Delete')}</Button>}
+      </div>
+      <div className="mt-3"><ErrorNote error={error} /></div>
+    </div>
   );
 }
 

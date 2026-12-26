@@ -1,17 +1,22 @@
-import { BadRequestException, Body, ConflictException, Controller, Delete, Get, Param, Patch, Post, Query } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, NotFoundException, Param, Patch, Post, Put, Query, Res } from '@nestjs/common';
+import type { Response } from 'express';
 import { z } from 'zod';
 import { Allow, Me, Member, ownerOnly, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
+import { companyLogo } from '../common/links.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { Db, Prisma } from '../db.js';
 import { amount } from '../purchases/costing.js';
+import { picture } from '../sales/deliveries.js';
 import { PAPER } from '../sales/pdf.js';
 import { GCC } from '../platform/platform.controller.js';
 
 const company = z.strictObject({
   name: text(150), name_ar: optionalText(150), cr_number: optionalText(50), tax_number: optionalText(50),
-  email: z.union([z.email(), z.literal('').transform(() => null)]).nullish(), phone: optionalText(40), address: optionalText(500), logo_url: z.url({ protocol: /^https$/ }).max(500).nullish(),
+  email: z.union([z.email(), z.literal('').transform(() => null)]).nullish(), phone: optionalText(40), address: optionalText(500),
 }).partial();
+const logo = z.strictObject({ logo: picture(140) });
 const settings = z.strictObject({
   timezone: z.string().refine((t) => { try { new Intl.DateTimeFormat('en', { timeZone: t }); return true; } catch { return false; } }, 'Unknown time zone'),
   fiscal_year_start_month: z.int().min(1).max(12), document_language: z.enum(['en', 'ar']),
@@ -49,6 +54,28 @@ export class CompanyController {
       const after = await tx.companies.update({ where: { id: me.companyId }, data });
       await audit(tx, me, 'update', 'company', me.companyId, 'Changed company details', { before, after });
       return after;
+    });
+  }
+
+  /** The logo is kept here and never fetched from another site: every document made needs it. */
+  @Member() @Get('logo')
+  async logo(@Me() me: Ctx, @Res() res: Response) {
+    const f = await this.db.tenant(me.companyId, (tx) => companyLogo(tx, me.companyId));
+    if (!f?.content) throw new NotFoundException('No logo yet');
+    res.set({ 'Content-Type': f.mime_type, 'Content-Disposition': 'inline' }).send(Buffer.from(f.content));
+  }
+  @Allow('company', 'edit') @Put('logo')
+  setLogo(@Me() me: Ctx, @Body(new Zod(logo)) b: z.infer<typeof logo>) { return this.changeLogo(me, b.logo); }
+  @Allow('company', 'edit') @Delete('logo')
+  removeLogo(@Me() me: Ctx) { return this.changeLogo(me, null); }
+  private changeLogo(me: Ctx, p: { mime: string; content: Buffer } | null) {
+    return this.db.tenant(me.companyId, async (tx) => {
+      await tx.attachments.updateMany({ where: { entity_type: 'company', file_name: 'logo', deleted_at: null }, data: { deleted_at: new Date(), content: null } });
+      const kept = p && (await tx.attachments.create({ data: { company_id: me.companyId, created_by: me.userId, entity_type: 'company', entity_id: me.companyId, file_name: 'logo', mime_type: p.mime, size_bytes: p.content.length, storage_key: `db:${randomUUID()}`, content: new Uint8Array(p.content) } }));
+      const logo_url = kept && `/api/v1/company/logo?v=${kept.id}`;
+      await tx.companies.update({ where: { id: me.companyId }, data: { logo_url } });
+      await audit(tx, me, 'update', 'company', me.companyId, p ? 'Changed the logo' : 'Removed the logo', {});
+      return { logo_url };
     });
   }
 

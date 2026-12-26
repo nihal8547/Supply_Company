@@ -3,6 +3,7 @@ import { createRequire } from 'node:module';
 import PDFDocument from 'pdfkit';
 import type { Response } from 'express';
 import type { Ctx } from '../auth/context.js';
+import { companyLogo } from '../common/links.js';
 import type { Db, Tx } from '../db.js';
 
 const require = createRequire(import.meta.url);
@@ -21,7 +22,12 @@ export type PdfType = 'quotation' | 'sales_order' | 'invoice' | 'purchase_order'
 export interface PdfInput {
   type: PdfType; timezone: string; paper: Paper; lang: 'en' | 'ar'; color: string; decimals: number; currency: string; footer: string | null;
   company: { name: string; name_ar: string | null; address: string | null; phone: string | null; email: string | null; cr_number: string | null; tax_number: string | null };
+  logo?: Buffer | null;
   doc: any;
+}
+/** Whether a picture can be put in a PDF. One that cannot would stop every document it belongs on. */
+export function drawable(content: Buffer) {
+  try { new PDFDocument({ size: 'A4' }).image(content, 0, 0, { fit: [10, 10] }); return true; } catch { return false; }
 }
 
 /** Draws a document as PDF, on the paper the company chose. Mixed Arabic and English text is put in reading order line by line. */
@@ -98,6 +104,7 @@ export function documentPdf(p: PdfInput): Promise<Buffer> {
   const c = p.company;
   const name = (rtl && c.name_ar) || c.name;
   let y = 40;
+  if (p.logo) { pdf.image(p.logo, side(L, 180), y, { fit: [180, 52], align: rtl ? 'right' : undefined }); y += 60; }
   y += text(name, side(L, 300), y, 300, { size: 15, bold: true });
   for (const s of [c.address, [c.phone, c.email].filter(Boolean).join('  '), [c.cr_number && `${w.cr}: ${c.cr_number}`, c.tax_number && `${w.taxNo}: ${c.tax_number}`].filter(Boolean).join('  ')]) if (s) y += text(s, side(L, 300), y + 2, 300, { color: MUTED });
   text(w[p.type], side(355, 200), 38, 200, { size: 20, bold: true, color: p.color, align: 'end' });
@@ -189,7 +196,7 @@ export async function drawPdf(db: Db, me: Ctx, type: PdfType, lang: 'en' | 'ar' 
     const s = await tx.company_settings.findFirstOrThrow();
     const currency = doc.currency ?? s.currency;
     const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: currency } });
-    return { type, timezone: s.timezone, paper: s.paper_size as Paper, lang: lang ?? ((doc.customer.document_language ?? s.document_language) as 'en' | 'ar'), decimals, doc, currency, footer: s.document_footer, color: branding.primary_color, company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId } }) };
+    return { type, timezone: s.timezone, paper: s.paper_size as Paper, lang: lang ?? ((doc.customer.document_language ?? s.document_language) as 'en' | 'ar'), decimals, doc, currency, footer: s.document_footer, color: branding.primary_color, company: await tx.companies.findUniqueOrThrow({ where: { id: me.companyId } }), logo: await companyLogo(tx, me.companyId).then((f) => f?.content && Buffer.from(f.content)) };
   });
   return { file: await documentPdf(input), name: `${input.doc.number.replace(/[^\w.-]/g, '_')}.pdf` };
 }
