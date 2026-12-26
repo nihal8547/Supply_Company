@@ -149,6 +149,8 @@ export class ImportsController {
   @Allow('suppliers', 'create') @Post('suppliers')
   checkSuppliers(@Me() me: Ctx, @Body(new Zod(upload)) b: Upload) {
     return this.check(me, 'suppliers', b, async (tx) => {
+      const currencies = new Set((await tx.currencies.findMany({ select: { code: true } })).map((c) => c.code));
+      const rated = new Set([(await settings(tx)).currency, ...(await tx.exchange_rates.findMany({ distinct: ['currency'], select: { currency: true } })).map((c) => c.currency)]);
       const known = new Map((await tx.suppliers.findMany({ where: { deleted_at: null }, select: { id: true, code: true } })).map((c) => [c.code.toLowerCase(), c.id]));
       const seen = new Set<string>();
       return (r: Row): Checked => {
@@ -158,9 +160,11 @@ export class ImportsController {
         seen.add(code);
         const p = supplierFields.safeParse({
           code: blank(r.code), name: r.name ?? '', email: r.email ?? '', phone: r.phone ?? '', whatsapp: r.whatsapp ?? '', cr_number: r.cr_number, tax_number: r.tax_number, address: r.address, group_name: r.group_name, notes: r.notes,
-          payment_terms_days: r.payment_terms_days ? Number(r.payment_terms_days) : undefined, lead_time_days: r.lead_time_days ? Number(r.lead_time_days) : undefined,
+          payment_terms_days: r.payment_terms_days ? Number(r.payment_terms_days) : undefined, lead_time_days: r.lead_time_days ? Number(r.lead_time_days) : undefined, currency: blank(r.currency), exchange_rate: blank(r.exchange_rate),
         });
         if (!p.success) errors.push(...problems(p.error));
+        else if (p.data.currency && !currencies.has(p.data.currency)) errors.push('currency: Is not known. Write its three letters, such as USD');
+        else if (p.data.currency && !p.data.exchange_rate && !rated.has(p.data.currency)) errors.push(`exchange rate: Write what 1 ${p.data.currency} is worth`);
         return { input: p.success ? p.data : undefined, errors, existing: known.get(code) ?? null };
       };
     });

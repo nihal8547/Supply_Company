@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Payments } from '../accounts/payments.js';
+import { agreed } from '../purchases/fx.js';
 import { statement, statementDoc, type Period } from '../accounts/statement.js';
 import type { Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
@@ -59,7 +60,8 @@ export async function facts(tx: Tx, type: SendDoc, id: string, period: Period = 
     const d = await tx.purchase_orders.findFirst({ where: { id, deleted_at: null } });
     if (!d) return null;
     const party = await supplierParty(tx, d.supplier_id);
-    return { party, number: d.number, owner: d.created_by, ready: ['approved', 'sent', 'partially_received'].includes(d.status), values: { customer: party.name, number: d.number, total: m(d.total, d.currency), company } };
+    const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: d.currency } });
+    return { party, number: d.number, owner: d.created_by, ready: ['approved', 'sent', 'partially_received'].includes(d.status), values: { customer: party.name, number: d.number, total: money(agreed(d, s.currency).total, d.currency, decimals), company } };
   }
   if (type === 'payment_received') {
     const d = await tx.payments_received.findFirst({ where: { id, deleted_at: null } });

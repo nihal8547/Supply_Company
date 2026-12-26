@@ -44,7 +44,7 @@ export const COLUMNS: Record<Entity, Column[]> = {
     c('name', true, ['supplier', 'supplier name', 'vendor', 'company'], 'Text, up to 200 letters', 'Gulf Packaging Factory'), c('code', false, ['supplier code', 'vendor code'], 'Your own code, once per supplier. Made automatically when empty', 'S-001'),
     c('phone', false, ['mobile', 'telephone'], 'With country code', '+974 4444 1234'), c('whatsapp', false, [], 'With country code', '+974 5555 1234'), c('email', false, ['e-mail'], '', 'sales@example.com'), c('address', false, [], '', 'Industrial Area, Doha'),
     c('cr_number', false, ['cr', 'cr no'], 'Commercial registration', '12345'), c('tax_number', false, ['vat number', 'trn'], '', ''), c('payment_terms_days', false, ['payment terms', 'credit days'], 'Days you have to pay', '30'),
-    c('lead_time_days', false, ['lead time', 'delivery days'], 'Days from order to delivery', '7'), c('group_name', false, ['group'], '', 'Packaging'), c('notes', false, ['remarks'], '', ''),
+    c('lead_time_days', false, ['lead time', 'delivery days'], 'Days from order to delivery', '7'), c('group_name', false, ['group'], '', 'Packaging'), c('currency', false, ['paid in'], 'Only when it is not your own, such as USD', ''), c('exchange_rate', false, ['rate'], 'What 1 of that currency is worth in yours', ''), c('notes', false, ['remarks'], '', ''),
   ],
   price_lists: [
     c('price_list', true, ['list', 'list name', 'price list name'], 'Name of the list. A new one is added when it does not exist', 'Hotels'), c('sku', true, ['item code', 'code', 'item'], 'The SKU of the item, or its full name', 'CUP-500'), c('unit', false, ['uom'], 'One of the units the item is sold in. Empty: its smallest unit', 'Carton'),

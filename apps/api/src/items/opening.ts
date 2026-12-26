@@ -6,6 +6,7 @@ import { nextNumber } from '../common/numbers.js';
 import { day } from '../common/scope.js';
 import { Prisma, type Tx } from '../db.js';
 import { post, reverse } from '../ledger/ledger.js';
+import { fxFor } from '../purchases/fx.js';
 
 export interface Old { party_id: string; number: string; doc_date: string; due_date: string; amount: string; full_amount: string | null }
 const D = Prisma.Decimal;
@@ -31,10 +32,13 @@ export async function oldInvoice(tx: Tx, me: Ctx, o: Old) {
 export async function oldBill(tx: Tx, me: Ctx, o: Old) {
   if (await oldBillExists(tx, o.party_id, o.number)) throw new ConflictException(`Bill ${o.number} was already entered`);
   const s = await settings(tx);
-  const total = new D(o.amount);
+  // The amount in the file is what the supplier's paper says, so it is in the supplier's currency.
+  const fx = await fxFor(tx, await tx.suppliers.findUniqueOrThrow({ where: { id: o.party_id } }), s, null, day(o.doc_date));
+  const owed = new D(o.amount);
+  const total = fx ? owed.mul(fx.rate).toDecimalPlaces(s.decimals, D.ROUND_HALF_UP) : owed;
   const account = await tx.accounts.findFirstOrThrow({ where: { system_key: 'opening_equity' } });
-  const d = await tx.bills.create({ data: { company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, 'bill'), supplier_invoice_number: o.number, supplier_id: o.party_id, doc_date: day(o.doc_date), due_date: day(o.due_date), currency: s.currency, subtotal: total, total, status: 'posted', posted_at: new Date(), is_opening: true } });
-  await tx.bill_items.create({ data: { company_id: me.companyId, bill_id: d.id, line_no: 1, description: text(o), quantity: 1, unit_price: total, line_total: total, account_id: account.id } });
+  const d = await tx.bills.create({ data: { company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, 'bill'), supplier_invoice_number: o.number, supplier_id: o.party_id, doc_date: day(o.doc_date), due_date: day(o.due_date), currency: fx?.currency ?? s.currency, ...(fx && { exchange_rate: fx.rate, foreign_subtotal: owed, foreign_tax: 0, foreign_total: owed }), subtotal: total, total, status: 'posted', posted_at: new Date(), is_opening: true } });
+  await tx.bill_items.create({ data: { company_id: me.companyId, bill_id: d.id, line_no: 1, description: text(o), quantity: 1, unit_price: total, line_total: total, ...(fx && { foreign_price: owed, foreign_total: owed, foreign_tax: 0 }), account_id: account.id } });
   await post(tx, me, { date: d.doc_date, memo: `Open amount of old bill ${o.number}`, type: 'bill', id: d.id }, [{ account: 'payable', credit: total, supplier_id: o.party_id }, { account: 'opening_equity', debit: total }]);
   await audit(tx, me, 'create', 'bill', d.id, `Brought over old bill ${o.number}`);
   return d.id;

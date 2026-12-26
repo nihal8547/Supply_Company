@@ -11,14 +11,15 @@ import { addDays, contains, day, today, visible } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { levels, warehouseFor } from '../inventory/stock.js';
 import { costLines, purchaseLine, type PurchaseLine } from './costing.js';
+import { fxFor, keepRate, rate } from './fx.js';
 
 const D = Prisma.Decimal;
 export const orderInput = z.strictObject({
-  supplier_id: z.uuid('Choose a supplier'), doc_date: z.iso.date().optional(), expected_on: z.iso.date().nullish(), warehouse_id: z.uuid().nullish(), branch_id: z.uuid().nullish(), notes: optionalText(2000), terms: optionalText(5000),
+  supplier_id: z.uuid('Choose a supplier'), doc_date: z.iso.date().optional(), expected_on: z.iso.date().nullish(), warehouse_id: z.uuid().nullish(), branch_id: z.uuid().nullish(), notes: optionalText(2000), terms: optionalText(5000), exchange_rate: rate.nullish(),
   lines: z.array(purchaseLine.omit({ account_id: true, goods_receipt_item_id: true, purchase_order_item_id: true }).extend({ item_id: z.uuid(), unit_id: z.uuid() })).min(1, 'Add at least one item').max(300),
 });
 export type OrderInput = z.input<typeof orderInput>;
-export const calcInput = z.strictObject({ supplier_id: z.uuid().nullish(), lines: z.array(purchaseLine).max(300) });
+export const calcInput = z.strictObject({ supplier_id: z.uuid().nullish(), exchange_rate: rate.nullish(), lines: z.array(purchaseLine).max(300) });
 export const purchaseList = page.extend({ status: z.string().max(30).optional(), supplier_id: z.uuid().optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
 export type PurchaseList = z.infer<typeof purchaseList>;
 export const dates = (q: PurchaseList) => ({ gte: q.from ? day(q.from) : undefined, lte: q.to ? day(q.to) : undefined });
@@ -51,7 +52,13 @@ export class PurchaseOrders {
     return o;
   }
   calculate(me: Ctx, b: z.infer<typeof calcInput>) {
-    return this.db.tenant(me.companyId, async (tx) => { const r = await costLines(tx, b.supplier_id ?? null, b.lines, (await settings(tx)).decimals); return { lines: r.lines, ...r.totals }; });
+    return this.db.tenant(me.companyId, async (tx) => {
+      const s = await settings(tx);
+      const supplier = b.supplier_id ? await tx.suppliers.findFirst({ where: { id: b.supplier_id, deleted_at: null } }) : null;
+      const fx = await fxFor(tx, supplier, s, b.exchange_rate);
+      const r = await costLines(tx, b.supplier_id ?? null, b.lines, s.decimals, fx);
+      return { lines: r.lines, ...r.totals, currency: fx?.currency ?? s.currency, exchange_rate: fx?.rate ?? '1' };
+    });
   }
   list(me: Ctx, q: PurchaseList) {
     return this.db.tenant(me.companyId, async (tx) => {
@@ -103,9 +110,11 @@ export class PurchaseOrders {
     if (expected_on && expected_on < doc_date) throw new BadRequestException('The expected date is before the order date');
     const branch_id = b.branch_id ?? me.branchIds[0] ?? null;
     if (me.branchIds.length && branch_id && !me.branchIds.includes(branch_id)) throw new ForbiddenException('You do not work in this branch');
-    const { lines, totals } = await costLines(tx, supplier.id, b.lines as PurchaseLine[], s.decimals);
+    const fx = await fxFor(tx, supplier, s, b.exchange_rate, doc_date);
+    const { lines, totals } = await costLines(tx, supplier.id, b.lines as PurchaseLine[], s.decimals, fx);
+    if (fx && b.exchange_rate) await keepRate(tx, me, fx.currency, doc_date, fx.rate);
     const warehouse_id = me.modules.has('stock') ? await warehouseFor(tx, me, b.warehouse_id, branch_id) : null;
-    return { data: { supplier_id: supplier.id, doc_date, expected_on, branch_id, warehouse_id, currency: s.currency, notes: b.notes || null, terms: b.terms || null, ...totals }, lines };
+    return { data: { supplier_id: supplier.id, doc_date, expected_on, branch_id, warehouse_id, currency: fx?.currency ?? s.currency, exchange_rate: fx?.rate ?? 1, notes: b.notes || null, terms: b.terms || null, ...totals }, lines };
   }
   private async create(tx: Tx, me: Ctx, b: OrderInput, extra: { sales_order_id?: string } = {}) {
     const { data, lines } = await this.prepare(tx, me, b);

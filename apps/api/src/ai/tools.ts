@@ -172,7 +172,7 @@ export function writers(me: Ctx): Tool[] {
 }
 export async function toldOrder(kit: Kit, docId: string) {
   const d = ok(await kit.call('GET', `/purchase-orders/${docId}`));
-  return { data: { id: d.id, number: d.number, status: d.status, supplier: d.supplier.name, currency: d.currency, total: d.total, lines: d.lines.map((l: any) => ({ item: l.description, quantity: l.quantity, unit: l.unit, price: l.unit_price })) }, made: { title: `Purchase order ${d.number}, ${d.supplier.name}: ${d.currency} ${money(d.total)}`, link: `/purchase-orders/${d.id}` } };
+  return { data: { id: d.id, number: d.number, status: d.status, supplier: d.supplier.name, currency: d.currency, total: d.foreign_total ?? d.total, lines: d.lines.map((l: any) => ({ item: l.description, quantity: l.quantity, unit: l.unit, price: l.foreign_price ?? l.unit_price })) }, made: { title: `Purchase order ${d.number}, ${d.supplier.name}: ${d.currency} ${money(d.foreign_total ?? d.total)}`, link: `/purchase-orders/${d.id}` } };
 }
 /** Saves the bill, and compares it with its order line by line. The comparing is arithmetic, so the server does it. */
 async function bill(kit: Kit, { why: _, printed_total, purchase_order_id, ...b }: any) {
@@ -183,11 +183,12 @@ async function bill(kit: Kit, { why: _, printed_total, purchase_order_id, ...b }
     const o = order?.lines.find((x: any) => x.item_id === l.item_id && x.unit_id === l.unit_id);
     if (order && !o) differences.push(`${l.description ?? l.item_id}: not on ${order.number}`);
     if (o && Number(l.quantity) > Number(o.quantity)) differences.push(`${o.description}: billed ${Number(l.quantity)}, ordered ${Number(o.quantity)}`);
-    if (o && Number(l.unit_price) !== Number(o.unit_price)) differences.push(`${o.description}: price ${Number(l.unit_price)}, ordered at ${Number(o.unit_price)}`);
+    if (o && Number(l.unit_price) !== Number(o.foreign_price ?? o.unit_price)) differences.push(`${o.description}: price ${Number(l.unit_price)}, ordered at ${Number(o.foreign_price ?? o.unit_price)}`);
     return { ...l, ...(o && { purchase_order_item_id: o.id }) };
   });
   const d = ok(await kit.call('POST', '/bills', { body: { ...b, ...(order && { purchase_order_id }), lines: linked } }));
+  d.total = d.foreign_total ?? d.total;
   if (printed_total !== undefined && Math.abs(Number(printed_total) - Number(d.total)) > 0.01) differences.push(`The paper says ${money(printed_total)}, the lines make ${money(d.total)}`);
-  return { data: { id: d.id, number: d.number, status: d.status, total: d.total, compared_with: order?.number ?? 'no purchase order', differences: differences.length ? differences : 'none' }, made: { title: `Bill ${d.number}: ${money(d.total)}${differences.length ? `, ${differences.length} to check` : ''}`, link: `/bills/${d.id}` } };
+  return { data: { id: d.id, number: d.number, status: d.status, currency: d.currency, total: d.total, compared_with: order?.number ?? 'no purchase order', differences: differences.length ? differences : 'none' }, made: { title: `Bill ${d.number}: ${money(d.total)}${differences.length ? `, ${differences.length} to check` : ''}`, link: `/bills/${d.id}` } };
 }
 export const label = (module: string) => name(module);

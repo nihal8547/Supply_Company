@@ -432,6 +432,8 @@ model bill_allocations {
   companies          companies         @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   payments_made      payments_made?    @relation(fields: [company_id, payment_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "bill_allocations_payment_id_fkey")
   supplier_credits   supplier_credits? @relation(fields: [company_id, supplier_credit_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction, map: "bill_allocations_supplier_credit_id_fkey")
+  foreign_amount     Decimal?          @db.Decimal(18, 4)
+  difference         Decimal           @default(0) @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@index([company_id, bill_id])
@@ -475,6 +477,9 @@ model bill_items {
   units                  units?                  @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_unit_id_fkey")
   item_variants          item_variants?          @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bill_items_variant_id_fkey")
   supplier_credit_items  supplier_credit_items[]
+  foreign_price          Decimal?                @db.Decimal(18, 4)
+  foreign_total          Decimal?                @db.Decimal(18, 4)
+  foreign_tax            Decimal?                @db.Decimal(18, 4)
 
   @@unique([company_id, bill_id, line_no])
   @@unique([company_id, id])
@@ -531,6 +536,10 @@ model bills {
   purchase_orders         purchase_orders?   @relation(fields: [company_id, purchase_order_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bills_purchase_order_id_fkey")
   suppliers               suppliers          @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "bills_supplier_id_fkey")
   supplier_credits        supplier_credits[]
+  foreign_subtotal        Decimal?           @db.Decimal(18, 4)
+  foreign_tax             Decimal?           @db.Decimal(18, 4)
+  foreign_total           Decimal?           @db.Decimal(18, 4)
+  foreign_paid            Decimal            @default(0) @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2310,6 +2319,7 @@ model payments_made {
   currencies       currencies         @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
   suppliers        suppliers          @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "payments_made_supplier_id_fkey")
   refunds          refunds[]
+  foreign_amount   Decimal?           @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -2492,6 +2502,9 @@ model purchase_order_items {
   tax_rates           tax_rates?            @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_order_items_tax_rate_id_fkey")
   units               units?                @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_order_items_unit_id_fkey")
   item_variants       item_variants?        @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_order_items_variant_id_fkey")
+  foreign_price       Decimal?              @db.Decimal(18, 4)
+  foreign_total       Decimal?              @db.Decimal(18, 4)
+  foreign_tax         Decimal?              @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@unique([company_id, purchase_order_id, line_no])
@@ -2539,6 +2552,9 @@ model purchase_orders {
   sales_orders         sales_orders?          @relation(fields: [company_id, sales_order_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_orders_sales_order_id_fkey")
   suppliers            suppliers              @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_orders_supplier_id_fkey")
   warehouses           warehouses?            @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "purchase_orders_warehouse_id_fkey")
+  foreign_subtotal     Decimal?               @db.Decimal(18, 4)
+  foreign_tax          Decimal?               @db.Decimal(18, 4)
+  foreign_total        Decimal?               @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -3212,6 +3228,9 @@ model supplier_credit_items {
   tax_rates          tax_rates?       @relation(fields: [company_id, tax_rate_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_tax_rate_id_fkey")
   units              units?           @relation(fields: [company_id, unit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_unit_id_fkey")
   item_variants      item_variants?   @relation(fields: [company_id, variant_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credit_items_variant_id_fkey")
+  foreign_price      Decimal?         @db.Decimal(18, 4)
+  foreign_total      Decimal?         @db.Decimal(18, 4)
+  foreign_tax        Decimal?         @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@unique([company_id, supplier_credit_id, line_no])
@@ -3264,6 +3283,9 @@ model supplier_credits {
   currencies            currencies              @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
   suppliers             suppliers               @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credits_supplier_id_fkey")
   warehouses            warehouses?             @relation(fields: [company_id, warehouse_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "supplier_credits_warehouse_id_fkey")
+  foreign_subtotal      Decimal?                @db.Decimal(18, 4)
+  foreign_tax           Decimal?                @db.Decimal(18, 4)
+  foreign_total         Decimal?                @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@unique([company_id, number])
@@ -3935,6 +3957,8 @@ model refunds {
   payments_received   payments_received? @relation(fields: [company_id, payment_received_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   supplier_credits    supplier_credits?  @relation(fields: [company_id, supplier_credit_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
   suppliers           suppliers?         @relation(fields: [company_id, supplier_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  foreign_amount      Decimal?           @db.Decimal(18, 4)
+  bank_amount         Decimal?           @db.Decimal(18, 4)
 
   @@unique([company_id, id])
   @@unique([company_id, number])

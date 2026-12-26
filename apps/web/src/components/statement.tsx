@@ -5,14 +5,15 @@ import { useMe } from './me';
 import { PdfMenu } from './paper';
 import { Empty, Field, Input, Loading, Table, Td, useLoad, words } from './ui';
 
-interface Statement { opening: string; closing: string; lines: { date: string; kind: string; number: string; debit: string; credit: string; balance: string }[] }
+interface Statement { /** The supplier's, when it is not the company's. */ currency: string | null; opening: string; closing: string; lines: { date: string; kind: string; number: string; debit: string; credit: string; balance: string }[] }
 
 /** Everything between the company and one customer or supplier, with the balance after each line. */
 export function StatementTab({ side, id }: { side: 'customers' | 'suppliers'; id: string }) {
-  const { money, date } = useMe();
+  const { money: plainMoney, date } = useMe();
   const [r, setR] = useState({ from: '', to: '' });
   const query = String(new URLSearchParams(Object.entries(r).filter(([, v]) => v)));
   const { data, error } = useLoad<Statement>(`/${side}/${id}/statement?${query}`);
+  const money = (v: string, code?: boolean) => plainMoney(v, code, data?.currency);
   const mine = side === 'customers';
   const [debit, credit] = mine ? ['Invoiced', 'Received'] : ['Billed', 'Paid'];
   return (

@@ -3,7 +3,8 @@ import { Pencil } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
+import { agreed } from '@/lib/currency';
 import { unitsOf, type Item, type Named } from '@/lib/types';
 import { useMe } from '../me';
 import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
@@ -17,7 +18,9 @@ import { SIDES, type Credit, type CreditRow, type Side } from './kinds';
 import { RefundDialog, Refunds, UseDialog } from './settle';
 
 export function CreditPage({ side }: { side: Side }) {
-  const { money, date } = useMe();
+  const { money, date, company } = useMe();
+  /** What the supplier's paper says, with the amount in the books under it. */
+  const both = (r: CreditRow, home: string, foreign: string | null | undefined) => (r.currency !== company?.currency.code && foreign ? <>{money(foreign, true, r.currency)}<span className="block text-xs font-normal text-muted">{money(home)}</span></> : money(home));
   const x = SIDES[side];
   const k = x.credits;
   const status = (r: CreditRow) => <Status value={r.status}>{r.status === 'posted' ? (Number(r.unused) > 0 ? 'Open' : 'Used') : undefined}</Status>;
@@ -28,9 +31,9 @@ export function CreditPage({ side }: { side: Side }) {
     ]}
     columns={[
       { head: 'Number', sort: 'number', cell: (r) => r.number }, { head: 'Date', sort: 'doc_date', cell: (r) => date(r.doc_date) }, { head: x.party, sort: 'party', cell: (r) => <span className="block max-w-72 truncate">{r.party}</span> }, { head: words(x.doc), cell: (r) => r.document },
-      { head: 'Reason', cell: (r) => <span className="block max-w-60 truncate">{r.reason}</span> }, { head: 'Status', sort: 'status', cell: status }, { head: 'Not used', end: true, cell: (r) => (Number(r.unused) > 0 ? money(r.unused) : '–') }, { head: 'Total', sort: 'total', end: true, cell: (r) => money(r.total) },
+      { head: 'Reason', cell: (r) => <span className="block max-w-60 truncate">{r.reason}</span> }, { head: 'Status', sort: 'status', cell: status }, { head: 'Not used', end: true, cell: (r) => (Number(r.unused) > 0 ? money(r.unused) : '–') }, { head: 'Total', sort: 'total', end: true, cell: (r) => both(r, r.total, r.foreign_total) },
     ]}
-    line={(r) => ({ title: r.party, end: money(r.total), sub: `${r.number} · ${date(r.doc_date)}`, subEnd: status(r) })}
+    line={(r) => ({ title: r.party, end: money(r.foreign_total ?? r.total, !!r.foreign_total, r.currency), sub: `${r.number} · ${date(r.doc_date)}`, subEnd: status(r) })}
     filter={{ name: 'status', options: [['draft', 'Draft'], ['unused', 'Open'], ['posted', 'Posted'], ['void', 'Void']] }}
     filters={[{ name: 'party_id', label: x.party, pick: x.parties }, { name: 'from', label: 'From date', date: true }, { name: 'to', label: 'To date', date: true }]}
     detail={(id, changed) => <CreditDetail side={side} id={id} changed={changed} />} form={(id) => <CreditForm key={id} side={side} id={id} />}
@@ -38,12 +41,15 @@ export function CreditPage({ side }: { side: Side }) {
 }
 
 function CreditDetail({ side, id, changed }: { side: Side; id: string; changed: () => void }) {
-  const { t, can, money, date } = useMe();
+  const { t, can, money: homeMoney, date, company } = useMe();
   const router = useRouter();
   const x = SIDES[side];
   const k = x.credits;
   const url = `${k.path}/${id}`;
-  const { data: d, error, reload } = useLoad<Credit>(url);
+  const { data: saved, error, reload } = useLoad<Credit>(url);
+  const d = saved && agreed(saved, company?.currency.code);
+  const foreign = d?.foreign_total ? d.currency : null;
+  const money = (v: string | null | undefined, code?: boolean) => homeMoney(v, code, d?.currency);
   const { run, busy, error: failed } = useAction();
   const [ask, setAsk] = useState<'use' | 'refund' | 'void' | 'delete' | null>(null);
   if (!d) return <Loading error={error} />;
@@ -64,17 +70,17 @@ function CreditDetail({ side, id, changed }: { side: Side; id: string; changed: 
       {d.status === 'draft' && <NextStep action={may('approve') && <Button variant="primary" busy={busy} onClick={() => run(async () => { await api('POST', `${url}/post`); await refresh(); })}>Post</Button>}>{may('approve') ? `Post this ${k.one} to take it off what ${side === 'customer' ? 'the customer owes' : 'you owe'}.` : 'Someone who may approve has to post it.'}</NextStep>}
       {spare && may('edit') && <NextStep action={<Button onClick={() => setAsk('use')}>Use it now</Button>}>{money(d.unused, true)} is not used yet.</NextStep>}
       {d.status === 'void' && d.void_reason && <Stopped>Void: {d.void_reason}</Stopped>}
-      <DocFacts related={d.related}><Fact label={t('Status')}><Status value={d.status} /></Fact>{d.status === 'posted' && <Fact label="Not used"><b>{money(d.unused, true)}</b></Fact>}<Fact label="Goods">{d.goods ? (side === 'customer' ? 'Come back into stock' : 'Go back to the supplier') : 'Amount only'}</Fact></DocFacts>
+      <DocFacts related={d.related}><Fact label={t('Status')}><Status value={d.status} /></Fact>{d.status === 'posted' && <Fact label="Not used"><b>{money(d.unused, true)}</b></Fact>}{foreign && <Fact label={`Total in ${company?.currency.code}`}>{homeMoney(saved!.total, true)}</Fact>}<Fact label="Goods">{d.goods ? (side === 'customer' ? 'Come back into stock' : 'Go back to the supplier') : 'Amount only'}</Fact></DocFacts>
       <Paper company={d.company} one={k.one} number={d.number} status={d.status} party={d.party} partyLabel={side === 'customer' ? 'To' : 'From'} partyPath={x.parties} notes={d.notes} total={<Totals d={d} />}
         facts={[['Date', date(d.doc_date)], [words(x.doc), d.document && <Link key="d" className="text-brand hover:underline" href={`${x.docs}/${d.document_id}`}>{d.document}</Link>], ['Reason', d.reason], ['Warehouse', d.goods && d.warehouse]]}
         heads={['#', 'Item & description', 'Qty', 'Rate', ...(discounts ? ['Discount'] : []), 'Amount']}
         rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{[l.sku || l.account, l.batch_number && `Batch ${l.batch_number}`].filter(Boolean).join(' · ')}</p></td><td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p></td><td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)} />
       {!!d.allocations.length && <section className="mx-auto max-w-3xl px-5 pt-8 sm:px-0"><h2 className="font-semibold">Used for</h2><ul className="mt-3 divide-y divide-line border-y border-line bg-white">{d.allocations.map((a) => <li key={a.id} className="flex justify-between px-5 py-2.5"><Link className="text-brand hover:underline" href={`${x.docs}/${a.id}`}>{a.number}</Link><span className="tabular-nums">{money(a.amount)}</span></li>)}</ul></section>}
-      <Refunds base={k.path} module={k.module} rows={d.refunds} onDone={refresh} />
+      <Refunds base={k.path} module={k.module} rows={d.refunds} currency={d.currency} onDone={refresh} />
       <History events={d.history} />
     </div>
-    {ask === 'use' && <UseDialog side={side} base={k.path} id={id} party={d.party.id} used={d.allocations} onClose={() => setAsk(null)} onDone={refresh} />}
-    {ask === 'refund' && <RefundDialog side={side} base={k.path} id={id} unused={d.unused} onClose={() => setAsk(null)} onDone={refresh} />}
+    {ask === 'use' && <UseDialog side={side} base={k.path} id={id} party={d.party.id} used={d.allocations} currency={foreign} onClose={() => setAsk(null)} onDone={refresh} />}
+    {ask === 'refund' && <RefundDialog side={side} base={k.path} id={id} unused={d.unused} currency={foreign} onClose={() => setAsk(null)} onDone={refresh} />}
     {ask === 'void' && <Reason title={`Void ${d.number}?`} text={`It stays in your records with a reversing entry${d.goods ? ', and the goods move back' : ''}.`} action="Void" onClose={() => setAsk(null)} onSave={async (reason) => { await api('POST', `${url}/void`, { reason }); await refresh(); }} />}
     {ask === 'delete' && <Confirm t={t} danger title={`Delete ${d.number}?`} action={t('Delete')} onClose={() => setAsk(null)} onConfirm={async () => { await api('DELETE', url); changed(); router.push(k.path); }}>It was not posted yet, so nothing changes in the accounts.</Confirm>}
   </>;
@@ -82,9 +88,9 @@ function CreditDetail({ side, id, changed }: { side: Side; id: string; changed: 
 
 /** A line of an invoice or bill that can still come back, or a line typed by hand. */
 interface Draft { key: number; source_line_id: string | null; left: string; track: boolean; item: Item | null; item_id: string | null; unit_id: string; unit: string; account_id: string; batch_id: string; description: string; quantity: string; unit_price: string; tax_rate_id: string | null }
-interface Template { party: Named; document_id: string; source: string; warehouse_id: string | null; lines: { source_line_id: string; item_id: string | null; unit_id: string | null; unit: string; sku: string; description: string; quantity: string; unit_price: string; track_expiry: boolean }[] }
-interface Start { d: Credit | null; party: Named | null; source: string | null; document_id: string | null; warehouse_id: string; lines: Draft[] }
-interface Priced { lines: { unit_price: string; line_total: string }[]; subtotal: string; discount_total: string; tax_total: string; total: string }
+interface Template { party: Named; document_id: string; source: string; warehouse_id: string | null; currency: string | null; lines: { source_line_id: string; item_id: string | null; unit_id: string | null; unit: string; sku: string; description: string; quantity: string; unit_price: string; track_expiry: boolean }[] }
+interface Start { d: Credit | null; party: Named | null; source: string | null; document_id: string | null; warehouse_id: string; lines: Draft[]; currency?: string | null; rate?: string }
+interface Priced { currency: string; exchange_rate: string; lines: { unit_price: string; line_total: string }[]; subtotal: string; discount_total: string; tax_total: string; total: string }
 let keys = 0;
 const blank = (): Draft => ({ key: ++keys, source_line_id: null, left: '', track: false, item: null, item_id: null, unit_id: '', unit: '', account_id: '', batch_id: '', description: '', quantity: '1', unit_price: '', tax_rate_id: null });
 
@@ -101,11 +107,11 @@ function CreditForm({ side, id }: { side: Side; id: string | null }) {
       const doc = d ? d.document_id : from;
       if (doc) {
         const s = await api<Template>('GET', `${x.credits.path}/from/${doc}${id ? `?editing=${id}` : ''}`);
-        return { d, party: s.party, source: s.source, document_id: doc, warehouse_id: d?.warehouse_id ?? s.warehouse_id ?? '', lines: s.lines.map((l) => { const was = d?.lines.find((y) => y.source_line_id === l.source_line_id); return { ...blank(), source_line_id: l.source_line_id, left: plain(l.quantity), track: l.track_expiry, item_id: l.item_id, unit_id: l.unit_id ?? '', unit: l.unit, description: l.description, unit_price: plain(l.unit_price), quantity: was ? plain(was.quantity) : '', batch_id: was?.batch_id ?? '' }; }) };
+        return { d, party: s.party, source: s.source, currency: s.currency, document_id: doc, warehouse_id: d?.warehouse_id ?? s.warehouse_id ?? '', lines: s.lines.map((l) => { const was = d?.lines.find((y) => y.source_line_id === l.source_line_id); return { ...blank(), source_line_id: l.source_line_id, left: plain(l.quantity), track: l.track_expiry, item_id: l.item_id, unit_id: l.unit_id ?? '', unit: l.unit, description: l.description, unit_price: plain(l.unit_price), quantity: was ? plain(was.quantity) : '', batch_id: was?.batch_id ?? '' }; }) };
       }
       if (d) {
         const items = await itemsOf(d.lines.map((l) => l.item_id));
-        return { d, party: d.party, source: null, document_id: null, warehouse_id: d.warehouse_id ?? '', lines: d.lines.map((l) => { const item = items.get(l.item_id ?? '') ?? null; return { ...blank(), item, item_id: l.item_id, track: !!item?.track_expiry, unit_id: l.unit_id ?? '', account_id: l.account_id ?? '', batch_id: l.batch_id ?? '', description: l.description, quantity: plain(l.quantity), unit_price: plain(l.unit_price), tax_rate_id: l.tax_rate_id }; }) };
+        return { d, party: d.party, source: null, document_id: null, rate: d.foreign_total ? plain(d.exchange_rate) : '', warehouse_id: d.warehouse_id ?? '', lines: d.lines.map((l) => { const item = items.get(l.item_id ?? '') ?? null; return { ...blank(), item, item_id: l.item_id, track: !!item?.track_expiry, unit_id: l.unit_id ?? '', account_id: l.account_id ?? '', batch_id: l.batch_id ?? '', description: l.description, quantity: plain(l.quantity), unit_price: plain(l.foreign_price ?? l.unit_price), tax_rate_id: l.tax_rate_id }; }) };
       }
       return { d: null, party: party ? await api<Named>('GET', `${x.parties}/${party}`) : null, source: null, document_id: null, warehouse_id: '', lines: [blank()] };
     })().then((s) => { if (!gone) setStart(s); }, (e) => { if (!gone) setError(e as Error); });
@@ -114,7 +120,9 @@ function CreditForm({ side, id }: { side: Side; id: string | null }) {
   return start ? <Editor side={side} id={id} start={start} /> : <Loading error={error} />;
 }
 function Editor({ side, id, start }: { side: Side; id: string | null; start: Start }) {
-  const { t, can, money, today } = useMe();
+  const { t, can, money: homeMoney, today, company } = useMe();
+  const home = company?.currency.code;
+  const [rate, setRate] = useState(start.rate ?? '');
   const router = useRouter();
   const x = SIDES[side];
   const k = x.credits;
@@ -129,7 +137,7 @@ function Editor({ side, id, start }: { side: Side; id: string | null; start: Sta
   const used = lines.filter((l) => (source ? l.quantity !== '' && Number(l.quantity) !== 0 : l.item || l.account_id || l.description));
   const ready = (l: Draft) => isNumber(l.quantity) && (!!l.source_line_id || (!!l.item && (!l.unit_price || isNumber(l.unit_price, true))) || (!!l.account_id && !!l.description && isNumber(l.unit_price)));
   const send = (l: Draft) => (l.source_line_id ? { source_line_id: l.source_line_id, quantity: l.quantity, batch_id: l.batch_id || null } : { ...(l.item ? { item_id: l.item.id, unit_id: l.unit_id } : { account_id: l.account_id }), batch_id: l.batch_id || null, description: l.description || null, quantity: l.quantity, unit_price: l.unit_price || null, tax_rate_id: l.tax_rate_id });
-  const body = (list: Draft[]) => ({ party_id: party?.id ?? '', document_id: start.document_id, doc_date: v.doc_date || undefined, reason: v.reason.trim() || '-', notes: v.notes, warehouse_id: v.warehouse_id || null, goods: v.goods, lines: list.map(send) });
+  const body = (list: Draft[]) => ({ party_id: party?.id ?? '', document_id: start.document_id, doc_date: v.doc_date || undefined, reason: v.reason.trim() || '-', notes: v.notes, warehouse_id: v.warehouse_id || null, goods: v.goods, ...(!source && isNumber(rate) && { exchange_rate: rate }), lines: list.map(send) });
   // The server works out what the credit is worth while someone types.
   const good = used.filter(ready);
   const request = useDebounced(party && good.length ? JSON.stringify(body(good)) : '', 300);
@@ -139,9 +147,13 @@ function Editor({ side, id, start }: { side: Side; id: string | null; start: Sta
   useEffect(() => {
     let old = false;
     if (!request) { setPriced(null); setPriceError(null); return; }
-    api<Priced>('POST', `${k.path}/calculate${id ? `?editing=${id}` : ''}`, JSON.parse(request)).then((data) => { if (!old) { setPriced({ keys: keysNow.split(','), data }); setPriceError(null); } }, (e) => { if (!old) setPriceError(e as Error); });
+    api<Priced>('POST', `${k.path}/calculate${id ? `?editing=${id}` : ''}`, JSON.parse(request)).then((data) => { if (!old) { setPriced({ keys: keysNow.split(','), data: agreed(data, home) }); setPriceError(null); } }, (e) => { if (!old) setPriceError(e as Error); });
     return () => { old = true; };
-  }, [request, keysNow, k.path, id]);
+  }, [request, keysNow, k.path, id, home]);
+  /** The supplier's currency, when it is not the company's. */
+  const currency = start.currency ?? (priced && priced.data.currency !== home ? priced.data.currency : null);
+  const needsRate = priceError instanceof ApiError && !!priceError.fields.exchange_rate;
+  const money = (x: string | number) => homeMoney(x, false, currency);
   const result = (key: number) => { const i = priced?.keys.indexOf(String(key)) ?? -1; return i >= 0 ? priced!.data.lines[i] : undefined; };
   const save = (post: boolean) => run(async () => {
     if (!party) throw new Error(`Choose a ${side}`);
@@ -160,10 +172,11 @@ function Editor({ side, id, start }: { side: Side; id: string | null; start: Sta
   const total = priced?.data;
   return <FormPage title={id ? `Edit ${d!.number}` : `New ${k.one}${source ? ` for ${source}` : ''}`} back={id ? `${k.path}/${id}` : k.path}>
     <form className="space-y-7" onSubmit={(e) => { e.preventDefault(); void save(false); }}>
-      <div className="-mx-5 -mt-5 border-b border-line bg-side px-5 py-5"><div className="max-w-2xl"><Field label={x.party} required error={fields.party_id}>{(p) => source ? <Input {...p} disabled value={party?.name ?? ''} /> : <Picker {...p} placeholder={`Choose a ${side}`} path={x.parties} value={party} onChange={setParty} />}</Field></div></div>
+      <div className="-mx-5 -mt-5 border-b border-line bg-side px-5 py-5"><div className="max-w-2xl"><Field label={x.party} required error={fields.party_id}>{(p) => source ? <Input {...p} disabled value={party?.name ?? ''} /> : <Picker {...p} placeholder={`Choose a ${side}`} path={x.parties} value={party} onChange={(p) => { setParty(p); setRate(''); }} />}</Field></div></div>
       <div className="grid max-w-5xl gap-x-10 gap-y-4 lg:grid-cols-2">
         <Field label="Reason" required error={fields.reason}>{(p) => <Input {...p} required maxLength={500} placeholder="Such as damaged, or wrong item" value={v.reason} onChange={(e) => set({ reason: e.target.value })} />}</Field>
         <Field label="Date" error={fields.doc_date}>{(p) => <Input {...p} type="date" value={v.doc_date} onChange={(e) => set({ doc_date: e.target.value })} />}</Field>
+        {!source && (currency || needsRate) && <Field label="Exchange rate" hint={currency ? `What 1 ${currency} is worth in ${home}. Prices below are in ${currency}.` : undefined} error={fields.exchange_rate ?? (needsRate ? priceError.message : undefined)}>{(p) => <Input {...p} inputMode="decimal" placeholder={priced ? plain(priced.data.exchange_rate) : ''} value={rate} onChange={(e) => setRate(e.target.value)} />}</Field>}
         <Checkbox label={side === 'customer' ? 'The goods come back into stock' : 'The goods go back to the supplier'} hint="Take the tick off for a price correction, or for goods that are thrown away." checked={v.goods} onChange={(e) => set({ goods: e.target.checked })} />
         {v.goods && <WarehouseField value={v.warehouse_id} onChange={(warehouse_id) => set({ warehouse_id })} error={fields.warehouse_id} />}
       </div>

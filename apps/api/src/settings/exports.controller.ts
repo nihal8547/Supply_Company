@@ -15,7 +15,7 @@ import { stockRows } from '../inventory/stock.controller.js';
 
 const LIMIT = 20_000;
 type Rows = Record<string, unknown>[];
-const documents = (rows: { customers?: { name: string }; suppliers?: { name: string } }[]) => rows.map(({ customers, suppliers, ...r }: any) => ({ number: r.number, date: r.doc_date, ...(customers ? { customer: customers.name } : { supplier: suppliers.name, ...(r.supplier_invoice_number && { supplier_invoice: r.supplier_invoice_number }) }), status: r.status, ...(r.due_date && { due_date: r.due_date }), currency: r.currency, subtotal: r.subtotal, discount: r.discount_total, tax: r.tax_total, total: r.total, ...(r.amount_paid !== undefined && { paid: r.amount_paid }) }));
+const documents = (rows: { customers?: { name: string }; suppliers?: { name: string } }[]) => rows.map(({ customers, suppliers, ...r }: any) => ({ number: r.number, date: r.doc_date, ...(customers ? { customer: customers.name } : { supplier: suppliers.name, ...(r.supplier_invoice_number && { supplier_invoice: r.supplier_invoice_number }) }), status: r.status, ...(r.due_date && { due_date: r.due_date }), currency: r.currency, subtotal: r.subtotal, discount: r.discount_total, tax: r.tax_total, total: r.total, ...(r.amount_paid !== undefined && { paid: r.amount_paid }), /* the amounts are in the company's currency; this is what the supplier's paper says */ ...(suppliers && { exchange_rate: r.exchange_rate, total_in_currency: r.foreign_total ?? r.total }) }));
 const KINDS: Record<string, (tx: Tx, me: Ctx) => Promise<Rows>> = {
   // Same column names as the import, so an exported file can be changed and imported again.
   items: async (tx, me) =>
@@ -36,7 +36,7 @@ const KINDS: Record<string, (tx: Tx, me: Ctx) => Promise<Rows>> = {
 const party = { suppliers: { select: { name: true } } } as const;
 const list = { orderBy: { doc_date: 'desc' }, take: LIMIT } as const;
 Object.assign(KINDS, {
-  suppliers: async (tx, me) => (await tx.suppliers.findMany({ where: { deleted_at: null }, orderBy: { name: 'asc' }, take: LIMIT })).map((s) => ({ code: s.code, name: s.name, group: s.group_name, phone: s.phone, whatsapp: s.whatsapp, email: s.email, cr_number: s.cr_number, tax_number: s.tax_number, address: s.address, payment_terms_days: s.payment_terms_days, lead_time_days: s.lead_time_days, active: s.is_active ? 'yes' : 'no' })),
+  suppliers: async (tx, me) => (await tx.suppliers.findMany({ where: { deleted_at: null }, orderBy: { name: 'asc' }, take: LIMIT })).map((s) => ({ code: s.code, name: s.name, group: s.group_name, phone: s.phone, whatsapp: s.whatsapp, email: s.email, cr_number: s.cr_number, tax_number: s.tax_number, address: s.address, payment_terms_days: s.payment_terms_days, lead_time_days: s.lead_time_days, currency: s.currency, active: s.is_active ? 'yes' : 'no' })),
   purchase_orders: async (tx, me) => documents(await tx.purchase_orders.findMany({ where: { AND: visible(me, null) }, ...list, include: party })),
   bills: async (tx, me) => documents(await tx.bills.findMany({ where: { AND: visible(me, null) }, ...list, include: party })),
   goods_receipts: async (tx, me) => (await tx.goods_receipts.findMany({ where: { AND: visible(me, null, false), ...inBranch(me) }, ...list, include: { ...party, warehouses: { select: { name: true } }, purchase_orders: { select: { number: true } } } })).map((r) => ({ number: r.number, date: r.doc_date, supplier: r.suppliers.name, purchase_order: r.purchase_orders?.number, warehouse: r.warehouses.name, supplier_reference: r.supplier_reference, status: r.status })),

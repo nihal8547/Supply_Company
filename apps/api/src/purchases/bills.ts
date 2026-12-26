@@ -11,6 +11,7 @@ import { base, receive, revalue, undo, value, warehouseFor } from '../inventory/
 import { detach, settlements, standing } from '../accounts/settle.js';
 import { openDay, post, reverse, type Entry } from '../ledger/ledger.js';
 import { costLines, LINE_ACCOUNTS, purchaseLine } from './costing.js';
+import { fxFor, keepRate, lastRate, rate } from './fx.js';
 import { dates, refreshOrder, supplierFor, type PurchaseList } from './orders.js';
 import { perBase } from './receipts.js';
 
@@ -18,7 +19,7 @@ const D = Prisma.Decimal;
 type Dec = Prisma.Decimal;
 export const billInput = z.strictObject({
   supplier_id: z.uuid('Choose a supplier'), supplier_invoice_number: text(60), doc_date: z.iso.date().optional(), due_date: z.iso.date().nullish(), branch_id: z.uuid().nullish(), notes: optionalText(2000),
-  purchase_order_id: z.uuid().nullish(), goods_receipt_id: z.uuid().nullish(), lines: z.array(purchaseLine).min(1, 'Add at least one line').max(300),
+  purchase_order_id: z.uuid().nullish(), goods_receipt_id: z.uuid().nullish(), exchange_rate: rate.nullish(), lines: z.array(purchaseLine).min(1, 'Add at least one line').max(300),
 });
 export type BillInput = z.infer<typeof billInput>;
 
@@ -74,10 +75,13 @@ export class Bills {
       const include = { items: { select: { name: true, sku: true, track_stock: true } }, units: { select: { symbol: true } }, purchase_order_items: true } as const;
       const received = await tx.goods_receipt_items.findMany({ where: order ? { goods_receipts: { purchase_order_id: id, status: 'posted' }, purchase_order_item_id: { not: null } } : { goods_receipt_id: id }, orderBy: [{ created_at: 'asc' }, { line_no: 'asc' }], include });
       const done = await this.billed(tx, received.map((r) => r.id));
+      const s = await settings(tx);
+      const currency = src.suppliers.currency && src.suppliers.currency !== s.currency ? src.suppliers.currency : null;
+      const per = (currency && (await lastRate(tx, currency))) || new D(1);
       const lines = received.flatMap((r) => {
         const left = r.quantity.minus(done.get(r.id) ?? 0);
         const po = r.purchase_order_items;
-        return left.gt(0) ? [{ item_id: r.item_id, unit_id: r.unit_id, unit: r.units?.symbol, description: r.items.name, sku: r.items.sku, quantity: left, unit_price: po?.unit_price ?? r.unit_cost.toDecimalPlaces(4), discount_percent: po?.discount_percent ?? '0', tax_rate_id: po?.tax_rate_id ?? null, purchase_order_item_id: r.purchase_order_item_id, goods_receipt_item_id: r.id }] : [];
+        return left.gt(0) ? [{ item_id: r.item_id, unit_id: r.unit_id, unit: r.units?.symbol, description: r.items.name, sku: r.items.sku, quantity: left, unit_price: po?.foreign_price ?? po?.unit_price ?? r.unit_cost.div(per).toDecimalPlaces(4), discount_percent: po?.discount_percent ?? '0', tax_rate_id: po?.tax_rate_id ?? null, purchase_order_item_id: r.purchase_order_item_id, goods_receipt_item_id: r.id }] : [];
       });
       if (order) {
         // Goods that have not come yet are offered only when nothing was received at all; services always are.
@@ -86,11 +90,11 @@ export class Bills {
           const left = l.quantity.minus(l.billed_quantity);
           const goods = l.items?.track_stock && me.modules.has('goods_receipts');
           if (left.lte(0) || (goods && received.length)) continue;
-          lines.push({ item_id: l.item_id!, unit_id: l.unit_id, unit: l.units?.symbol, description: l.description, sku: l.items?.sku ?? '', quantity: left, unit_price: l.unit_price, discount_percent: l.discount_percent, tax_rate_id: l.tax_rate_id, purchase_order_item_id: l.id, goods_receipt_item_id: null as unknown as string });
+          lines.push({ item_id: l.item_id!, unit_id: l.unit_id, unit: l.units?.symbol, description: l.description, sku: l.items?.sku ?? '', quantity: left, unit_price: l.foreign_price ?? l.unit_price, discount_percent: l.discount_percent, tax_rate_id: l.tax_rate_id, purchase_order_item_id: l.id, goods_receipt_item_id: null as unknown as string });
         }
       }
       if (!lines.length) throw new ConflictException('Everything was already billed');
-      return { supplier: { id: src.supplier_id, name: src.suppliers.name }, purchase_order_id: order ? id : (src as { purchase_order_id: string | null }).purchase_order_id, goods_receipt_id: order ? null : id, supplier_invoice_number: 'supplier_reference' in src ? (src.supplier_reference ?? '') : '', source: src.number, lines };
+      return { supplier: { id: src.supplier_id, name: src.suppliers.name }, purchase_order_id: order ? id : (src as { purchase_order_id: string | null }).purchase_order_id, goods_receipt_id: order ? null : id, supplier_invoice_number: 'supplier_reference' in src ? (src.supplier_reference ?? '') : '', source: src.number, currency, exchange_rate: currency ? await lastRate(tx, currency) : null, lines };
     });
   }
   private async billed(tx: Tx, ids: string[], except?: string) {
@@ -114,7 +118,9 @@ export class Bills {
       if (due_date < doc_date) throw new BadRequestException('The due date is before the bill date');
       const branch_id = b.branch_id ?? me.branchIds[0] ?? null;
       if (me.branchIds.length && branch_id && !me.branchIds.includes(branch_id)) throw new ForbiddenException('You do not work in this branch');
-      const { lines, totals } = await costLines(tx, supplier.id, b.lines, s.decimals);
+      const fx = await fxFor(tx, supplier, s, b.exchange_rate, doc_date);
+      const { lines, totals } = await costLines(tx, supplier.id, b.lines, s.decimals, fx);
+      if (fx && b.exchange_rate) await keepRate(tx, me, fx.currency, doc_date, fx.rate);
       // Each line may only point at goods and orders of this supplier.
       const goods = new Map((await tx.goods_receipt_items.findMany({ where: { id: { in: lines.flatMap((l) => l.goods_receipt_item_id ?? []) }, goods_receipts: { supplier_id: supplier.id, status: 'posted' } } })).map((g) => [g.id, g]));
       const orders = new Map((await tx.purchase_order_items.findMany({ where: { id: { in: lines.flatMap((l) => l.purchase_order_item_id ?? []) }, purchase_orders: { supplier_id: supplier.id, id: order ?? undefined } } })).map((o) => [o.id, o]));
@@ -125,7 +131,7 @@ export class Bills {
         const o = l.purchase_order_item_id && !g ? orders.get(l.purchase_order_item_id) : null;
         if (l.purchase_order_item_id && !g && (!o || o.item_id !== l.item_id || o.unit_id !== l.unit_id)) throw new BadRequestException(`${l.description}: this line does not match the purchase order`);
       }
-      const data = { supplier_id: supplier.id, supplier_invoice_number: b.supplier_invoice_number, doc_date, due_date, branch_id, currency: s.currency, notes: b.notes, ...totals };
+      const data = { supplier_id: supplier.id, supplier_invoice_number: b.supplier_invoice_number, doc_date, due_date, branch_id, currency: fx?.currency ?? s.currency, exchange_rate: fx?.rate ?? 1, notes: b.notes, ...totals };
       const bill = before
         ? await tx.bills.update({ where: { id: before.id }, data })
         : await tx.bills.create({ data: { ...data, purchase_order_id: order, goods_receipt_id: receipt, number: await nextNumber(tx, 'bill'), company_id: me.companyId, created_by: me.userId, ai_generated: !!me.ai } });
@@ -142,7 +148,7 @@ export class Bills {
   }
 
   /** Compares the bill with the order and with the goods that arrived. */
-  private async check(tx: Tx, me: Ctx, bill: { id: string; currency: string }) {
+  private async check(tx: Tx, me: Ctx, bill: { id: string; currency: string; exchange_rate: Dec; foreign_total: Dec | null }) {
     const { decimals } = await tx.currencies.findUniqueOrThrow({ where: { code: bill.currency } });
     const cent = new D(10).pow(-decimals);
     const lines = await tx.bill_items.findMany({ where: { bill_id: bill.id }, orderBy: { line_no: 'asc' }, include: { goods_receipt_items: true, purchase_order_items: true, items: { select: { track_stock: true } }, units: { select: { symbol: true } } } });
@@ -156,8 +162,11 @@ export class Bills {
         const left = g.quantity.minus(others.get(g.id) ?? 0);
         if (l.quantity.gt(left)) add(`billed ${l.quantity} ${l.units?.symbol ?? ''}, but only ${D.max(left, 0)} received and not billed yet`);
       } else if (o && l.items?.track_stock && me.modules.has('goods_receipts')) add('the goods have not been received yet');
-      const expected = o ? o.line_total.mul(l.quantity).div(o.quantity) : g ? g.unit_cost.mul(l.quantity) : null;
-      if (expected && l.line_total.minus(expected).abs().gt(cent)) add(`${l.line_total.gt(expected) ? 'more' : 'less'} than ${o ? 'ordered' : 'received'}: ${l.line_total.toFixed(decimals)} instead of ${expected.toFixed(decimals)}`);
+      // With a supplier in another currency the agreed amounts are compared. Goods without an order were given a cost by hand, at some day's rate, so a few percent are normal there.
+      const billed = l.foreign_total ?? l.line_total;
+      const expected = o ? (l.foreign_total ? o.foreign_total! : o.line_total).mul(l.quantity).div(o.quantity) : g ? g.unit_cost.mul(l.quantity).div(l.foreign_total ? bill.exchange_rate : 1) : null;
+      const allowed = l.foreign_total && !o && expected ? expected.mul('0.05') : cent;
+      if (expected && billed.minus(expected).abs().gt(allowed)) add(`${billed.gt(expected) ? 'more' : 'less'} than ${o ? 'ordered' : 'received'}: ${billed.toFixed(decimals)} instead of ${expected.toFixed(decimals)}`);
     }
     return problems;
   }

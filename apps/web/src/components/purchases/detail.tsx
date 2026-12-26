@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { api, ApiError } from '@/lib/api';
+import { agreed } from '@/lib/currency';
 import { useMe } from '../me';
 import { SendButton, SentLine, useSending } from '../messaging/send';
 import { DocFacts, History, Paper, PdfMenu, Stopped, Totals } from '../paper';
@@ -14,11 +15,14 @@ import { Button, Confirm, Dialog, ErrorNote, Fact, Field, Input, linkButton, Loa
 import { KINDS, type Doc, type Kind } from './kinds';
 
 export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; changed: () => void }) {
-  const { t, can, money, date } = useMe();
+  const { t, can, money: homeMoney, date, company } = useMe();
   const router = useRouter();
   const k = KINDS[kind];
   const bill = kind === 'bill';
-  const { data: d, error, reload } = useLoad<Doc>(`${k.path}/${id}`);
+  const { data: saved, error, reload } = useLoad<Doc>(`${k.path}/${id}`);
+  const d = saved && agreed(saved, company?.currency.code);
+  const money = (v: string | null | undefined, code?: boolean) => homeMoney(v, code, d?.currency);
+  const foreign = !!d && d.currency !== company?.currency.code;
   const [ask, setAsk] = useState<'delete' | 'cancel' | 'void' | 'reject' | 'revise' | 'accept' | 'edit' | null>(null);
   const [message, setMessage] = useState('');
   const { run, busy, error: failed } = useAction();
@@ -69,14 +73,14 @@ export function PurchaseDetail({ kind, id, changed }: { kind: Kind; id: string; 
         {d.status === 'draft' && d.approval?.status === 'rejected' && <Stopped>Sent back by {d.approval.decided_by}: {d.approval.note}</Stopped>}
         {['cancelled', 'void'].includes(d.status) && d.void_reason && <Stopped>{words(d.status)}: {d.void_reason}</Stopped>}
         <SentLine data={sending.data} />
-        <DocFacts related={d.related}><Fact label={t('Status')}>{bill ? <DocStatus r={d} /> : <Status value={late ? 'overdue' : d.status}>{late || undefined}</Status>}</Fact>{bill && d.status === 'posted' && <Fact label="Balance due"><b>{money(d.balance, true)}</b></Fact>}</DocFacts>
+        <DocFacts related={d.related}><Fact label={t('Status')}>{bill ? <DocStatus r={d} /> : <Status value={late ? 'overdue' : d.status}>{late || undefined}</Status>}</Fact>{bill && d.status === 'posted' && <Fact label="Balance due"><b>{money(d.balance, true)}</b></Fact>}{foreign && <Fact label={`Total in ${company?.currency.code}`}>{homeMoney(saved!.total, true)}</Fact>}{foreign && <Fact label="Exchange rate">{`1 ${d.currency} = ${Number(d.exchange_rate)} ${company?.currency.code}`}</Fact>}</DocFacts>
         <Paper company={d.company ?? null} one={k.one} number={d.number} status={d.status} late={late} party={d.supplier} partyLabel={bill ? 'From' : 'To'} partyPath="/suppliers" notes={d.notes} terms={d.terms} total={<Totals d={d} />}
           facts={[['Date', date(d.doc_date)], ['Supplier’s invoice', d.supplier_invoice_number], ['Due date', d.due_date && date(d.due_date)], ['Expected on', d.expected_on && date(d.expected_on)], ['Deliver to', d.warehouse]]}
           heads={['#', 'Item & description', 'Qty', 'Rate', ...(discounts ? ['Discount'] : []), 'Amount']}
           rows={d.lines.map((l, i) => <tr key={l.id}><td>{i + 1}</td><td><p>{l.description}</p><p className="text-xs text-muted">{l.sku || l.account}</p></td>
             <td className="text-end tabular-nums">{Number(l.quantity)}<p className="text-xs text-muted">{l.unit}</p>{Number(l.received_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.received_quantity)} received</p>}{Number(l.billed_quantity) > 0 && <p className="text-xs whitespace-nowrap text-emerald-700">{Number(l.billed_quantity)} billed</p>}</td>
             <td className="text-end tabular-nums">{money(l.unit_price)}</td>{discounts && <td className="text-end">{Number(l.discount_percent) ? `${Number(l.discount_percent)}%` : ''}</td>}<td className="text-end tabular-nums">{money(l.line_total)}</td></tr>)} />
-        <Settlements rows={d.settlements} /><History events={d.history} />
+        <Settlements rows={d.settlements} currency={d.currency} /><History events={d.history} />
       </div>
       {ask === 'delete' && <Confirm t={t} danger title={`Delete ${d.number}?`} action={t('Delete')} onClose={() => setAsk(null)} onConfirm={async () => { await api('DELETE', url); changed(); router.push(k.path); }}>You can bring it back from Trash for 30 days.</Confirm>}
       {ask === 'accept' && <Confirm t={t} title={`Post ${d.number} with these differences?`} action="Accept and post" onClose={() => setAsk(null)} onConfirm={() => post(true)}><ul className="list-disc space-y-1 ps-4">{d.problems!.map((x) => <li key={x.line_no + x.message}>{x.message}</li>)}</ul></Confirm>}

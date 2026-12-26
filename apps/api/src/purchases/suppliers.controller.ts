@@ -11,11 +11,16 @@ import { credits } from '../accounts/settle.js';
 import { periodInput, statement, statementDoc } from '../accounts/statement.js';
 import { sendPdf } from '../sales/pdf.js';
 import { Db, Prisma, type Tx } from '../db.js';
+import { keepRate, moneyOf, rate } from './fx.js';
+import { settings } from '../common/links.js';
+import { today } from '../common/scope.js';
 import { price, quantity } from '../items/items.controller.js';
 
 export const supplierFields = z.strictObject({
   code: z.string().trim().max(30).optional(), name: text(200), email, phone, whatsapp: phone, cr_number: optionalText(50), tax_number: optionalText(50), address: optionalText(500), group_name: optionalText(100),
   payment_terms_days: z.int().min(0).max(365).default(0), lead_time_days: z.int().min(0).max(365).default(0), notes: optionalText(2000), is_active: z.boolean().default(true),
+  /** Empty: the company's own currency. The rate is what one unit is worth today. */
+  currency: z.string().trim().toUpperCase().length(3, 'Choose a currency').nullish(), exchange_rate: rate.nullish(),
   contacts: z.array(z.strictObject({ name: text(120), designation: optionalText(80), email, phone, whatsapp: phone, is_primary: z.boolean().default(false) })).max(20).default([]),
   /** What this supplier sells, priced per base unit. One supplier per item can be the preferred one. */
   items: z.array(z.strictObject({ item_id: z.uuid(), supplier_code: optionalText(60), price: price.nullish(), min_quantity: quantity.refine((v) => Number(v) > 0, 'Must be more than 0').default('1'), is_preferred: z.boolean().default(false) })).max(2000).default([]),
@@ -23,13 +28,20 @@ export const supplierFields = z.strictObject({
 type Input = z.infer<typeof supplierFields>;
 const listQuery = page.extend({ active: z.enum(['true', 'false']).optional(), item_id: z.uuid().optional() });
 
-export async function saveSupplier(tx: Tx, me: Ctx, id: string | null, { contacts, items, code, ...data }: Input) {
+export async function saveSupplier(tx: Tx, me: Ctx, id: string | null, { contacts, items, code, exchange_rate, currency, ...data }: Input) {
   const before = id ? await tx.suppliers.findFirst({ where: { id, deleted_at: null } }) : null;
   if (id && !before) throw new NotFoundException('Supplier not found');
   if (new Set(items.map((i) => i.item_id)).size !== items.length) throw new BadRequestException('An item is listed twice');
+  const home = await settings(tx);
+  // Left out, as in an import: it stays as it was.
+  const own_currency = currency === undefined ? (before?.currency ?? null) : currency === home.currency ? null : currency;
+  if (own_currency && !(await tx.currencies.count({ where: { code: own_currency } }))) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'currency', message: 'This currency is not known' }] });
+  if (before && (before.currency ?? home.currency) !== (own_currency ?? home.currency) && (await supplierUsed(tx, before.id))) throw new ConflictException({ message: 'The currency cannot change once there are documents. Add the supplier again in the other currency.', fields: [{ field: 'currency', message: 'Already used' }] });
+  if (own_currency && exchange_rate) await keepRate(tx, me, own_currency, today(home.timezone), exchange_rate);
+  if (own_currency && !(await moneyOf(tx, { currency: own_currency }, home)).exchange_rate) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'exchange_rate', message: `Enter what 1 ${own_currency} is worth in ${home.currency}` }] });
   const s = id
-    ? await tx.suppliers.update({ where: { id }, data: { ...data, ...(code && { code }) } })
-    : await tx.suppliers.create({ data: { ...data, code: code || (await nextNumber(tx, 'supplier')), company_id: me.companyId, created_by: me.userId } });
+    ? await tx.suppliers.update({ where: { id }, data: { ...data, currency: own_currency, ...(code && { code }) } })
+    : await tx.suppliers.create({ data: { ...data, currency: own_currency, code: code || (await nextNumber(tx, 'supplier')), company_id: me.companyId, created_by: me.userId } });
   const own = { company_id: me.companyId, created_by: me.userId, supplier_id: s.id };
   await tx.contacts.deleteMany({ where: { supplier_id: s.id } });
   await tx.contacts.createMany({ data: contacts.map((c) => ({ ...own, ...c })) });
@@ -62,6 +74,8 @@ export class SuppliersController {
       return { total: await tx.suppliers.count({ where }), rows: rows.map((r) => ({ ...r, balance: balance.get(r.id) ?? '0' })) };
     });
   }
+  @Allow('suppliers', 'view') @Get('currencies')
+  currencies(@Me() me: Ctx) { return this.db.tenant(me.companyId, (tx) => tx.currencies.findMany({ orderBy: { code: 'asc' }, select: { code: true, name: true } })); }
   @Allow('suppliers', 'view') @Get(':id')
   one(@Me() me: Ctx, @Param('id', Id) id: string) {
     return this.db.tenant(me.companyId, async (tx) => {
@@ -71,7 +85,7 @@ export class SuppliersController {
       const owed = await tx.bills.aggregate({ where: { supplier_id: id, status: 'posted' }, _sum: { total: true, amount_paid: true } });
       const unused = (await credits(tx, 'supplier', id))[0]?.amount ?? new Prisma.Decimal(0);
       return hideCost(me, {
-        ...rest, unused, balance: (owed._sum.total ?? new Prisma.Decimal(0)).minus(owed._sum.amount_paid ?? 0).minus(unused),
+        ...rest, ...(await moneyOf(tx, s, await settings(tx))), unused, balance: (owed._sum.total ?? new Prisma.Decimal(0)).minus(owed._sum.amount_paid ?? 0).minus(unused),
         items: supplier_items.map(({ items, price: p, ...i }) => ({ ...i, ...(me.canSeeCost && { price: p }), name: items.name, sku: items.sku, unit: items.units.symbol })),
       });
     });

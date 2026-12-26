@@ -24,6 +24,7 @@ function paymentRoutes(side: Side): Type {
     constructor(readonly payments: Payments, readonly db: Db) {}
     @Allow(module, 'view') @Get() list(@Me() me: Ctx, @Query(new Zod(paymentList)) q: z.infer<typeof paymentList>) { return this.payments.list(me, side, q); }
     @Allow(module, 'view') @Get('options') options(@Me() me: Ctx) { return this.payments.options(me); }
+    @Allow(module, 'view') @Get('currency') currency(@Me() me: Ctx, @Query(new Zod(openQuery)) q: z.infer<typeof openQuery>) { return this.payments.currency(me, q.party); }
     @Allow(module, 'view') @Get('open') open(@Me() me: Ctx, @Query(new Zod(openQuery)) q: z.infer<typeof openQuery>) { return this.payments.open(me, side, q.party, this.payments.find(me, side, q.of)); }
     /** How an amount would be spread, while someone types. */
     @Allow(module, 'view') @SavesNothing() @Post('spread') @HttpCode(200) spread(@Me() me: Ctx, @Body(new Zod(spreadInput)) b: SpreadInput) { return this.payments.spread(me, side, b, this.payments.find(me, side, b.of)); }

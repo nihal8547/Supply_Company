@@ -22,6 +22,8 @@ try {
     ['QAR', 'Qatari Riyal', 'QR', 2, true], ['SAR', 'Saudi Riyal', 'SAR', 2, true], ['AED', 'UAE Dirham', 'AED', 2, true],
     ['KWD', 'Kuwaiti Dinar', 'KD', 3, true], ['BHD', 'Bahraini Dinar', 'BD', 3, true], ['OMR', 'Omani Rial', 'OMR', 3, true],
     ['USD', 'US Dollar', '$', 2, false], ['EUR', 'Euro', '€', 2, false], ['CNY', 'Chinese Yuan', '¥', 2, false], ['INR', 'Indian Rupee', '₹', 2, false],
+    ['GBP', 'British Pound', '£', 2, false], ['TRY', 'Turkish Lira', '₺', 2, false], ['CHF', 'Swiss Franc', 'CHF', 2, false], ['JPY', 'Japanese Yen', '¥', 0, false], ['KRW', 'South Korean Won', '₩', 0, false], ['THB', 'Thai Baht', '฿', 2, false], ['MYR', 'Malaysian Ringgit', 'RM', 2, false], ['SGD', 'Singapore Dollar', 'S$', 2, false],
+    ['VND', 'Vietnamese Dong', '₫', 0, false], ['IDR', 'Indonesian Rupiah', 'Rp', 2, false], ['PKR', 'Pakistani Rupee', 'Rs', 2, false], ['BDT', 'Bangladeshi Taka', '৳', 2, false], ['LKR', 'Sri Lankan Rupee', 'Rs', 2, false], ['EGP', 'Egyptian Pound', 'E£', 2, false], ['JOD', 'Jordanian Dinar', 'JD', 3, false],
   ]) await db.query('INSERT INTO currencies VALUES ($1,$2,$3,$4,$5) ON CONFLICT (code) DO UPDATE SET name=$2, symbol=$3, decimals=$4, is_gcc=$5', [code, name, symbol, decimals, gcc]);
 
   for (const [sort, m] of MODULES.entries()) {

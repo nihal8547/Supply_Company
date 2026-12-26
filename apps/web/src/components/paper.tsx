@@ -39,9 +39,9 @@ export function Paper({ company, one, number, status, late, party, partyLabel, p
   );
 }
 /** Subtotal, discount, tax and total, with what is paid and still open once there is any. */
-export function Totals({ d }: { d: { subtotal: string; discount_total: string; tax_total: string; total: string; amount_paid?: string; balance?: string | null } }) {
+export function Totals({ d }: { d: { subtotal: string; discount_total: string; tax_total: string; total: string; amount_paid?: string; balance?: string | null; currency?: string | null } }) {
   const { money } = useMe();
-  const row = (label: string, v: string | number, bold = false) => <div className={bold ? 'flex justify-between rounded bg-side px-3 py-2 font-semibold' : 'flex justify-between px-3'}><dt>{label}</dt><dd className="tabular-nums">{money(v, bold)}</dd></div>;
+  const row = (label: string, v: string | number, bold = false) => <div className={bold ? 'flex justify-between rounded bg-side px-3 py-2 font-semibold' : 'flex justify-between px-3'}><dt>{label}</dt><dd className="tabular-nums">{money(v, bold, d.currency)}</dd></div>;
   return <dl className="w-72 space-y-2">{row('Subtotal', d.subtotal)}{Number(d.discount_total) > 0 && row('Discount', `-${d.discount_total}`)}{Number(d.tax_total) > 0 && row('Tax', d.tax_total)}{row('Total', d.total, true)}{Number(d.amount_paid) > 0 && d.balance != null && <>{row('Paid', d.amount_paid!)}{row('Balance due', d.balance, true)}</>}</dl>;
 }
 export function History({ events }: { events: Event[] }) {

@@ -10,12 +10,12 @@ import { Picker } from '../picker';
 import { FormPage, Records } from '../records';
 import { DocStatus } from '../sales/detail';
 import { StatementTab } from '../statement';
-import { Badge, Button, Checkbox, Confirm, Empty, ErrorNote, Fact, Field, FormFoot, Input, linkButton, Loading, Menu, RecordHeader, Section, Status, Table, Tabs, Td, Textarea, useAction, useLoad } from '../ui';
+import { Badge, Button, Checkbox, Confirm, Empty, ErrorNote, Fact, Field, FormFoot, Input, linkButton, Loading, Menu, RecordHeader, Section, Select, Status, Table, Tabs, Td, Textarea, useAction, useLoad } from '../ui';
 import type { Row as DocRow } from './kinds';
 
 interface Contact { name: string; designation: string | null; email: string | null; phone: string | null; whatsapp: string | null; is_primary: boolean }
 interface Row { id: string; code: string; name: string; phone: string | null; email: string | null; group_name: string | null; payment_terms_days: number; lead_time_days: number; is_active: boolean; balance: string }
-interface Full extends Row { whatsapp: string | null; cr_number: string | null; tax_number: string | null; address: string | null; notes: string | null; contacts: Contact[]; items: { item_id: string; name: string; sku: string; unit: string; supplier_code: string | null; price?: string | null; min_quantity: string; is_preferred: boolean }[] }
+interface Full extends Row { currency: string | null; exchange_rate: string | null; whatsapp: string | null; cr_number: string | null; tax_number: string | null; address: string | null; notes: string | null; contacts: Contact[]; items: { item_id: string; name: string; sku: string; unit: string; supplier_code: string | null; price?: string | null; min_quantity: string; is_preferred: boolean }[] }
 
 export function SuppliersPage() {
   const { money } = useMe();
@@ -27,7 +27,7 @@ export function SuppliersPage() {
     detail={(id, changed) => <Detail id={id} changed={changed} />} form={(id) => <Load key={id} id={id} />} empty="Add the companies you buy from, with the items and prices they offer." />;
 }
 function Detail({ id, changed }: { id: string; changed: () => void }) {
-  const { t, can, can_see_cost, money } = useMe();
+  const { t, can, can_see_cost, money, company } = useMe();
   const router = useRouter();
   const { data: s, error } = useLoad<Full>(`/suppliers/${id}`);
   const [tab, setTab] = useState<'overview' | 'items' | 'orders' | 'bills' | 'statement'>('overview');
@@ -46,7 +46,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
       <dl className="grid gap-x-8 gap-y-4 border-b border-line px-5 py-6 sm:grid-cols-2 xl:grid-cols-3">
         <Fact label="Code">{s.code}</Fact><Fact label={t('Status')}><Badge tone={s.is_active ? 'green' : 'gray'}>{s.is_active ? 'Active' : 'Inactive'}</Badge></Fact><Fact label="Group">{s.group_name}</Fact>
         <Fact label={t('Phone')}>{s.phone && <a dir="ltr" className="text-brand" href={`tel:${s.phone}`}>{s.phone}</a>}</Fact><Fact label="WhatsApp">{s.whatsapp && <span dir="ltr">{s.whatsapp}</span>}</Fact><Fact label={t('Email')}>{s.email && <a className="text-brand" href={`mailto:${s.email}`}>{s.email}</a>}</Fact>
-        <Fact label="CR number">{s.cr_number}</Fact><Fact label="Tax number">{s.tax_number}</Fact><Fact label="Address">{s.address && <span className="whitespace-pre-line">{s.address}</span>}</Fact><Fact label="Notes">{s.notes && <span className="whitespace-pre-line">{s.notes}</span>}</Fact>
+        {s.currency && <Fact label="Currency">{s.currency}{s.exchange_rate && ` · 1 = ${Number(s.exchange_rate)} ${company?.currency.code}`}</Fact>}<Fact label="CR number">{s.cr_number}</Fact><Fact label="Tax number">{s.tax_number}</Fact><Fact label="Address">{s.address && <span className="whitespace-pre-line">{s.address}</span>}</Fact><Fact label="Notes">{s.notes && <span className="whitespace-pre-line">{s.notes}</span>}</Fact>
       </dl>
       {!!s.contacts.length && <Section title="Contacts"><Table head={[t('Name'), 'Role', t('Phone'), t('Email')]}>{s.contacts.map((x, i) => <tr key={i}><Td>{x.name} {x.is_primary && <Badge>Main</Badge>}</Td><Td>{x.designation}</Td><Td dir="ltr">{x.phone}</Td><Td>{x.email}</Td></tr>)}</Table></Section>}
     </>}
@@ -62,11 +62,11 @@ function Docs({ path, supplier }: { path: string; supplier: Row }) {
   const { data, error } = useLoad<{ total: number; rows: DocRow[] }>(`${path}?supplier_id=${supplier.id}`);
   if (!data) return <Loading error={error} />;
   if (!data.rows.length) return <Empty title="Nothing here yet" />;
-  return <><Table head={['Number', 'Date', 'Status', 'Total']}>{data.rows.map((r) => <tr key={r.id}><Td><Link className="text-brand hover:underline" href={`${path}/${r.id}`}>{r.number}</Link></Td><Td>{date(r.doc_date)}</Td><Td>{path === '/bills' ? <DocStatus r={r} /> : <Status value={r.status} />}</Td><Td className="tabular-nums">{money(r.total)}</Td></tr>)}</Table>
+  return <><Table head={['Number', 'Date', 'Status', 'Total']}>{data.rows.map((r) => <tr key={r.id}><Td><Link className="text-brand hover:underline" href={`${path}/${r.id}`}>{r.number}</Link></Td><Td>{date(r.doc_date)}</Td><Td>{path === '/bills' ? <DocStatus r={r} /> : <Status value={r.status} />}</Td><Td className="tabular-nums">{money(r.foreign_total ?? r.total, !!r.foreign_total, r.currency)}</Td></tr>)}</Table>
     {data.total > data.rows.length && <p className="px-5 py-3"><Link className="text-brand hover:underline" href={`${path}?supplier_id=${supplier.id}~${encodeURIComponent(supplier.name)}`}>See all {data.total}</Link></p>}</>;
 }
 
-const EMPTY = { code: '', name: '', phone: '', whatsapp: '', email: '', cr_number: '', tax_number: '', address: '', group_name: '', payment_terms_days: '0', lead_time_days: '0', notes: '', is_active: true };
+const EMPTY = { code: '', name: '', phone: '', whatsapp: '', email: '', cr_number: '', tax_number: '', address: '', group_name: '', payment_terms_days: '0', lead_time_days: '0', notes: '', currency: '', exchange_rate: '', is_active: true };
 type Draft = typeof EMPTY;
 interface Offer { item_id: string; name: string; sku: string; unit: string; supplier_code: string; price: string; min_quantity: string; is_preferred: boolean }
 function Load({ id }: { id: string | null }) {
@@ -74,7 +74,9 @@ function Load({ id }: { id: string | null }) {
   return id && !data ? <Loading error={error} /> : <Form id={id} s={data} />;
 }
 function Form({ id, s }: { id: string | null; s: Full | null }) {
-  const { t, can_see_cost } = useMe();
+  const { t, can_see_cost, company } = useMe();
+  const home = company?.currency.code;
+  const currencies = useLoad<{ code: string; name: string }[]>('/suppliers/currencies').data ?? [];
   const router = useRouter();
   const [v, setV] = useState<Draft>(s ? { ...EMPTY, ...Object.fromEntries(Object.entries(EMPTY).map(([k, d]) => { const x = (s as unknown as Record<string, unknown>)[k]; return [k, x == null ? d : typeof d === 'boolean' ? x : String(x)]; })) } : EMPTY);
   const [contacts, setContacts] = useState<Contact[]>((s?.contacts ?? []).map(({ name, designation, email, phone, whatsapp, is_primary }) => ({ name, designation, email, phone, whatsapp, is_primary })));
@@ -86,18 +88,20 @@ function Form({ id, s }: { id: string | null; s: Full | null }) {
   return (
     <FormPage title={id ? `Edit ${s!.name}` : 'New supplier'} back={id ? `/suppliers/${id}` : '/suppliers'}>
       <form className="form-body space-y-8" onSubmit={(e) => { e.preventDefault(); void run(async () => {
-        const r = await api<{ id: string }>(id ? 'PATCH' : 'POST', id ? `/suppliers/${id}` : '/suppliers', { ...v, code: v.code || undefined, payment_terms_days: Number(v.payment_terms_days || 0), lead_time_days: Number(v.lead_time_days || 0), contacts, items: items.map(({ item_id, supplier_code, price, min_quantity, is_preferred }) => ({ item_id, supplier_code, price: price || null, min_quantity, is_preferred })) });
+        const r = await api<{ id: string }>(id ? 'PATCH' : 'POST', id ? `/suppliers/${id}` : '/suppliers', { ...v, code: v.code || undefined, currency: v.currency || null, exchange_rate: v.currency ? v.exchange_rate || null : null, payment_terms_days: Number(v.payment_terms_days || 0), lead_time_days: Number(v.lead_time_days || 0), contacts, items: items.map(({ item_id, supplier_code, price, min_quantity, is_preferred }) => ({ item_id, supplier_code, price: price || null, min_quantity, is_preferred })) });
         router.push(`/suppliers/${r.id}`);
       }); }}>
         <div className="grid gap-x-10 gap-y-4 lg:grid-cols-2">
           {f('name', t('Name'), { required: true })}{f('code', 'Code', { hint: id ? undefined : 'Leave empty to number it automatically.' })}
           {f('phone', t('Phone'), { type: 'tel', ltr: true })}{f('whatsapp', 'WhatsApp', { type: 'tel', ltr: true })}{f('email', t('Email'), { type: 'email' })}{f('group_name', 'Group', { hint: 'For approval rules, such as “Imports”.' })}
           {f('payment_terms_days', 'Payment terms (days)', { type: 'number', hint: '0 means cash.' })}{f('lead_time_days', 'Delivers in (days)', { type: 'number', hint: 'Fills in the expected date on purchase orders.' })}{f('cr_number', 'CR number')}{f('tax_number', 'Tax number')}
+          <Field label="Currency" hint="Orders, bills and payments of this supplier are entered in it. Your books stay in your own currency." error={fields.currency}>{(p) => <Select {...p} value={v.currency || home} onChange={(e) => setV({ ...v, currency: e.target.value === home ? '' : e.target.value, exchange_rate: '' })}>{[...currencies].sort((a, b) => Number(b.code === home) - Number(a.code === home)).map((c) => <option key={c.code} value={c.code}>{c.code} · {c.name}</option>)}</Select>}</Field>
+          {v.currency && f('exchange_rate', 'Exchange rate', { hint: `What 1 ${v.currency} is worth in ${home} today. Each order and bill can have its own rate.` })}
         </div>
         <fieldset className="space-y-3"><legend className="mb-1 text-base font-semibold">What they sell</legend><p className="text-muted">Their price is used on new purchase orders. The preferred supplier gets the order when an item runs low.</p>
           {items.map((i, n) => <div key={i.item_id} className="stack grid grid-cols-2 items-end gap-3 border-b border-line pb-3 sm:grid-cols-[1fr_8rem_8rem_7rem_7rem_auto]">
             <p className="self-center font-medium max-sm:col-span-2">{i.name}<span className="block text-xs font-normal text-muted">{i.sku}</span></p>
-            {cell('Their code', i.supplier_code, (x) => edit(items, setItems, n, { supplier_code: x }))}{can_see_cost && cell(`Price / ${i.unit}`, i.price, (x) => edit(items, setItems, n, { price: x }), false, fields[`items.${n}.price`])}{cell(`At least (${i.unit})`, i.min_quantity, (x) => edit(items, setItems, n, { min_quantity: x }), true, fields[`items.${n}.min_quantity`])}
+            {cell('Their code', i.supplier_code, (x) => edit(items, setItems, n, { supplier_code: x }))}{can_see_cost && cell(`Price / ${i.unit}${v.currency ? ` (${home})` : ''}`, i.price, (x) => edit(items, setItems, n, { price: x }), false, fields[`items.${n}.price`])}{cell(`At least (${i.unit})`, i.min_quantity, (x) => edit(items, setItems, n, { min_quantity: x }), true, fields[`items.${n}.min_quantity`])}
             <div className="pb-2"><Checkbox label="Preferred" checked={i.is_preferred} onChange={(e) => edit(items, setItems, n, { is_preferred: e.target.checked })} /></div><Button variant="quiet" aria-label={`Remove ${i.name}`} onClick={() => setItems(items.filter((_, k) => k !== n))}><Trash2 size={16} /></Button>
           </div>)}
           <div className="max-w-md"><Picker<Item> aria-label="Add an item" placeholder="Add an item" path="/items?active=true" value={null} detail={(i) => i.sku} onChange={(i) => { if (i && !items.some((x) => x.item_id === i.id)) setItems([...items, { item_id: i.id, name: i.name, sku: i.sku, unit: i.unit.symbol, supplier_code: '', price: '', min_quantity: '1', is_preferred: false }]); }} /></div>

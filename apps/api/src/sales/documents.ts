@@ -282,7 +282,7 @@ export class SalesDocuments {
       // A van sale and the money taken with it share one reference: the money pays this invoice as soon as it counts.
       if (doc.is_van_sale && doc.client_ref) {
         const p = await tx.payments_received.findFirst({ where: { client_ref: doc.client_ref, customer_id: doc.customer_id, status: 'posted' } });
-        const source = p && { kind: 'payment' as const, id: p.id, number: p.number, party: p.customer_id, amount: p.amount, posted: true };
+        const source = p && { kind: 'payment' as const, id: p.id, number: p.number, party: p.customer_id, amount: p.amount, posted: true, date: p.payment_date, foreign: null };
         const free = source ? Prisma.Decimal.min(await unused(tx, 'customer', source), doc.total) : null;
         if (source && free?.gt(0) && !(await tx.payment_allocations.count({ where: { payment_id: source.id } }))) await allocate(tx, me, 'customer', source, [{ id: doc.id, amount: free.toString() }]);
       }

@@ -15,8 +15,9 @@ export const sharesOf = (s: Shares) => (s.oldest ? 'oldest' as const : Object.en
 interface Spread { rows: { id: string; amount: string }[]; amount: string; used: string; left: string; over: string[] }
 
 /** The open invoices or bills with what goes to each. The server works out every figure. */
-export function SpreadTable({ side, base, party, amount, of, value, onChange }: { side: Side; /** The path of the payments or credits. */ base: string; party: string; amount: string; of?: string; value: Shares; onChange: (s: Shares) => void }) {
-  const { money, date } = useMe();
+export function SpreadTable({ side, base, party, amount, of, currency, value, onChange }: { side: Side; /** The supplier's, when it is not the company's. */ currency?: string | null; /** The path of the payments or credits. */ base: string; party: string; amount: string; of?: string; value: Shares; onChange: (s: Shares) => void }) {
+  const { money: homeMoney, date } = useMe();
+  const money = (v: string) => homeMoney(v, !!currency, currency);
   const x = SIDES[side];
   const { data: docs, error } = useLoad<OpenDoc[]>(`${base}/open?party=${party}${of ? `&of=${of}` : ''}`);
   const [spread, setSpread] = useState<Spread | null>(null);
@@ -39,11 +40,11 @@ export function SpreadTable({ side, base, party, amount, of, value, onChange }: 
 }
 
 /** Changes where a payment or credit is used after it was recorded. */
-export function UseDialog({ side, base, id, party, used, onClose, onDone }: { side: Side; base: string; id: string; party: string; used: { id: string; amount: string }[]; onClose: () => void; onDone: () => Promise<void> }) {
+export function UseDialog({ side, base, id, party, used, currency, onClose, onDone }: { side: Side; currency?: string | null; base: string; id: string; party: string; used: { id: string; amount: string }[]; onClose: () => void; onDone: () => Promise<void> }) {
   const { t } = useMe();
   const [v, setV] = useState<Shares>({ oldest: false, typed: Object.fromEntries(used.map((a) => [a.id, plain(a.amount)])) });
   const { run, busy, error } = useAction();
-  return <Dialog wide title={`Use for ${SIDES[side].doc}s`} onClose={onClose}><div className="space-y-4"><SpreadTable side={side} base={base} party={party} amount="0" of={id} value={v} onChange={setV} /><ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" busy={busy} onClick={() => run(async () => { await api('POST', `${base}/${id}/allocations`, { allocations: sharesOf(v) }); await onDone(); onClose(); })}>{t('Save')}</Button></div></div></Dialog>;
+  return <Dialog wide title={`Use for ${SIDES[side].doc}s`} onClose={onClose}><div className="space-y-4"><SpreadTable side={side} base={base} party={party} amount="0" of={id} currency={currency} value={v} onChange={setV} /><ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" busy={busy} onClick={() => run(async () => { await api('POST', `${base}/${id}/allocations`, { allocations: sharesOf(v) }); await onDone(); onClose(); })}>{t('Save')}</Button></div></div></Dialog>;
 }
 
 export const accountsFor = (accounts: Account[], m: string) => accounts.filter((a) => (m === 'cash' ? a.kind !== 'bank' : a.kind === 'bank'));
@@ -53,23 +54,23 @@ export function AccountField({ base, method: m, value, onChange, label, error, o
 }
 
 /** Money that goes back out of what was not used. */
-export function RefundDialog({ side, base, id, unused, onClose, onDone }: { side: Side; base: string; id: string; unused: string; onClose: () => void; onDone: () => Promise<void> }) {
-  const { t, money, today } = useMe();
-  const [v, setV] = useState({ amount: plain(unused), method: 'cash', bank_account_id: '', refund_date: today, reference: '' });
+export function RefundDialog({ side, base, id, unused, currency, onClose, onDone }: { side: Side; /** The supplier's, when it is not the company's. */ currency?: string | null; base: string; id: string; unused: string; onClose: () => void; onDone: () => Promise<void> }) {
+  const { t, money, today, company } = useMe();
+  const [v, setV] = useState({ amount: plain(unused), method: 'cash', bank_account_id: '', refund_date: today, reference: '', bank_amount: '' });
   const set = (c: Partial<typeof v>) => setV((o) => ({ ...o, ...c }));
   const { run, busy, error, fields } = useAction();
-  return <Dialog title={side === 'customer' ? 'Give money back' : 'Money received back'} onClose={onClose}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', `${base}/${id}/refunds`, { ...v, bank_account_id: v.bank_account_id || null }); await onDone(); onClose(); }); }}>
-    <p className="text-muted">Up to {money(unused, true)} was not used.</p>
-    <div className="grid gap-4 sm:grid-cols-2"><Field label="Amount" required error={fields.amount}>{(p) => <Input {...p} required inputMode="decimal" value={v.amount} onChange={(e) => set({ amount: e.target.value })} />}</Field><Field label="Date" error={fields.refund_date}>{(p) => <Input {...p} type="date" value={v.refund_date} onChange={(e) => set({ refund_date: e.target.value })} />}</Field>
+  return <Dialog title={side === 'customer' ? 'Give money back' : 'Money received back'} onClose={onClose}><form className="space-y-4" onSubmit={(e) => { e.preventDefault(); void run(async () => { await api('POST', `${base}/${id}/refunds`, { ...v, bank_account_id: v.bank_account_id || null, bank_amount: v.bank_amount || null }); await onDone(); onClose(); }); }}>
+    <p className="text-muted">Up to {money(unused, true, currency)} was not used.</p>
+    <div className="grid gap-4 sm:grid-cols-2"><Field label={currency ? `Amount in ${currency}` : 'Amount'} required error={fields.amount}>{(p) => <Input {...p} required inputMode="decimal" value={v.amount} onChange={(e) => set({ amount: e.target.value })} />}</Field>{currency && <Field label={`Received in ${company?.currency.code}`} required hint="What reached your account." error={fields.bank_amount}>{(p) => <Input {...p} required inputMode="decimal" value={v.bank_amount} onChange={(e) => set({ bank_amount: e.target.value })} />}</Field>}<Field label="Date" error={fields.refund_date}>{(p) => <Input {...p} type="date" value={v.refund_date} onChange={(e) => set({ refund_date: e.target.value })} />}</Field>
       <Field label="How">{(p) => <Select {...p} value={v.method} onChange={(e) => set({ method: e.target.value, bank_account_id: '' })}>{METHODS.slice(0, 3).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select>}</Field><AccountField base={base} method={v.method} value={v.bank_account_id} onChange={(bank_account_id) => set({ bank_account_id })} label={side === 'customer' ? 'Paid from' : 'Received in'} error={fields.bank_account_id} /></div>
     <Field label="Reference">{(p) => <Input {...p} maxLength={100} value={v.reference} onChange={(e) => set({ reference: e.target.value })} />}</Field>
     <ErrorNote error={error} /><div className="flex justify-end gap-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button type="submit" variant="primary" busy={busy}>{t('Save')}</Button></div></form></Dialog>;
 }
-export function Refunds({ base, module, rows, onDone }: { base: string; module: string; rows: Refund[]; onDone: () => Promise<void> }) {
+export function Refunds({ base, module, rows, currency, onDone }: { currency?: string | null; base: string; module: string; rows: Refund[]; onDone: () => Promise<void> }) {
   const { money, date, can } = useMe();
   const [ask, setAsk] = useState<Refund | null>(null);
   if (!rows.length) return null;
-  return <section className="mx-auto max-w-3xl px-5 pt-8 sm:px-0"><h2 className="mb-3 font-semibold">Money given back</h2><div className="bg-white"><Table head={['Number', 'Date', 'How', 'Amount', '']}>{rows.map((r) => <tr key={r.id} className={cx(r.status === 'void' && 'text-muted line-through')}><Td>{r.number}</Td><Td>{date(r.refund_date)}</Td><Td>{method(r.method)}</Td><Td className="tabular-nums">{money(r.amount)}</Td><Td className="text-end">{r.status === 'posted' && can(`${module}:approve`) && <Button variant="quiet" onClick={() => setAsk(r)}>Void</Button>}</Td></tr>)}</Table></div>
+  return <section className="mx-auto max-w-3xl px-5 pt-8 sm:px-0"><h2 className="mb-3 font-semibold">Money given back</h2><div className="bg-white"><Table head={['Number', 'Date', 'How', 'Amount', '']}>{rows.map((r) => <tr key={r.id} className={cx(r.status === 'void' && 'text-muted line-through')}><Td>{r.number}</Td><Td>{date(r.refund_date)}</Td><Td>{method(r.method)}</Td><Td className="tabular-nums">{money(r.amount, false, currency)}</Td><Td className="text-end">{r.status === 'posted' && can(`${module}:approve`) && <Button variant="quiet" onClick={() => setAsk(r)}>Void</Button>}</Td></tr>)}</Table></div>
     {ask && <Reason title={`Void ${ask.number}?`} text="The money counts as not given back." action="Void" onClose={() => setAsk(null)} onSave={async (reason) => { await api('POST', `${base}/refunds/${ask.id}/void`, { reason }); await onDone(); }} />}</section>;
 }
 
@@ -82,8 +83,8 @@ export function WaitingPayments({ rows, onDone }: { rows?: ToConfirm[]; onDone: 
     <Link href={`/payments-received/${p.id}`} className="font-medium underline">{p.number}</Link>{can('payments_received:edit') && <Button busy={busy} onClick={() => run(async () => { await api('POST', `/payments-received/${p.id}/post`); await onDone(); })}>Money received</Button>}</div>)}<ErrorNote error={error} /></div>;
 }
 /** The payments and credits on an invoice or bill. */
-export function Settlements({ rows }: { rows?: Settlement[] }) {
+export function Settlements({ rows, currency }: { rows?: Settlement[]; currency?: string | null }) {
   const { money, date } = useMe();
   if (!rows?.length) return null;
-  return <section className="mx-auto max-w-3xl px-5 pt-8 sm:px-0"><h2 className="mb-3 font-semibold">Payments and credits</h2><div className="bg-white"><Table head={['Number', 'Date', 'How', 'Status', 'Amount']}>{rows.map((r) => <tr key={r.number}><Td>{r.id ? <Link className="text-brand hover:underline" href={pathOf(r.type, r.id)!}>{r.number}</Link> : r.number}</Td><Td>{date(r.date)}</Td><Td>{r.method ? method(r.method) : 'Credit'}</Td><Td><Status value={r.status}>{r.status === 'draft' ? 'To check' : undefined}</Status></Td><Td className="tabular-nums">{money(r.amount)}</Td></tr>)}</Table></div></section>;
+  return <section className="mx-auto max-w-3xl px-5 pt-8 sm:px-0"><h2 className="mb-3 font-semibold">Payments and credits</h2><div className="bg-white"><Table head={['Number', 'Date', 'How', 'Status', 'Amount']}>{rows.map((r) => <tr key={r.number}><Td>{r.id ? <Link className="text-brand hover:underline" href={pathOf(r.type, r.id)!}>{r.number}</Link> : r.number}</Td><Td>{date(r.date)}</Td><Td>{r.method ? method(r.method) : 'Credit'}</Td><Td><Status value={r.status}>{r.status === 'draft' ? 'To check' : undefined}</Status></Td><Td className="tabular-nums">{money(r.amount, false, currency)}</Td></tr>)}</Table></div></section>;
 }

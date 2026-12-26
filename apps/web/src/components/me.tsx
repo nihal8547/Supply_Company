@@ -27,7 +27,7 @@ interface Value extends Me {
   reload: () => Promise<void>;
   can: (permission: string) => boolean;
   t: (s: string) => string;
-  money: (v: string | number | null | undefined, code?: boolean) => string;
+  money: (v: string | number | null | undefined, code?: boolean, /** Another currency than the company's. */ currency?: string | null) => string;
   /** Today's date where the company is, not where this device is. */
   today: string;
   date: (d: string | Date | null | undefined, time?: boolean) => string;
@@ -75,7 +75,11 @@ export function MeProvider({ children }: { children: React.ReactNode }) {
     return {
       ...me, reload, platform: me.user.is_platform_admin && !me.support, can: (p) => allowed.has(p), t: (s) => translate(me.user.language, s),
       today: new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(new Date()),
-      money: (v, withCode) => v == null ? '–' : whole(`${(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals })}${withCode ? ` ${code}` : ''}`),
+      money: (v, withCode, currency) => {
+        if (v == null) return '–';
+        const digits = currency && currency !== code ? new Intl.NumberFormat('en-US', { style: 'currency', currency }).resolvedOptions().maximumFractionDigits : decimals;
+        return whole(`${(Number(v) || 0).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}${withCode ? ` ${currency || code}` : ''}`);
+      },
       clock: (d) => whole(new Intl.DateTimeFormat('en-GB', { timeStyle: 'short', timeZone: zone }).format(new Date(d))),
       date: (d, time) => d ? whole(new Intl.DateTimeFormat(me.user.language === 'ar' ? 'ar-QA-u-nu-latn' : 'en-GB', { dateStyle: 'medium', ...(time && { timeStyle: 'short' }), timeZone: zone }).format(new Date(d))) : '–',
     };
