@@ -465,12 +465,12 @@ async function fill() {
   await owner('POST', '/whatsapp', { phone: '+974 1000 9002', label: 'Spare number', jobs: [] });
   const { instance_name } = await sql((tx) => tx.whatsapp_numbers.findUniqueOrThrow({ where: { id: number.id } }));
   await owner('POST', `/whatsapp/${number.id}/connect`).catch(() => {});
-  const hook = (event: string, data: Body) => as()('POST', '/hooks/whatsapp', { event, instance: instance_name, data }, { authorization: `Bearer ${HOOK}` });
+  const hook = (event: string, data: Body, instance = instance_name) => as()('POST', '/hooks/whatsapp', { event, instance, data }, { authorization: `Bearer ${HOOK}` });
   await hook('connection.update', { state: 'open', wuid: '97410009001@s.whatsapp.net' });
   await owner('PUT', '/whatsapp/rules', { start_hour: 0, end_hour: 24, max_quotation_followups: 3, max_reminders_per_week: 2, email_backup: true });
   for (const key of ['quotation', 'invoice', 'payment_received', 'purchase_order']) await owner('PUT', `/automation-rules/${key}`, { mode: 'auto' }).catch(() => {});
   let heard = 0;
-  const writes = (c: any, name: string, text: string, minutes: number) => hook('messages.upsert', { key: { remoteJid: `${c.whatsapp.replace(/\D/g, '')}@s.whatsapp.net`, fromMe: false, id: `DEMOIN${++heard}${randomUUID()}` }, pushName: name, message: { conversation: text }, messageTimestamp: Math.floor(Date.now() / 1000) - minutes * 60 });
+  const writes = (c: any, name: string, text: string, minutes: number, instance = instance_name) => hook('messages.upsert', { key: { remoteJid: `${c.whatsapp.replace(/\D/g, '')}@s.whatsapp.net`, fromMe: false, id: `DEMOIN${++heard}${randomUUID()}` }, pushName: name, message: { conversation: text }, messageTimestamp: Math.floor(Date.now() / 1000) - minutes * 60 }, instance);
   const chat = async (c: any) => (await list('/inbox')).find((x) => x.customer_id === c.id || x.contact_address === c.whatsapp.replace(/\D/g, ''));
   /** What the server does every few seconds, without the pauses between messages. */
   const work = async () => { for (let i = 0; i < 12; i++) {
@@ -483,6 +483,13 @@ async function fill() {
   await writes(customers[2], 'John Peter', 'I paid 300 by bank transfer today, please check.', 40);
   await writes(customers[4], 'Mona Adel', 'When will the delivery arrive?', 15);
   await writes({ whatsapp: phone() }, 'New Shop', 'Hello, do you sell cleaning items for a small shop?', 8);
+  // A salesman's own number, connected from his own account.
+  const ownLine = await who.sales('POST', '/my-whatsapp', { phone: '+974 1000 9003', take_in: 'everyone', ai_on: false, make_enquiries: true, agreed: true });
+  await who.sales('POST', '/my-whatsapp/connect').catch(() => {});
+  const lineName = (await sql((tx) => tx.whatsapp_numbers.findUniqueOrThrow({ where: { id: ownLine.id } }))).instance_name;
+  await hook('connection.update', { state: 'open', wuid: '97410009003@s.whatsapp.net' }, lineName);
+  await writes(m[0], 'Hassan Ali', 'Can you come by on Sunday with the samples?', 30, lineName);
+  await writes({ whatsapp: phone() }, 'Blue Door Cafe', 'Hello, a friend gave me your number. We open a cafe next month and need cups and napkins.', 5, lineName);
   const answer = async (c: any, body: string) => { const x = await chat(c); if (x) await owner('POST', `/inbox/${x.id}/messages`, { body, client_ref: `demo-${randomUUID().slice(0, 12)}` }); };
   await answer(customers[0], 'Good morning Hassan, here it comes.'); await answer(customers[4], 'The driver is on the way, about 30 minutes.');
   await owner('POST', `/send/quotation/${open[0].id}`, {});

@@ -5,9 +5,10 @@ import { audit } from '../common/audit.js';
 import { Id, optionalText, page, text, Zod } from '../common/http.js';
 import { settings } from '../common/links.js';
 import { Db, type Tx } from '../db.js';
-import { Gateway, GatewayError } from './gateway.js';
+import { Gateway } from './gateway.js';
 import { instanceName } from './inbound.js';
 import { channel, pause } from './messages.js';
+import { BAD, findNumber, Numbers, room } from './numbers.js';
 import { phoneDigits, TEMPLATES } from './text.js';
 
 const JOBS = ['sales', 'accounts', 'purchase', 'van'] as const;
@@ -16,23 +17,23 @@ const number = z.strictObject({ phone, label: optionalText(60), jobs: z.array(z.
 const sending = z.strictObject({ start_hour: z.int().min(0).max(23), end_hour: z.int().min(1).max(24), max_quotation_followups: z.int().min(0).max(3), max_reminders_per_week: z.int().min(0).max(2), email_backup: z.boolean() }).refine((r) => r.end_hour > r.start_hour, { message: 'The end must be after the start', path: ['end_hour'] });
 const person = z.strictObject({ phone, evidence: text(300) });
 const templateInput = z.strictObject({ language: z.enum(['en', 'ar']), body: text(3000) });
-const failed = (e: unknown): never => { throw e instanceof GatewayError ? new ConflictException(e.message) : e; };
 
 @Controller('whatsapp')
 export class WhatsAppController {
-  constructor(private readonly db: Db, private readonly gateway: Gateway) {}
+  constructor(private readonly db: Db, private readonly gateway: Gateway, private readonly numbers: Numbers) {}
 
   @Allow('whatsapp', 'view') @Get()
   all(@Me() me: Ctx) {
     return this.db.tenant(me.companyId, async (tx) => {
       const s = await tx.company_settings.findFirstOrThrow();
       const plan = await tx.subscriptions.findFirst({ select: { plans: { select: { max_whatsapp_numbers: true } } } });
-      const numbers = await tx.whatsapp_numbers.findMany({ where: { deleted_at: null }, orderBy: { created_at: 'asc' }, include: { number_assignments: true, number_events: { orderBy: { created_at: 'desc' }, take: 5 } } });
+      const numbers = await tx.whatsapp_numbers.findMany({ where: { deleted_at: null }, orderBy: { created_at: 'asc' }, include: { users: { select: { name: true, status: true, deleted_at: true } }, number_assignments: true, number_events: { orderBy: { created_at: 'desc' }, take: 5 } } });
       const since = new Date(Date.now() - 86_400_000);
       const sent = new Map((await tx.message_queue.groupBy({ by: ['number_id'], where: { sent_at: { gt: since } }, _count: true })).map((x) => [x.number_id, x._count]));
       return {
-        ready: this.gateway.ready, notice_ack_at: s.evolution_notice_ack_at, limit: plan?.plans.max_whatsapp_numbers ?? 0, rules: await tx.sending_rules.findFirstOrThrow(),
-        numbers: numbers.map(({ number_assignments, number_events, instance_name: _i, ...n }) => ({ ...n, jobs: number_assignments.map((a) => a.job), sent_today: sent.get(n.id) ?? 0, events: number_events.map((e) => ({ id: e.id, kind: e.kind, detail: e.detail, created_at: e.created_at })) })),
+        ready: this.gateway.ready, notice_ack_at: s.evolution_notice_ack_at, limit: plan?.plans.max_whatsapp_numbers ?? 0, rules: await tx.sending_rules.findFirstOrThrow(), own_numbers: s.own_whatsapp_numbers, used: numbers.length,
+        people: numbers.filter((n) => n.user_id).map((n) => ({ id: n.id, user_id: n.user_id, name: n.users!.name, works_here: n.users!.status === 'active' && !n.users!.deleted_at, phone: n.phone, status: n.status, last_error: n.last_error, sent_today: sent.get(n.id) ?? 0 })),
+        numbers: numbers.filter((n) => !n.user_id).map(({ number_assignments, number_events, instance_name: _i, users: _u, ...n }) => ({ ...n, jobs: number_assignments.map((a) => a.job), sent_today: sent.get(n.id) ?? 0, events: number_events.map((e) => ({ id: e.id, kind: e.kind, detail: e.detail, created_at: e.created_at })) })),
       };
     });
   }
@@ -52,15 +53,12 @@ export class WhatsAppController {
     return this.db.tenant(me.companyId, async (tx) => {
       const digits = phoneDigits(b.phone, (await settings(tx)).currency);
       if (!digits) throw new BadRequestException({ message: 'Some fields need attention', fields: [{ field: 'phone', message: 'Enter the number with its country code' }] });
-      const before = id ? await this.load(tx, id) : null;
+      const before = id ? await this.ours(tx, id) : null;
       if (before && before.phone !== `+${digits}` && before.status !== 'disconnected') throw new ConflictException('Disconnect this number before you change it');
-      if (b.backup_number_id && (b.backup_number_id === id || !(await tx.whatsapp_numbers.count({ where: { id: b.backup_number_id, deleted_at: null } })))) throw new BadRequestException('Choose another backup number');
+      if (b.backup_number_id && (b.backup_number_id === id || !(await tx.whatsapp_numbers.count({ where: { id: b.backup_number_id, user_id: null, deleted_at: null } })))) throw new BadRequestException('Choose another backup number');
       const data = { phone: `+${digits}`, label: b.label, backup_number_id: b.backup_number_id ?? null, daily_limit: b.daily_limit };
       if (!before) {
-        await tx.$queryRaw`SELECT 1 FROM subscriptions FOR UPDATE`;
-        const plan = await tx.subscriptions.findFirst({ select: { plans: { select: { max_whatsapp_numbers: true } } } });
-        const limit = plan?.plans.max_whatsapp_numbers ?? 0;
-        if ((await tx.whatsapp_numbers.count({ where: { deleted_at: null } })) >= limit) throw new ConflictException(`Your plan allows ${limit} WhatsApp ${limit === 1 ? 'number' : 'numbers'}`);
+        await room(tx);
       }
       const n = before ? await tx.whatsapp_numbers.update({ where: { id: before.id }, data }) : await tx.whatsapp_numbers.create({ data: { ...data, company_id: me.companyId, created_by: me.userId, channel_id: (await channel(tx, me.companyId, 'whatsapp')).id, instance_name: instanceName(me.companyId) } });
       // One number per job: the newest choice wins.
@@ -70,77 +68,36 @@ export class WhatsAppController {
       return { id: n.id };
     });
   }
-  private async load(tx: Tx, id: string) {
-    const n = await tx.whatsapp_numbers.findFirst({ where: { id, deleted_at: null } });
-    if (!n) throw new NotFoundException('Number not found');
+  /** A company number. A person's own number is scanned and set up by that person alone. */
+  private async ours(tx: Tx, id: string) {
+    const n = await findNumber(tx, id);
+    if (n.user_id) throw new ConflictException('Only the person it belongs to can do this, under My account');
     return n;
   }
-
-  /** The QR code to scan. The page asks again every few seconds, because WhatsApp changes the code. */
   @Allow('whatsapp', 'edit') @Post(':id/connect') @HttpCode(200)
-  async connect(@Me() me: Ctx, @Param('id', Id) id: string) {
-    const n = await this.db.tenant(me.companyId, async (tx) => {
-      if (!(await tx.company_settings.findFirstOrThrow()).evolution_notice_ack_at) throw new ConflictException({ message: 'Read the WhatsApp notice first', code: 'NOTICE' });
-      return this.load(tx, id);
-    });
-    if (n.status === 'connected') return { status: 'connected', qr: null };
-    if (['banned', 'restricted'].includes(n.status)) throw new ConflictException('WhatsApp has restricted this number. Check it on the phone, then press “I have checked it”.');
-    let r: any;
-    try { r = await this.gateway.call('qr', { instance: n.instance_name }); } catch (e) {
-      if (!(e instanceof GatewayError) || !e.notFound) return failed(e);
-      r = await this.gateway.call('create', { instance: n.instance_name }).catch(failed);
-    }
-    const open = (r?.instance?.state ?? r?.instance?.status) === 'open';
-    const qr = r?.base64 ?? r?.qrcode?.base64 ?? null;
-    await this.db.tenant(me.companyId, async (tx) => {
-      if (open) await tx.whatsapp_numbers.update({ where: { id }, data: { status: 'connected', last_error: null, connected_at: new Date(), last_seen_at: new Date() } });
-      else if (n.status === 'disconnected') await tx.whatsapp_numbers.updateMany({ where: { id, status: 'disconnected' }, data: { status: 'connecting', last_error: null } });
-      if (n.status === 'disconnected') await audit(tx, me, 'connect', 'whatsapp', id, `Asked for a QR code for ${n.phone}`);
-    });
-    return { status: open ? 'connected' : 'connecting', qr: !open && typeof qr === 'string' && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(qr) ? qr : null };
-  }
+  connect(@Me() me: Ctx, @Param('id', Id) id: string) { return this.numbers.connect(me, (tx) => this.ours(tx, id)); }
   @Allow('whatsapp', 'edit') @Post(':id/disconnect') @HttpCode(200)
-  async disconnect(@Me() me: Ctx, @Param('id', Id) id: string) {
-    const n = await this.db.tenant(me.companyId, (tx) => this.load(tx, id));
-    await this.gateway.call('logout', { instance: n.instance_name }).catch((e) => { if (!(e instanceof GatewayError) || e.sent === null || e.retry) { if (!(e as GatewayError).notFound) failed(e); } });
-    await this.db.tenant(me.companyId, async (tx) => {
-      await tx.whatsapp_numbers.update({ where: { id }, data: { status: 'disconnected', last_error: null } });
-      await tx.number_events.create({ data: { company_id: me.companyId, number_id: id, kind: 'disconnected', detail: 'By hand', created_by: me.userId } });
-      await audit(tx, me, 'disconnect', 'whatsapp', id, `Disconnected ${n.phone}`);
-    });
-    return { ok: true };
-  }
-  /** After a warning from WhatsApp, a person looks at the phone and says so. Nothing starts again by itself. */
+  disconnect(@Me() me: Ctx, @Param('id', Id) id: string) { return this.numbers.disconnect(me, (tx) => findNumber(tx, id)); }
   @Allow('whatsapp', 'edit') @Post(':id/checked') @HttpCode(200)
-  checked(@Me() me: Ctx, @Param('id', Id) id: string) {
-    return this.db.tenant(me.companyId, async (tx) => {
-      const n = await this.load(tx, id);
-      if (!['banned', 'restricted'].includes(n.status)) throw new ConflictException('This number is not restricted');
-      await tx.whatsapp_numbers.update({ where: { id }, data: { status: 'disconnected', last_error: null } });
-      await audit(tx, me, 'update', 'whatsapp', id, `Checked ${n.phone} after WhatsApp restricted it`);
-      return { ok: true };
-    });
-  }
+  checked(@Me() me: Ctx, @Param('id', Id) id: string) { return this.numbers.checked(me, (tx) => findNumber(tx, id)); }
   @Allow('whatsapp', 'edit') @Post(':id/restricted') @HttpCode(200)
   restricted(@Me() me: Ctx, @Param('id', Id) id: string) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const n = await this.load(tx, id);
+      const n = await findNumber(tx, id);
       await tx.whatsapp_numbers.update({ where: { id }, data: { status: 'restricted', last_error: 'Marked as restricted by staff' } });
-      await pause(tx, me.companyId, `${n.label ?? n.phone} got a warning from WhatsApp`);
+      if (!n.user_id) await pause(tx, me.companyId, `${n.label ?? n.phone} got a warning from WhatsApp`);
       await audit(tx, me, 'update', 'whatsapp', id, `Marked ${n.phone} as restricted`);
       return { ok: true };
     });
   }
   @Allow('whatsapp', 'delete') @Delete(':id')
-  async remove(@Me() me: Ctx, @Param('id', Id) id: string) {
-    const n = await this.db.tenant(me.companyId, (tx) => this.load(tx, id));
-    if (n.status === 'connected') throw new ConflictException('Disconnect this number first');
-    await this.gateway.call('delete', { instance: n.instance_name }).catch(() => undefined); // it may never have been connected
+  remove(@Me() me: Ctx, @Param('id', Id) id: string) { return this.numbers.remove(me, (tx) => findNumber(tx, id)); }
+  /** Whether salespeople may connect their own numbers. Switched off, those numbers stop at once: nothing comes in and nothing goes out. */
+  @Allow('whatsapp', 'edit') @Put('own-numbers')
+  own(@Me() me: Ctx, @Body(new Zod(z.strictObject({ on: z.boolean() }))) b: { on: boolean }) {
     return this.db.tenant(me.companyId, async (tx) => {
-      await tx.number_assignments.deleteMany({ where: { number_id: id } });
-      await tx.whatsapp_numbers.updateMany({ where: { backup_number_id: id }, data: { backup_number_id: null } });
-      await tx.whatsapp_numbers.update({ where: { id }, data: { deleted_at: new Date(), status: 'disconnected' } });
-      await audit(tx, me, 'delete', 'whatsapp', id, `Removed WhatsApp number ${n.phone}`);
+      await tx.company_settings.updateMany({ data: { own_whatsapp_numbers: b.on } });
+      await audit(tx, me, 'update', 'whatsapp', null, b.on ? 'Allowed own WhatsApp numbers' : 'Stopped own WhatsApp numbers');
       return { ok: true };
     });
   }
@@ -159,7 +116,7 @@ export class WhatsAppController {
   @Allow('whatsapp', 'edit') @Post('resume') @HttpCode(200)
   resume(@Me() me: Ctx) {
     return this.db.tenant(me.companyId, async (tx) => {
-      if (await tx.whatsapp_numbers.count({ where: { deleted_at: null, status: { in: ['restricted', 'banned'] } } })) throw new ConflictException('Check the restricted number first');
+      if (await tx.whatsapp_numbers.count({ where: { deleted_at: null, user_id: null, status: { in: BAD } } })) throw new ConflictException('Check the restricted number first');
       await tx.sending_rules.updateMany({ data: { automation_paused_at: null, pause_reason: null } });
       await tx.message_queue.updateMany({ where: { status: 'queued' }, data: { send_after: new Date() } });
       await audit(tx, me, 'update', 'sending_rules', null, 'Started automatic messages again');

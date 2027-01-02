@@ -1,15 +1,18 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { api } from '@/lib/api';
 import { useMe } from '../me';
 import { Badge, Button, Checkbox, Confirm, Dialog, Empty, ErrorNote, Field, Input, Loading, Menu, PageHeader, Pager, Section, Select, Spinner, Table, Tabs, Td, Textarea, useAction, useDebounced, useLoad, words } from '../ui';
 import { Agreed } from './log';
+import { PeoplesNumbers } from './own-number';
 
 interface Num { id: string; phone: string; label: string | null; status: string; last_error: string | null; daily_limit: number; backup_number_id: string | null; jobs: string[]; sent_today: number; last_seen_at: string | null; events: { id: string; kind: string; detail: string | null; created_at: string }[] }
 interface Rules { start_hour: number; end_hour: number; max_quotation_followups: number; max_reminders_per_week: number; email_backup: boolean; automation_paused_at: string | null; pause_reason: string | null }
-interface Data { ready: boolean; notice_ack_at: string | null; limit: number; numbers: Num[]; rules: Rules }
-const JOBS: [string, string][] = [['sales', 'Quotations and orders'], ['accounts', 'Invoices, receipts and reminders'], ['purchase', 'Purchase orders to suppliers'], ['van', 'Van sales']];
+export interface Data { ready: boolean; notice_ack_at: string | null; limit: number; used: number; own_numbers: boolean; numbers: Num[]; people: { id: string; user_id: string; name: string; works_here: boolean; phone: string; status: string; last_error: string | null; sent_today: number }[]; rules: Rules }
+export const JOBS: [string, string][] = [['sales', 'Quotations and orders'], ['accounts', 'Invoices, receipts and reminders'], ['purchase', 'Purchase orders to suppliers'], ['van', 'Van sales']];
 const STATE: Record<string, [string, 'green' | 'gray' | 'red' | 'amber']> = { connected: ['Connected', 'green'], connecting: ['Waiting for the scan', 'amber'], disconnected: ['Not connected', 'gray'], restricted: ['Restricted by WhatsApp', 'red'], banned: ['Blocked by WhatsApp', 'red'] };
+
+export function State({ value }: { value: string }) { const [name, tone] = STATE[value] ?? [words(value), 'gray']; return <Badge tone={tone}>{name}</Badge>; }
 
 export function WhatsAppPage() {
   const { t, can } = useMe();
@@ -19,11 +22,11 @@ export function WhatsAppPage() {
   const edit = can('whatsapp:edit');
   const { run, busy, error: failed } = useAction();
   return <>
-    <PageHeader title={t('WhatsApp')}>{tab === 'numbers' && can('whatsapp:create') && data && <Button variant="primary" disabled={data.numbers.length >= data.limit} onClick={() => setForm('new')}>Add number</Button>}</PageHeader>
+    <PageHeader title={t('WhatsApp')}>{tab === 'numbers' && can('whatsapp:create') && data && <Button variant="primary" disabled={data.used >= data.limit} onClick={() => setForm('new')}>Add number</Button>}</PageHeader>
     <Tabs value={tab} onChange={setTab} tabs={[['numbers', 'Numbers'], ['rules', 'Sending rules'], ['texts', 'Texts'], ['people', 'Who agreed']]} />
     {failed && <div className="p-5 pb-0"><ErrorNote error={failed} /></div>}
     {data?.rules.automation_paused_at && <div className="mx-5 mt-5 flex flex-wrap items-center gap-3 rounded-md bg-red-50 px-4 py-3 text-red-800"><p className="me-auto"><b>Automatic messages are paused.</b> {data.rules.pause_reason}. Replies in the Inbox still work.</p>{edit && <Button busy={busy} onClick={() => run(async () => { await api('POST', '/whatsapp/resume'); await reload(); })}>Start again</Button>}</div>}
-    {!data ? <Loading error={error} /> : tab === 'numbers' ? <Numbers d={data} reload={reload} onEdit={setForm} />
+    {!data ? <Loading error={error} /> : tab === 'numbers' ? <><Numbers d={data} reload={reload} onEdit={setForm} /><PeoplesNumbers d={data} reload={reload} /></>
       : tab === 'rules' ? <SendingRules d={data} reload={reload} /> : tab === 'texts' ? <Texts /> : <People />}
     {form && data && <NumberForm n={form === 'new' ? null : form} all={data.numbers} onClose={() => setForm(null)} onDone={reload} />}
   </>;
@@ -38,9 +41,9 @@ function Numbers({ d, reload, onEdit }: { d: Data; reload: () => Promise<void>; 
   if (!d.numbers.length) return <Empty title="No WhatsApp number yet">Add the number your customers know, then scan a QR code with that phone. Quotations and invoices go out from it, and answers come into the Inbox.</Empty>;
   return <>
     {!d.ready && <p className="mx-5 mt-5 rounded-md bg-amber-50 px-4 py-3 text-amber-900">The connection to n8n is not set up on this server yet, so nothing can be sent. Messages wait in the queue until it is.</p>}
-    <ul className="divide-y divide-line border-b border-line">{d.numbers.map((n) => { const [name, tone] = STATE[n.status] ?? [words(n.status), 'gray']; const bad = ['restricted', 'banned'].includes(n.status); return (
+    <ul className="divide-y divide-line border-b border-line">{d.numbers.map((n) => { const bad = ['restricted', 'banned'].includes(n.status); return (
       <li key={n.id} className="flex flex-wrap items-start gap-x-6 gap-y-3 px-5 py-5">
-        <div className="min-w-56 flex-1"><p className="text-base font-semibold">{n.label ?? n.phone} <Badge tone={tone}>{name}</Badge></p>{n.label && <p dir="ltr" className="text-muted rtl:text-right">{n.phone}</p>}
+        <div className="min-w-56 flex-1"><p className="text-base font-semibold">{n.label ?? n.phone} <State value={n.status} /></p>{n.label && <p dir="ltr" className="text-muted rtl:text-right">{n.phone}</p>}
           <p className="mt-1 text-muted">{n.jobs.length ? n.jobs.map((j) => JOBS.find(([k]) => k === j)?.[1]).join(', ') : 'Not used for automatic messages'}</p>
           <p className="text-muted">{n.sent_today} sent in the last 24 hours, at most {n.daily_limit} new people a day{n.backup_number_id && `. Backup: ${d.numbers.find((x) => x.id === n.backup_number_id)?.label ?? 'another number'}`}</p>
           {n.last_error && <p className="mt-1 text-red-700">{n.last_error}</p>}
@@ -50,18 +53,20 @@ function Numbers({ d, reload, onEdit }: { d: Data; reload: () => Promise<void>; 
           <Menu label="More"><button onClick={() => onEdit(n)}>{t('Edit')}</button>{n.status === 'connected' && <button onClick={() => setAsk({ n, what: 'disconnect' })}>Disconnect</button>}{!bad && <button onClick={() => setAsk({ n, what: 'restricted' })}>WhatsApp sent a warning</button>}{can('whatsapp:delete') && n.status !== 'connected' && <button className="text-red-700" onClick={() => setAsk({ n, what: 'delete' })}>{t('Delete')}</button>}</Menu></div>}
       </li>); })}</ul>
     {notice && <Notice onClose={() => setNotice(null)} onAgree={async () => { await api('POST', '/whatsapp/notice'); await reload(); setScan(notice); }} />}
-    {scan && <Scan n={scan} onClose={() => { setScan(null); void reload(); }} />}
+    {scan && <Scan n={scan} path={`/whatsapp/${scan.id}`} look={async () => (await api<Data>('GET', '/whatsapp')).numbers.find((x) => x.id === scan.id)} onClose={() => { setScan(null); void reload(); }} />}
     {ask && <Confirm t={t} danger={ask.what !== 'checked'} title={{ disconnect: `Disconnect ${ask.n.label ?? ask.n.phone}?`, delete: `Delete ${ask.n.label ?? ask.n.phone}?`, restricted: 'Did WhatsApp send a warning?', checked: 'Is the number in order again?' }[ask.what]} action={{ disconnect: 'Disconnect', delete: t('Delete'), restricted: 'Stop automatic messages', checked: 'Yes, it is' }[ask.what]} onClose={() => setAsk(null)} onConfirm={async () => { await (ask.what === 'delete' ? api('DELETE', `/whatsapp/${ask.n.id}`) : api('POST', `/whatsapp/${ask.n.id}/${ask.what}`)); await reload(); }}>
       {{ disconnect: 'Messages wait until it is connected again.', delete: 'Its chats and messages stay in the Inbox and the Message Log.', restricted: 'All automatic messages stop, from every number, until you say that the number is in order.', checked: 'Open WhatsApp on the phone first and look for a warning. Then connect the number again and start the automatic messages.' }[ask.what]}</Confirm>}
   </>;
 }
-function Notice({ onClose, onAgree }: { onClose: () => void; onAgree: () => Promise<void> }) {
+export function Notice({ onClose, onAgree }: { onClose: () => void; onAgree: () => Promise<void> }) {
   const { t } = useMe();
   const { run, busy, error } = useAction();
   return <Dialog title="Before you connect a number" onClose={onClose}><div className="space-y-3"><p>The connection uses Evolution API, which works like WhatsApp Web on a computer. It is not an official WhatsApp service.</p><ul className="list-disc space-y-1.5 ps-5"><li>WhatsApp can restrict or block a number that sends unwanted messages.</li><li>That is why messages go only to people who wrote to you or agreed, within your hours, and slowly.</li><li>Use a business number, not somebody’s private one, and keep the phone switched on and online.</li></ul><ErrorNote error={error} /><div className="flex justify-end gap-2 pt-2"><Button onClick={onClose}>{t('Cancel')}</Button><Button variant="primary" busy={busy} onClick={() => run(async () => { await onAgree(); onClose(); })}>I understand</Button></div></div></Dialog>;
 }
 /** WhatsApp changes the code about every 20 seconds, so a new one is asked for while the window is open. */
-function Scan({ n, onClose }: { n: Num; onClose: () => void }) {
+export function Scan({ n, path, look, onClose }: { n: { phone: string; label: string | null }; path: string; look: () => Promise<{ status: string; last_error: string | null } | null | undefined>; onClose: () => void }) {
+  const see = useRef(look);
+  useEffect(() => { see.current = look; });
   const [s, set] = useState<{ status: string; qr: string | null } | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [late, setLate] = useState(false);
@@ -71,14 +76,14 @@ function Scan({ n, onClose }: { n: Num; onClose: () => void }) {
     let gone = false; let timer: ReturnType<typeof setTimeout>; const until = Date.now() + 3 * 60_000; let last = 0;
     const ask = async () => {
       try {
-        if (Date.now() - last > 18_000) { last = Date.now(); const r = await api<{ status: string; qr: string | null }>('POST', `/whatsapp/${n.id}/connect`); if (!gone) { set(r); setError(null); } }
-        else { const d = await api<Data>('GET', '/whatsapp'); const now = d.numbers.find((x) => x.id === n.id); if (!gone && now?.status === 'connected') set({ status: 'connected', qr: null }); else if (!gone && now?.last_error) setError(new Error(now.last_error)); }
+        if (Date.now() - last > 18_000) { last = Date.now(); const r = await api<{ status: string; qr: string | null }>('POST', `${path}/connect`); if (!gone) { set(r); setError(null); } }
+        else { const now = await see.current(); if (!gone && now?.status === 'connected') set({ status: 'connected', qr: null }); else if (!gone && now?.last_error) setError(new Error(now.last_error)); }
       } catch (e) { if (!gone) setError(e as Error); }
       if (!gone) { if (Date.now() > until) setLate(true); else timer = setTimeout(ask, 3_000); }
     };
     void ask();
     return () => { gone = true; clearTimeout(timer); };
-  }, [n.id, done, late]);
+  }, [path, done, late]);
   return <Dialog title={`Connect ${n.label ?? n.phone}`} onClose={onClose}>
     {done ? <div className="py-8 text-center"><p className="text-lg font-semibold text-emerald-700">Connected</p><p className="mt-1 text-muted">Messages can go out now.</p><Button variant="primary" className="mt-5" onClick={onClose}>Done</Button></div> : <div className="flex flex-wrap items-center justify-center gap-6">
       <div className="grid size-64 place-items-center rounded-lg border border-line bg-white p-2">{late ? <Button onClick={() => { setLate(false); set(null); }}>Show a new code</Button> : s?.qr ? <img src={s.qr} alt="QR code to scan with WhatsApp" className="size-full object-contain" /> : <Spinner />}</div>

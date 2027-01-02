@@ -15,6 +15,7 @@ import { drawPdf } from '../sales/pdf.js';
 import { Gateway, GatewayError } from './gateway.js';
 import { companyMail } from './mail.js';
 import { notify } from './notify.js';
+import { BAD, inUse } from './numbers.js';
 import { rule } from './rules.js';
 import { date, fill, money, phoneDigits, PURPOSES, template, type Purpose } from './text.js';
 
@@ -24,9 +25,11 @@ export const MODULE_OF: Record<SendDoc, string> = { quotation: 'quotations', sal
 /** The page a sent document opens on. A statement opens with its customer. */
 export const PAGE_OF: Record<SendDoc, string> = { ...MODULE_OF, statement: 'customers' };
 type Queued = Prisma.message_queueGetPayload<object>;
-type Verdict = { go: { id: string; instance_name: string } | null } | { wait: Date; reason: string } | { stop: 'blocked' | 'cancelled' | 'failed'; reason: string } | { email: string };
+type Verdict = { go: { id: string; instance_name: string; user_id: string | null } | null } | { wait: Date; reason: string } | { stop: 'blocked' | 'cancelled' | 'failed'; reason: string } | { email: string };
 const HOUR = 3_600_000;
 const REMINDERS = ['payment_reminder', 'payment_due_soon'];
+/** Sent by itself in the name of the salesperson. */
+const SALES: string[] = ['quotation', 'quotation_followup', 'sales_order'];
 const RETRY = [1, 5, 15, 60, 180]; // minutes
 
 export interface Party { kind: 'customer' | 'supplier'; id: string; name: string; phone: string | null; email: string | null; language: string }
@@ -132,11 +135,15 @@ export async function channel(tx: Tx, companyId: string, kind: 'whatsapp' | 'ema
   const name = kind === 'whatsapp' ? 'WhatsApp' : 'Email';
   return tx.channels.upsert({ where: { company_id_name: { company_id: companyId, name } }, update: {}, create: { company_id: companyId, kind, name } });
 }
-export async function conversation(tx: Tx, companyId: string, kind: 'whatsapp' | 'email', address: string, d: { number_id?: string | null; customer_id?: string | null; supplier_id?: string | null; contact_name?: string | null }) {
+/** One chat for each person who writes, and one more for each salesperson they write to on that person's own number (`owner`). */
+export async function conversation(tx: Tx, companyId: string, kind: 'whatsapp' | 'email', address: string, owner: string | null, d: { number_id?: string | null; customer_id?: string | null; supplier_id?: string | null; contact_name?: string | null }) {
   const c = await channel(tx, companyId, kind);
-  const key = { company_id: companyId, channel_id: c.id, contact_address: address };
-  const known = await tx.conversations.findUnique({ where: { company_id_channel_id_contact_address: key } });
-  if (!known) return tx.conversations.upsert({ where: { company_id_channel_id_contact_address: key }, update: {}, create: { ...key, ...d } });
+  const key = { channel_id: c.id, contact_address: address, owner_id: owner };
+  const known = await tx.conversations.findFirst({ where: key });
+  if (!known) {
+    await tx.conversations.createMany({ data: [{ company_id: companyId, ...key, ...d, assigned_to: owner }], skipDuplicates: true });
+    return tx.conversations.findFirstOrThrow({ where: key });
+  }
   // A link that staff made by hand stays.
   const linked = known.customer_id || known.supplier_id;
   return tx.conversations.update({ where: { id: known.id }, data: { number_id: d.number_id ?? undefined, contact_name: known.contact_name ?? d.contact_name, ...(!linked && { customer_id: d.customer_id, supplier_id: d.supplier_id }) } });
@@ -181,7 +188,9 @@ export class Messages {
     if (!own && (await tx.opt_outs.count({ where: { address: m.recipient, deleted_at: null } }))) return { stop: 'blocked', reason: 'This person asked not to get messages' };
     if (!own && !(await tx.contact_consents.count({ where: { address: m.recipient, withdrawn_at: null, deleted_at: null } }))) return mail('This person has not written to you or agreed to WhatsApp messages yet');
 
-    const chat = await tx.conversations.findFirst({ where: { contact_address: m.recipient, channels: { kind: 'whatsapp' } } });
+    const numbers = await tx.whatsapp_numbers.findMany({ where: { deleted_at: null }, include: { number_assignments: true } });
+    const from = own ? { owner: null, chat: null } : await this.sender(tx, m, manual, numbers);
+    const { chat } = from;
     const waiting = !!chat?.last_inbound_at && now.getTime() - chat.last_inbound_at.getTime() < 24 * HOUR;
     const reminder = REMINDERS.includes(m.purpose) || m.purpose === 'quotation_followup';
     if (!manual && !own && !(waiting && !reminder)) {
@@ -190,12 +199,12 @@ export class Messages {
     }
     if (REMINDERS.includes(m.purpose) && (await tx.message_queue.count({ where: { customer_id: m.customer_id, purpose: { in: REMINDERS }, sent_at: { gt: addDays(now, -7) } } })) >= r.max_reminders_per_week) return { stop: 'cancelled', reason: 'This customer already got the reminders allowed in a week' };
 
-    const numbers = await tx.whatsapp_numbers.findMany({ where: { deleted_at: null }, include: { number_assignments: true } });
-    if (!numbers.length) return mail('No WhatsApp number is set up');
+    const usable = numbers.filter((n) => n.user_id === from.owner);
+    if (!usable.length) return from.owner ? { stop: 'blocked', reason: 'The number this chat came in on is no longer connected to the company' } : mail('No WhatsApp number is set up');
     // A restricted number is never replaced by another one: that would put the others at risk as well.
-    if (numbers.some((n) => ['restricted', 'banned'].includes(n.status)) && !manual) return mail('WhatsApp has restricted a number, so automatic messages have stopped');
-    const first = numbers.find((n) => n.id === chat?.number_id) ?? numbers.find((n) => n.number_assignments.some((a) => a.job === purpose.job)) ?? numbers.find((n) => n.status === 'connected') ?? numbers[0]!;
-    const backup = numbers.find((n) => n.id === first.backup_number_id);
+    if (usable.some((n) => BAD.includes(n.status)) && !manual) return mail('WhatsApp has restricted a number, so automatic messages have stopped');
+    const first = usable.find((n) => n.id === chat?.number_id) ?? usable.find((n) => n.number_assignments.some((a) => a.job === purpose.job)) ?? usable.find((n) => n.status === 'connected') ?? usable[0]!;
+    const backup = usable.find((n) => n.id === first.backup_number_id);
     const day = new Date(now.getTime() - (now.getTime() % (24 * HOUR)));
     const full = async (id: string, limit: number) => !manual && !waiting && !own && (await tx.message_queue.findMany({ where: { number_id: id, sent_at: { gte: day }, purpose: { notIn: ['reply', 'owner_report'] } }, distinct: ['recipient'], select: { recipient: true } })).filter((x) => x.recipient !== m.recipient).length >= limit;
     let busy = false;
@@ -210,6 +219,25 @@ export class Messages {
     if (busy) return { wait: new Date(day.getTime() + 24 * HOUR), reason: 'The number has reached its limit for today' };
     if (now.getTime() - m.created_at.getTime() > 4 * HOUR) { const v = await mail(''); if ('email' in v) return v; }
     return { wait: new Date(now.getTime() + 5 * 60_000), reason: `${first.label ?? first.phone} is not connected` };
+  }
+
+  /**
+   * Whose number a message leaves from: null for the company's. An answer leaves from the number that the chat came in on. What a person
+   * sends by hand leaves from their own number, if they connected one. What the system sends about a sale goes where the customer last
+   * wrote, or from the salesperson's number. Everything else, such as invoices and reminders, comes from the company.
+   */
+  private async sender(tx: Tx, m: Queued, manual: boolean, numbers: { user_id: string | null; status: string }[]) {
+    const chats = await tx.conversations.findMany({ where: { contact_address: m.recipient, is_private: false, channels: { kind: 'whatsapp' } }, orderBy: { last_inbound_at: { sort: 'desc', nulls: 'last' } } });
+    const of = (owner: string | null) => ({ owner, chat: chats.find((c) => c.owner_id === owner) ?? null });
+    const ready = async (id: string | null | undefined): Promise<boolean> => { const n = id && numbers.find((x) => x.user_id === id); return !!n && (n.status === 'connected' || (!manual && BAD.includes(n.status))) && (await inUse(tx, n)); };
+    const at = m.conversation_id ? chats.find((c) => c.id === m.conversation_id) : undefined;
+    if (at) return !at.owner_id || (await inUse(tx, { user_id: at.owner_id })) ? of(at.owner_id) : { owner: at.owner_id, chat: null };
+    if (manual) return of((await ready(m.created_by)) ? m.created_by : null);
+    if (!SALES.includes(m.purpose) || !m.document_id) return of(null);
+    const seller = (await facts(tx, m.document_type as SendDoc, m.document_id))?.owner ?? null;
+    if (!(await ready(seller))) return of(null);
+    const last = chats.find((c) => c.last_inbound_at && (!c.owner_id || c.owner_id === seller));
+    return of(last ? last.owner_id : seller);
   }
 
   /** Sends what is due, one after another. Returns how many were handled. */
@@ -248,7 +276,7 @@ export class Messages {
         ? await this.gateway.call('send_email', { from_name: company.name, reply_to: companyMail(companyId) ?? company.email, to: m.recipient, subject: m.subject ?? company.name, text: m.body, file })
         : file ? await this.gateway.call('send_file', { instance: number!.instance_name, number: m.recipient, text: m.body, file })
           : await this.gateway.call('send_text', { instance: number!.instance_name, number: m.recipient, text: m.body });
-      await this.db.tenant(companyId, (tx) => this.sent(tx, companyId, m, number?.id ?? null, reply?.key?.id ?? null, pdf?.name ?? null));
+      await this.db.tenant(companyId, (tx) => this.sent(tx, companyId, m, number, reply?.key?.id ?? null, pdf?.name ?? null));
     } catch (e) {
       const g = e instanceof GatewayError ? e : new GatewayError('Something went wrong on our side', null, false);
       await this.db.tenant(companyId, (tx) => this.notSent(tx, companyId, m, g));
@@ -263,11 +291,11 @@ export class Messages {
     return drawPdf(this.db, me, type, lang, (tx) => this.sales.full(tx, me, type, id));
   }
 
-  private async sent(tx: Tx, companyId: string, m: Queued, numberId: string | null, external: string | null, fileName: string | null) {
+  private async sent(tx: Tx, companyId: string, m: Queued, number: { id: string; user_id: string | null } | null, external: string | null, fileName: string | null) {
     const now = new Date();
     let chatId: string | null = null;
     if (m.purpose !== 'owner_report') {
-      const chat = await conversation(tx, companyId, m.via as 'whatsapp' | 'email', m.recipient, { number_id: numberId, customer_id: m.customer_id, supplier_id: m.supplier_id, contact_name: m.party_name });
+      const chat = await conversation(tx, companyId, m.via as 'whatsapp' | 'email', m.recipient, number?.user_id ?? null, { number_id: number?.id ?? null, customer_id: m.customer_id, supplier_id: m.supplier_id, contact_name: m.party_name });
       chatId = chat.id;
       const author = m.created_by ? await tx.users.findUnique({ where: { id: m.created_by }, select: { name: true } }) : null;
       const data = { queue_id: m.id, body: m.body, kind: fileName ? 'document' : 'text', file_name: fileName, mime_type: fileName ? 'application/pdf' : null, status: 'sent', author_name: author?.name ?? 'Automation', created_by: m.created_by };

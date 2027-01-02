@@ -4,7 +4,7 @@ import { Allow, Me, type Ctx } from '../auth/context.js';
 import { audit } from '../common/audit.js';
 import { columns, Id, optionalText, page, sorted, text, Zod } from '../common/http.js';
 import { nextNumber } from '../common/numbers.js';
-import { addDays, contains, day, inBranch, visible, visibleCustomers } from '../common/scope.js';
+import { addDays, contains, day, inBranch, visible, visibleChats, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma } from '../db.js';
 import { stockRows } from '../inventory/stock.controller.js';
 import { expiring } from '../fleet/vehicles.controller.js';
@@ -59,7 +59,8 @@ export class EnquiriesController {
       const { customers, users, enquiry_items, ...rest } = e;
       const links = await tx.document_links.findMany({ where: { from_type: 'enquiry', from_id: id, to_type: 'quotation' } });
       const quotations = me.permissions.has('quotations:view') ? await tx.quotations.findMany({ where: { id: { in: links.map((l) => l.to_id) }, AND: visible(me) as Prisma.quotationsWhereInput[] }, select: { id: true, number: true, status: true } }) : [];
-      return { ...rest, customer: customers, assignee: users?.name ?? null, items: enquiry_items.map(({ items, units, ...i }) => ({ ...i, item: items, unit: units?.symbol ?? null })), quotations };
+      const chat = me.permissions.has('inbox:view') ? await tx.conversations.findFirst({ where: { AND: [{ enquiry_id: id }, visibleChats(me)] }, select: { id: true } }) : null;
+      return { ...rest, customer: customers, assignee: users?.name ?? null, chat_id: chat?.id ?? null, items: enquiry_items.map(({ items, units, ...i }) => ({ ...i, item: items, unit: units?.symbol ?? null })), quotations };
     });
   }
   @Allow('enquiries', 'create') @Post()

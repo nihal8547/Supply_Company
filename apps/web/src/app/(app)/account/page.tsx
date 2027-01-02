@@ -1,6 +1,7 @@
 'use client';
 import { useState } from 'react';
 import { useMe } from '@/components/me';
+import { MyWhatsApp } from '@/components/messaging/own-number';
 import { PasswordForm } from '@/components/password-form';
 import { Badge, Button, ErrorNote, Field, Input, Loading, PageHeader, Section, Select, Table, Td, useAction, useLoad } from '@/components/ui';
 import { api } from '@/lib/api';
@@ -25,6 +26,7 @@ export default function Account() {
           <ErrorNote error={save.error} /><Button type="submit" variant="primary" busy={save.busy}>{t('Save')}</Button>
         </form>
       </Section>
+      <MyWhatsApp />
       <Section title={t('Password')} description="Changing it signs you out on every other device.">{changed && <p role="status" className="mb-3 text-emerald-800">Password changed.</p>}<PasswordForm onDone={() => { setChanged(true); void sessions.reload(); }} /></Section>
       <Section title="Sign-ins">
         <ErrorNote error={end.error} />

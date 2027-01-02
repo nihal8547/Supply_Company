@@ -8,15 +8,15 @@ import { Decide } from '../ai/agents';
 import { useList } from '../filters';
 import { useMe } from '../me';
 import { Picker } from '../picker';
-import { Button, cx, Dialog, Empty, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, Pager, Select, Status, Textarea, useAction, useEvery, useLoad } from '../ui';
+import { Button, Confirm, cx, Dialog, Empty, ErrorNote, Fact, Field, Input, linkButton, Loading, Menu, Pager, Select, Status, Textarea, useAction, useEvery, useLoad } from '../ui';
 import { address, Agreed } from './log';
 import { ClaimDialog, MessageStatus } from './send';
 
-interface Chat { id: string; name: string | null; contact_address: string; via: string; last_body: string | null; last_direction: string | null; last_message_at: string; unread_count: number; assignee: string | null }
+interface Chat { id: string; name: string | null; contact_address: string; via: string; last_body: string | null; last_direction: string | null; last_message_at: string; unread_count: number; assignee: string | null; /** Whose own number it came in on. */ number_of: string | null }
 interface Message { id: string; direction: 'in' | 'out'; kind: string; subject: string | null; body: string | null; status: string | null; file_name: string | null; mime_type: string | null; author_name: string | null; sent_at: string; claim: { id: string; status: string } | null; document: { module: string; id: string; number: string } | null }
 interface Doc { id: string; number: string; status: string; total: string; amount_paid?: string }
-interface Full extends Chat { customer_id: string | null; supplier_id: string | null; assigned_to: string | null; is_archived: boolean; customer: { id: string; name: string; phone: string | null } | null; supplier: { id: string; name: string } | null; stopped: boolean; agreed: boolean; balance: string | null; documents: Record<'quotations' | 'sales_orders' | 'invoices', Doc[]> | null; more: boolean; messages: Message[]; waiting: { id: string; body: string; status: string; reason: string | null; purpose: string; created_at: string }[]; suggestions: { id: string; name: string | null; title: string | null; details: string[] }[] }
-const SHOW: [string, string][] = [['', 'All chats'], ['unread', 'Unread'], ['mine', 'Mine'], ['unassigned', 'Nobody’s'], ['archived', 'Put away']];
+interface Full extends Chat { is_mine: boolean; enquiry: { id: string; number: string; status: string } | null; customer_id: string | null; supplier_id: string | null; assigned_to: string | null; is_archived: boolean; customer: { id: string; name: string; phone: string | null } | null; supplier: { id: string; name: string } | null; stopped: boolean; agreed: boolean; balance: string | null; documents: Record<'quotations' | 'sales_orders' | 'invoices', Doc[]> | null; more: boolean; messages: Message[]; waiting: { id: string; body: string; status: string; reason: string | null; purpose: string; created_at: string }[]; suggestions: { id: string; name: string | null; title: string | null; details: string[] }[] }
+const SHOW: [string, string][] = [['', 'All chats'], ['unread', 'Unread'], ['mine', 'Mine'], ['unassigned', 'Nobody’s'], ['company', 'Official number'], ['people', 'Salespeople’s numbers'], ['archived', 'Put away']];
 const nameOf = (c: { name: string | null; via: string; contact_address: string }) => c.name ?? address(c.via, c.contact_address);
 
 export function InboxPage() {
@@ -32,7 +32,7 @@ export function InboxPage() {
       <div className="flex h-15 shrink-0 items-center gap-2 border-b border-line px-4"><Menu bare label={<h1 className="text-[15px] font-semibold">{SHOW.find(([k]) => k === show)?.[1]}{!show && !!data?.unread && <span className="ms-2 rounded-full bg-brand px-2 py-0.5 text-xs text-white">{data.unread}</span>}</h1>}>{SHOW.map(([k, l]) => <button key={k} onClick={() => list.go({ show: k })}>{l}</button>)}</Menu></div>
       {!data ? <Loading error={error} /> : !data.rows.length ? <Empty title={list.q || show ? 'Nothing found' : 'No chats yet'}>{!list.q && !show && 'Messages that customers send to your WhatsApp number or by email come in here.'}</Empty> : <ul className="flex-1 divide-y divide-line overflow-y-auto">{data.rows.map((c) => <li key={c.id}><Link href={`/inbox/${c.id}${list.kept}`} aria-current={c.id === open || undefined} className={cx('block px-4 py-3', c.id === open ? 'bg-line/60' : 'hover:bg-side')}>
         <span className="flex justify-between gap-3"><span dir="auto" className={cx('truncate', c.unread_count ? 'font-semibold' : 'font-medium')}>{nameOf(c)}</span><span className={cx('shrink-0 text-xs', c.unread_count ? 'text-brand' : 'text-muted')}>{when(c.last_message_at)}</span></span>
-        <span className="mt-0.5 flex items-center justify-between gap-3 text-[13px] text-muted"><span dir="auto" className="truncate">{c.last_direction === 'out' && 'You: '}{c.last_body}</span>{!!c.unread_count && <span className="shrink-0 rounded-full bg-brand px-1.5 text-xs font-medium text-white"><span className="sr-only">Unread: </span>{c.unread_count}</span>}</span></Link></li>)}</ul>}
+        <span className="mt-0.5 flex items-center justify-between gap-3 text-[13px] text-muted"><span dir="auto" className="truncate">{c.last_direction === 'out' && 'You: '}{c.last_body}</span>{!!c.unread_count && <span className="shrink-0 rounded-full bg-brand px-1.5 text-xs font-medium text-white"><span className="sr-only">Unread: </span>{c.unread_count}</span>}</span>{c.number_of && <span dir="auto" className="mt-0.5 block truncate text-xs text-muted">{c.number_of}</span>}</Link></li>)}</ul>}
       {data && <Pager t={t} page={list.page} size={25} total={data.total} onPage={(n) => list.go({ page: n > 1 ? String(n) : '' })} />}
     </aside>
     <div className={cx('min-w-0 flex-1', !open && 'max-lg:hidden')}>{open ? <ChatView key={open} id={open} back={`/inbox${list.kept}`} changed={reload} /> : <Empty title="Choose a chat" />}</div>
@@ -40,12 +40,12 @@ export function InboxPage() {
 }
 
 function ChatView({ id, back, changed }: { id: string; back: string; changed: () => Promise<void> }) {
-  const { can, date, clock } = useMe();
+  const { t, can, date, clock } = useMe();
   const router = useRouter();
   const { data: c, error, reload } = useLoad<Full>(`/inbox/${id}`);
   const [older, setOlder] = useState<{ list: Message[]; more: boolean } | null>(null);
   const [info, setInfo] = useState(false);
-  const [ask, setAsk] = useState<'enquiry' | 'agreed' | { claim: Message } | null>(null);
+  const [ask, setAsk] = useState<'enquiry' | 'agreed' | 'private' | { claim: Message } | null>(null);
   const { run, busy, error: failed } = useAction();
   const box = useRef<HTMLDivElement>(null);
   const read = useCallback(async () => { await api('POST', `/inbox/${id}/read`).catch(() => {}); dispatchEvent(new Event('notices')); await changed(); }, [id, changed]);
@@ -73,8 +73,8 @@ function ChatView({ id, back, changed }: { id: string; back: string; changed: ()
   return <div className="flex h-full">
     <section aria-label={`Chat with ${nameOf(c)}`} className="flex min-w-0 flex-1 flex-col">
       <header className="flex min-h-15 shrink-0 items-center gap-2 border-b border-line px-4 py-2"><Link href={back} aria-label="Back to the chats" className="p-1.5 text-muted lg:hidden"><ArrowLeft size={18} className="rtl:rotate-180" /></Link>
-        <div className="me-auto min-w-0"><h2 dir="auto" className="truncate text-base font-semibold">{nameOf(c)}</h2><p className="truncate text-xs text-muted"><span dir="ltr">{address(c.via, c.contact_address)}</span>{c.assignee && ` · ${c.assignee}`}</p></div>
-        {send && <Menu label="More"><button onClick={() => void change({ is_archived: !c.is_archived })}>{c.is_archived ? 'Bring back' : 'Put away'}</button><button onClick={() => void run(async () => { await api('PATCH', `/inbox/${id}`, { read: false }); await changed(); router.push(back); })}>Mark as unread</button>{can('enquiries:create') && <button onClick={() => setAsk('enquiry')}>Make an enquiry</button>}</Menu>}
+        <div className="me-auto min-w-0"><h2 dir="auto" className="truncate text-base font-semibold">{nameOf(c)}</h2><p className="truncate text-xs text-muted"><span dir="ltr">{address(c.via, c.contact_address)}</span>{c.assignee && ` · ${c.assignee}`}</p>{c.number_of && !c.is_mine && <p className="truncate text-xs text-muted">{`${c.number_of}’s number`}</p>}</div>
+        {send && <Menu label="More"><button onClick={() => void change({ is_archived: !c.is_archived })}>{c.is_archived ? 'Bring back' : 'Put away'}</button><button onClick={() => void run(async () => { await api('PATCH', `/inbox/${id}`, { read: false }); await changed(); router.push(back); })}>Mark as unread</button>{can('enquiries:create') && <button onClick={() => setAsk('enquiry')}>Make an enquiry</button>}{c.is_mine && !c.customer_id && !c.supplier_id && <button className="text-red-700" onClick={() => setAsk('private')}>Private chat</button>}</Menu>}
         <Button aria-label="About this person" className="px-2 xl:hidden" onClick={() => setInfo(true)}><Info size={17} /></Button></header>
       <div ref={box} onScroll={(e) => { const x = e.currentTarget; low.current = x.scrollHeight - x.scrollTop - x.clientHeight < 80; }} className="flex-1 overflow-y-auto bg-side/60"><div className="space-y-2 px-4 py-4">
         {(older ? older.more : c.more) && <div className="text-center"><Button busy={busy} onClick={earlier}>Show earlier messages</Button></div>}
@@ -89,6 +89,7 @@ function ChatView({ id, back, changed }: { id: string; back: string; changed: ()
     <aside aria-label="About this person" className="hidden w-72 shrink-0 overflow-y-auto border-s border-line xl:block"><About c={c} change={change} /></aside>
     {info && <Dialog title={nameOf(c)} onClose={() => setInfo(false)}><div className="-m-5"><About c={c} change={change} /></div></Dialog>}
     {ask === 'enquiry' && <Enquiry id={id} text={[...all].reverse().find((m) => m.direction === 'in' && m.body)?.body ?? ''} onClose={() => setAsk(null)} />}
+    {ask === 'private' && <Confirm t={t} danger title="Is this chat private?" action="Delete it here" onClose={() => setAsk(null)} onConfirm={async () => { await api('POST', `/my-whatsapp/private/${id}`); await changed(); router.push(back); }}>Its messages are deleted from here for everyone, and nothing more comes in from this person. On your phone everything stays.</Confirm>}
     {ask === 'agreed' && <Agreed name={nameOf(c)} onClose={() => setAsk(null)} onSave={async (evidence) => { await api('POST', '/whatsapp/people/agreed', { phone: `+${c.contact_address}`, evidence }); await refresh(); }} />}
     {typeof ask === 'object' && ask && c.customer && <ClaimDialog customer={c.customer.id} message={ask.claim.id} onClose={() => setAsk(null)} onDone={refresh} />}
   </div>;
@@ -134,6 +135,7 @@ function About({ c, change }: { c: Full; change: (b: object) => Promise<void> })
     {send && people.data && <Field label="Looked after by">{(p) => <Select {...p} value={c.assigned_to ?? ''} onChange={(e) => void change({ assigned_to: e.target.value || null })}><option value="">Nobody yet</option>{c.assigned_to && !people.data!.some((x) => x.id === c.assigned_to) && <option value={c.assigned_to}>{c.assignee}</option>}{people.data!.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select>}</Field>}
     {party ? <div><p className="text-xs text-muted">{c.customer ? 'Customer' : 'Supplier'}</p><div className="flex items-start gap-1"><Link className="me-auto font-medium text-brand hover:underline" href={`/${c.customer ? 'customers' : 'suppliers'}/${party.id}`}>{party.name}</Link>{send && <Button variant="quiet" className="-my-1.5 px-1.5" aria-label="Not this one" title="Not this one" onClick={() => void change(c.customer ? { customer_id: null } : { supplier_id: null })}><X size={15} /></Button>}</div></div>
       : <div className="space-y-3"><p className="flex items-center gap-2 text-muted"><UserRound size={16} />{c.via === 'email' ? 'This address' : 'This number'} is not in your lists.</p>{send && can('customers:view') && <Field label="Belongs to the customer">{(p) => <Picker {...p} path="/customers" value={null} onChange={(x) => x && void change({ customer_id: x.id })} />}</Field>}{send && can('suppliers:view') && <Field label="Or to the supplier">{(p) => <Picker {...p} path="/suppliers" value={null} onChange={(x) => x && void change({ supplier_id: x.id })} />}</Field>}{can('customers:create') && <Link className={linkButton} href="/customers/new">New customer</Link>}</div>}
+    {c.enquiry && <div><p className="text-xs text-muted">Enquiry</p><div className="flex items-center justify-between gap-3"><Link className="font-medium text-brand hover:underline" href={`/enquiries/${c.enquiry.id}`}>{c.enquiry.number}</Link><Status value={c.enquiry.status} /></div></div>}
     {c.balance != null && <dl><Fact label="Owes now"><b className="text-base">{money(c.balance, true)}</b></Fact></dl>}
     {!!make.length && <div className="flex flex-wrap gap-2">{make.map(([m, l]) => <Link key={m} className={linkButton} href={`/${m!.replace('_', '-')}/new?customer=${c.customer!.id}`}>{l}</Link>)}</div>}
     {c.documents && ([['quotations', 'Quotations'], ['sales_orders', 'Sales orders'], ['invoices', 'Invoices']] as const).map(([k, l]) => !!c.documents![k].length && <div key={k}><p className="mb-1.5 text-xs text-muted">{l}</p><ul className="space-y-1.5">{c.documents![k].map((d) => <li key={d.id}><Link href={`/${k.replace('_', '-')}/${d.id}`} className="flex justify-between gap-3 hover:text-brand"><span className="text-brand">{d.number}</span><span className="tabular-nums">{money(d.total)}</span></Link><Status value={k === 'invoices' && d.status === 'posted' ? (Number(d.amount_paid) >= Number(d.total) ? 'paid' : 'waiting') : d.status}>{k === 'invoices' && d.status === 'posted' ? (Number(d.amount_paid) >= Number(d.total) ? 'Paid' : 'Open') : undefined}</Status></li>)}</ul></div>)}

@@ -112,7 +112,14 @@ EVOLUTION_API_KEY=... SMTP_PASSWORD=... node infra/n8n/make.mjs \
   --smtp-host mail.example.com --smtp-user user --mail-from sales@example.com
 ```
 
-It writes `infra/n8n/out` (never committed): import `credentials.json` and the two workflows into n8n, activate them, and add the lines of `app.env` to `.env`. Then open WhatsApp in the app, add a number and scan its QR code. Evolution API must run with `LOG_LEVEL` without `DEBUG` in production, because its debug log holds messages.
+It writes `infra/n8n/out` (never committed): import `credentials.json` and the two workflows into n8n, activate them, and add the lines of `app.env` to `.env`. Then open Settings, Company in the app, connect the official number and scan its QR code. Evolution API must run with `LOG_LEVEL` without `DEBUG` in production, because its debug log holds messages.
+
+There are two kinds of numbers, and both count for the plan:
+
+- **The company's number** (Settings, Company, WhatsApp). Invoices, reminders and everything else the system sends leave from it.
+- **A salesperson's own number** (My account, My WhatsApp), for everyone who may send from the Inbox. Only its person can scan it. What they send by hand, and their quotations and follow-ups, leave from it; a quotation that was asked for on the company's number is answered there. Its chats belong to that person, and managers see them too. On a phone that is also private, only people from the customer and supplier lists are taken in, and a private chat can be taken out again. A blocked own number never stops the company's number.
+
+A customer who writes to both has a chat with each. Somebody new who writes becomes an enquiry for the person the number belongs to; when the AI reads the chat, the AI notes it instead. The code is in `messaging/numbers.ts`, `messaging/my-whatsapp.controller.ts`, and `sender` in `messaging/messages.ts`; `phase17.test.ts` covers it.
 
 ### AI
 

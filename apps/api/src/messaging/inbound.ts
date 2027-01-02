@@ -3,6 +3,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import type { Ctx } from '../auth/context.js';
+import { audit } from '../common/audit.js';
 import { settings } from '../common/links.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { config } from '../config.js';
@@ -10,7 +11,11 @@ import { aiReady } from '../ai/provider.js';
 import { Gateway, GatewayError } from './gateway.js';
 import { companyOfMail, newPart } from './mail.js';
 import { conversation, pause } from './messages.js';
+import { nextNumber } from '../common/numbers.js';
+import { systemCtx } from '../common/system.js';
+import { modes } from '../ai/agents.js';
 import { notify } from './notify.js';
+import { inUse, type Num } from './numbers.js';
 import { phoneDigits } from './text.js';
 
 export const hookInput = z.object({ event: z.string().max(60), instance: z.string().max(100), data: z.unknown() });
@@ -62,6 +67,7 @@ export class Inbound {
       if (event === 'connection.update') await this.connection(tx, companyId, number, items[0] ?? {});
       if (event === 'messages.update') for (const x of items) await this.status(tx, x);
       if (event !== 'messages.upsert') return null;
+      if (!(await inUse(tx, number))) return null; // the company or the person no longer wants it
       const files: string[] = [];
       for (const x of items) { const id = await this.message(tx, companyId, number, x); if (id) files.push(id); }
       return files;
@@ -71,7 +77,7 @@ export class Inbound {
     return { ok: true };
   }
 
-  private async connection(tx: Tx, companyId: string, n: { id: string; phone: string; label: string | null; status: string; instance_name: string }, d: Record<string, any>) {
+  private async connection(tx: Tx, companyId: string, n: Num, d: Record<string, any>) {
     const code = Number(d.statusReason ?? 0);
     const wuid = String(d.wuid ?? '').split('@')[0]!.replace(/\D/g, '');
     const s = await settings(tx);
@@ -92,14 +98,16 @@ export class Inbound {
     if (code === 403) {
       await tx.whatsapp_numbers.update({ where: { id: n.id }, data: { status: 'banned', last_error: 'WhatsApp has blocked this number' } });
       await event('banned');
-      await pause(tx, companyId, `WhatsApp has blocked ${name}`);
+      // One person's number does not stop the company's own.
+      if (n.user_id) await notify(tx, companyId, { kind: 'number_offline', title: `WhatsApp has blocked ${name}`, body: 'Nothing is sent from it. Open WhatsApp on that phone to see why.', link: '/whatsapp', needs: 'whatsapp:view', users: [n.user_id] });
+      else await pause(tx, companyId, `WhatsApp has blocked ${name}`);
       return;
     }
     if (n.status === 'banned' || n.status === 'restricted') return;
     const out = code === 401;
     if (n.status === 'connected' && (out || d.reconnectStopped)) {
       await event(out ? 'logged_out' : 'disconnected', String(code));
-      await notify(tx, companyId, { kind: 'number_offline', title: `${name} is no longer connected to WhatsApp`, body: out ? 'It was logged out on the phone. Scan the QR code again.' : 'The connection was lost. Check the phone and scan the QR code again.', link: '/whatsapp', needs: 'whatsapp:view' });
+      await notify(tx, companyId, { kind: 'number_offline', title: `${name} is no longer connected to WhatsApp`, body: out ? 'It was logged out on the phone. Scan the QR code again.' : 'The connection was lost. Check the phone and scan the QR code again.', ...(n.user_id ? { link: '/account', users: [n.user_id] } : { link: '/whatsapp', needs: 'whatsapp:view' as const }) });
     }
     // Short breaks repair themselves; only a real end changes what the page shows.
     if (out || d.reconnectStopped || n.status !== 'connected') await tx.whatsapp_numbers.update({ where: { id: n.id }, data: { status: 'disconnected', ...(out && { last_error: 'Logged out on the phone' }) } });
@@ -116,7 +124,7 @@ export class Inbound {
   }
 
   /** Stores one message. Returns its id when it has a file to fetch. */
-  private async message(tx: Tx, companyId: string, number: { id: string }, d: Record<string, any>): Promise<string | null> {
+  private async message(tx: Tx, companyId: string, number: Num, d: Record<string, any>): Promise<string | null> {
     const key = d.key ?? {};
     const jid = [key.remoteJid, key.remoteJidAlt].map(String).find((j) => j.endsWith('@s.whatsapp.net'));
     const external = String(key.id ?? '');
@@ -125,18 +133,26 @@ export class Inbound {
     const c = read(d.message);
     if (!c) return null;
     if (await tx.messages.count({ where: { external_id: external } })) return null;
+    // Two people of the company who write to each other: no customer is there.
+    if (await tx.whatsapp_numbers.count({ where: { phone: `+${address}`, deleted_at: null } })) return null;
     const at = new Date(Math.min(Date.now(), Number(d.messageTimestamp) > 0 ? Number(d.messageTimestamp) * 1000 : Date.now()));
-    const m = await this.store(tx, companyId, 'whatsapp', address, { ...c, external: external.slice(0, 200), mine: key.fromMe === true, at, name: typeof d.pushName === 'string' ? d.pushName : null, number: number.id }, (currency) => this.party(tx, address, currency));
+    const m = await this.store(tx, companyId, 'whatsapp', address, { ...c, external: external.slice(0, 200), mine: key.fromMe === true, at, name: typeof d.pushName === 'string' ? d.pushName : null, number }, (currency) => this.party(tx, address, currency));
+    if (!m) return null;
     return c.mime && ['image', 'document', 'audio'].includes(c.kind) ? m.id : null;
   }
 
   /** Puts a message into its chat, whichever way it came. */
-  private async store(tx: Tx, companyId: string, via: 'whatsapp' | 'email', address: string, c: Content & { external: string; mine: boolean; at: Date; name: string | null; number?: string; subject?: string | null; /** Nobody wrote it, or it may not be from who it says. */ quiet?: boolean }, find: (currency: string) => Promise<{ customer_id?: string; supplier_id?: string }>) {
+  private async store(tx: Tx, companyId: string, via: 'whatsapp' | 'email', address: string, c: Content & { external: string; mine: boolean; at: Date; name: string | null; number?: Num; subject?: string | null; /** Nobody wrote it, or it may not be from who it says. */ quiet?: boolean }, find: (currency: string) => Promise<{ customer_id?: string; supplier_id?: string }>) {
     const s = await settings(tx);
     const { mine, at } = c;
-    const known = await tx.conversations.findFirst({ where: { contact_address: address, channels: { kind: via }, OR: [{ customer_id: { not: null } }, { supplier_id: { not: null } }] }, select: { customer_id: true } });
+    const n = c.number;
+    const owner = n?.user_id ?? null;
+    if (owner && (await tx.conversations.count({ where: { contact_address: address, owner_id: owner, is_private: true } }))) return null;
+    const known = await tx.conversations.findFirst({ where: { contact_address: address, owner_id: owner, channels: { kind: via }, OR: [{ customer_id: { not: null } }, { supplier_id: { not: null } }] }, select: { customer_id: true } });
     const who = known ? {} : await find(s.currency);
-    const chat = await conversation(tx, companyId, via, address, { number_id: c.number, ...who, contact_name: !mine && c.name ? c.name.slice(0, 120) : null });
+    // On a phone that is used privately too, only people in the company's lists are taken in.
+    if (owner && n!.take_in === 'known' && !known && !('customer_id' in who && who.customer_id) && !('supplier_id' in who && who.supplier_id)) return null;
+    const chat = await conversation(tx, companyId, via, address, owner, { number_id: n?.id, ...who, contact_name: !mine && c.name ? c.name.slice(0, 120) : null });
     const m = await tx.messages.create({ data: { company_id: companyId, conversation_id: chat.id, direction: mine ? 'out' : 'in', kind: c.kind, body: c.body, subject: c.subject, mime_type: c.mime, file_name: c.file, external_id: c.external, sent_at: at, ...(mine && { status: 'sent', author_name: 'From the phone' }) } });
     const newest = !chat.last_message_at || at >= chat.last_message_at;
     const preview = c.body || c.subject || (PREVIEW[c.kind] ?? '');
@@ -149,15 +165,37 @@ export class Inbound {
       if (stop && !c.quiet) await this.optOut(tx, companyId, address);
       else if (!c.quiet) {
         // The agents read a little later, because people send what they want in several short messages.
-        if (s.agents_enabled && aiReady() && !chat.supplier_id) await tx.conversations.update({ where: { id: chat.id }, data: { agent_due_at: new Date(Date.now() + 20_000) } });
+        if (s.agents_enabled && aiReady() && !chat.supplier_id && n?.ai_on !== false) await tx.conversations.update({ where: { id: chat.id }, data: { agent_due_at: new Date(Date.now() + 20_000) } });
         // Writing first is consent to an answer. It does not bring back someone who said stop: staff do that when asked.
         await tx.contact_consents.upsert({ where: { company_id_address: { company_id: companyId, address } }, update: {}, create: { company_id: companyId, address, kind: 'inbound_message', evidence: `Wrote to us on ${at.toISOString().slice(0, 10)}`, consented_at: at } });
       }
       if (chat.customer_id && !c.quiet) await tx.follow_ups.updateMany({ where: { customer_id: chat.customer_id, is_auto: true, status: 'scheduled' }, data: { status: 'stopped', notes: 'The customer answered' } });
       const customer = chat.customer_id ? await tx.customers.findUnique({ where: { id: chat.customer_id }, select: { name: true, salesman_id: true } }) : null;
-      if (chat.unread_count === 0) await notify(tx, companyId, { kind: 'message_in', title: `${customer?.name ?? chat.contact_name ?? (via === 'email' ? address : `+${address}`)} ${via === 'email' ? 'sent an email' : 'wrote on WhatsApp'}`, body: preview || null, link: `/inbox/${chat.id}`, needs: 'inbox:view', users: [chat.assigned_to, customer?.salesman_id] });
+      const enquiry = via === 'whatsapp' && n?.make_enquiries && !stop && !chat.customer_id && !chat.supplier_id ? await this.enquiry(tx, companyId, chat, n, preview, c.at) : null;
+      if (chat.unread_count === 0 || enquiry) await notify(tx, companyId, { kind: 'message_in', title: `${customer?.name ?? chat.contact_name ?? (via === 'email' ? address : `+${address}`)} ${via === 'email' ? 'sent an email' : 'wrote on WhatsApp'}`, body: enquiry ? `New enquiry ${enquiry}: ${preview}` : preview || null, link: `/inbox/${chat.id}`, ...(!owner && { needs: 'inbox:view' as const }), users: [chat.assigned_to, customer?.salesman_id] });
     }
     return m;
+  }
+
+  /**
+   * Somebody new writes: that is an enquiry for the salesperson, also without the AI. What they write in the next day, while nobody has
+   * started on it, is added to it. When the AI reads the chat and may note enquiries itself, it does this better, so this stands back.
+   */
+  private async enquiry(tx: Tx, companyId: string, chat: { id: string; enquiry_id: string | null; assigned_to: string | null; contact_name: string | null; contact_address: string; last_inbound_at: Date | null }, n: Num, text: string, at: Date): Promise<string | null> {
+    const before = chat.enquiry_id ? await tx.enquiries.findFirst({ where: { id: chat.enquiry_id, deleted_at: null } }) : null;
+    if (before && !['won', 'lost'].includes(before.status)) {
+      if (before.status === 'new' && !before.created_by && at.getTime() - before.created_at.getTime() < 86_400_000) await tx.enquiries.update({ where: { id: before.id }, data: { notes: `${before.notes ?? ''}\n${text}`.trim().slice(0, 5000) } });
+      return null;
+    }
+    // A word of thanks after the end is not a new enquiry. Someone who comes back a week later is.
+    if (before && chat.last_inbound_at && at.getTime() - chat.last_inbound_at.getTime() < 7 * 86_400_000) return null;
+    const me = await systemCtx(tx, companyId);
+    if (!me.modules.has('enquiries')) return null;
+    if (n.ai_on && aiReady()) { const m = await modes(tx, me); if (m.on && m.mode('enquiry', 'create') !== 'off') return null; }
+    const e = await tx.enquiries.create({ data: { company_id: companyId, number: await nextNumber(tx, 'enquiry'), contact_name: chat.contact_name ?? `+${chat.contact_address}`, contact_phone: `+${chat.contact_address}`, source: 'whatsapp', subject: text.split('\n')[0]!.slice(0, 120) || 'WhatsApp message', notes: text.slice(0, 5000) || null, assigned_to: chat.assigned_to ?? n.user_id } });
+    await tx.conversations.update({ where: { id: chat.id }, data: { enquiry_id: e.id } });
+    await audit(tx, me, 'create', 'enquiry', e.id, `Added enquiry ${e.number} from a WhatsApp message`);
+    return e.number;
   }
 
   /** An email from the mailbox that n8n reads. The address it was sent to says for which company it is. */
@@ -189,7 +227,7 @@ export class Inbound {
       if (body || !files.length) await this.store(tx, companyId, 'email', address, { ...shared, at, kind: 'text', body, mime: null, file: null }, find);
       for (const [i, f] of files.entries()) {
         const m = await this.store(tx, companyId, 'email', address, { ...shared, external: body || i ? `${external}#${i}` : external, at: new Date(+at + i + 1), kind: f.mime.startsWith('image/') ? 'image' : f.mime.startsWith('audio/') ? 'audio' : f.mime.startsWith('video/') ? 'video' : 'document', body: null, mime: f.mime, file: f.name }, find);
-        await this.keep(tx, companyId, m.id, f);
+        await this.keep(tx, companyId, m!.id, f);
       }
       return { ok: true };
     });

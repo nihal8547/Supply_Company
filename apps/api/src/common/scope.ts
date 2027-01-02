@@ -33,9 +33,9 @@ export const today = (timezone: string) => day(new Intl.DateTimeFormat('en-CA', 
 export const addDays = (d: Date, n: number) => new Date(d.getTime() + n * 86_400_000);
 /** Documents that belong to a warehouse instead of a branch. */
 export const inBranch = (me: Ctx) => (me.branchIds.length ? { warehouses: { OR: [{ branch_id: { in: me.branchIds } }, { branch_id: null }] } } : {});
-/** People limited to their own records see their own customers' chats and those given to them. */
+/** People limited to their own records see their own customers' chats, those given to them and those on their own number. */
 export const visibleChats = (me: Ctx): Prisma.conversationsWhereInput => ({
-  deleted_at: null,
-  ...(me.ownRecordsOnly ? { OR: [{ assigned_to: me.userId }, { customers: { OR: [{ salesman_id: me.userId }, { created_by: me.userId }] } }] } : {}),
+  deleted_at: null, is_private: false,
+  ...(me.ownRecordsOnly ? { OR: [{ assigned_to: me.userId }, { owner_id: me.userId }, { customers: { OR: [{ salesman_id: me.userId }, { created_by: me.userId }] } }] } : {}),
   ...(!me.permissions.has('suppliers:view') && { supplier_id: null }),
 });

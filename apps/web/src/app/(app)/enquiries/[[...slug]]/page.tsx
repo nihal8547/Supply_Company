@@ -16,7 +16,7 @@ import { unitsOf, type Customer, type Item, type Named } from '@/lib/types';
 const STATUSES = ['new', 'in_progress', 'quoted', 'won', 'lost'];
 const SOURCES = ['manual', 'phone', 'whatsapp', 'email', 'website', 'walk_in'];
 interface Row { id: string; number: string; subject: string; status: string; customer: string | null; contact_name: string | null; assignee: string | null; source: string; created_at: string }
-interface Full extends Omit<Row, 'customer'> { customer: Named | null; contact_phone: string | null; contact_email: string | null; notes: string | null; lost_reason: string | null; assigned_to: string | null; items: { id: string; item_id: string | null; unit_id: string | null; description: string; quantity: string; item: { name: string; sku: string } | null; unit: string | null }[]; quotations: { id: string; number: string; status: string }[] }
+interface Full extends Omit<Row, 'customer'> { chat_id: string | null; customer: Named | null; contact_phone: string | null; contact_email: string | null; notes: string | null; lost_reason: string | null; assigned_to: string | null; items: { id: string; item_id: string | null; unit_id: string | null; description: string; quantity: string; item: { name: string; sku: string } | null; unit: string | null }[]; quotations: { id: string; number: string; status: string }[] }
 
 export default function Enquiries() {
   const { date } = useMe();
@@ -65,6 +65,7 @@ function Detail({ id, changed }: { id: string; changed: () => void }) {
   return <>
     <RecordHeader title={e.number} onClose={() => router.push('/enquiries')}>
       {can('quotations:create') && e.status !== 'won' && <Link href={`/quotations/new?enquiry=${id}`} className={primaryLink}>Make quotation</Link>}
+      {e.chat_id && <Link href={`/inbox/${e.chat_id}`} className={linkButton}>Open the chat</Link>}
       {can('enquiries:edit') && <><Link href={`/enquiries/${id}/edit`} className={linkButton}>{t('Edit')}</Link><Menu label="Status">{STATUSES.filter((s) => s !== e.status).map((s) => <button key={s} onClick={() => (s === 'lost' ? setAsk('lost') : void run(() => mark(s)))}>{words(s)}</button>)}</Menu></>}
       {can('enquiries:delete') && <Button variant="danger" onClick={() => setAsk('delete')}>{t('Delete')}</Button>}
     </RecordHeader>

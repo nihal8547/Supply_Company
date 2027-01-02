@@ -913,6 +913,7 @@ model company_settings {
   companies                    companies  @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   currencies                   currencies @relation(fields: [currency], references: [code], onDelete: NoAction, onUpdate: NoAction)
   field_orders_direct          Boolean    @default(true)
+  own_whatsapp_numbers         Boolean    @default(true)
 
   @@unique([company_id, id])
 }
@@ -987,6 +988,11 @@ model conversations {
   agent_due_at     DateTime?         @db.Timestamptz(6)
   agent_busy_at    DateTime?         @db.Timestamptz(6)
   agent_read_at    DateTime?         @db.Timestamptz(6)
+  owner_id         String?           @db.Uuid
+  is_private       Boolean           @default(false)
+  enquiry_id       String?           @db.Uuid
+  owner            users?            @relation("conversations_owner", fields: [company_id, owner_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_owner_fkey")
+  enquiries        enquiries?        @relation(fields: [company_id, enquiry_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_enquiry_fkey")
   users            users?            @relation(fields: [company_id, assigned_to], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_assigned_to_fkey")
   channels         channels          @relation(fields: [company_id, channel_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "conversations_channel_id_fkey")
   companies        companies         @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
@@ -996,12 +1002,14 @@ model conversations {
   message_queue    message_queue[]
   messages         messages[]
 
-  @@unique([company_id, channel_id, contact_address])
+  @@unique([company_id, channel_id, contact_address, owner_id], map: "conversations_contact")
   @@unique([company_id, id])
   @@index([company_id, assigned_to])
   @@index([company_id, channel_id])
   @@index([company_id, customer_id])
   @@index([company_id, number_id])
+  @@index([company_id, owner_id], map: "conversations_owner", where: raw("(owner_id IS NOT NULL)"))
+  @@index([company_id, enquiry_id], map: "conversations_enquiry", where: raw("(enquiry_id IS NOT NULL)"))
   @@index([company_id, supplier_id])
   @@index([company_id, customer_id], map: "conversations_customer")
   @@index([company_id, is_archived, last_message_at(sort: Desc)], map: "conversations_list")
@@ -1437,6 +1445,7 @@ model enquiries {
   companies     companies       @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
   customers     customers?      @relation(fields: [company_id, customer_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "enquiries_customer_id_fkey")
   enquiry_items enquiry_items[]
+  conversations conversations[]
   quotations    quotations[]
 
   @@unique([company_id, id])
@@ -3695,6 +3704,8 @@ model users {
   cash_handovers_cash_handovers_company_id_from_user_idTousers      cash_handovers[]    @relation("cash_handovers_company_id_from_user_idTousers")
   cash_handovers_cash_handovers_company_id_to_user_idTousers        cash_handovers[]    @relation("cash_handovers_company_id_to_user_idTousers")
   conversations                                                     conversations[]
+  own_conversations                                                 conversations[]     @relation("conversations_owner")
+  whatsapp_numbers                                                  whatsapp_numbers[]
   credit_notes                                                      credit_notes[]
   customer_portals                                                  customer_portals[]
   customers                                                         customers[]
@@ -3992,6 +4003,11 @@ model whatsapp_numbers {
   label                  String?
   last_error             String?
   connected_at           DateTime?            @db.Timestamptz(6)
+  user_id                String?              @db.Uuid
+  take_in                String               @default("everyone")
+  ai_on                  Boolean              @default(true)
+  make_enquiries         Boolean              @default(true)
+  users                  users?               @relation(fields: [company_id, user_id], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction, map: "whatsapp_numbers_user_fkey")
   conversations          conversations[]
   message_queue          message_queue[]
   number_assignments     number_assignments[]
@@ -4003,6 +4019,7 @@ model whatsapp_numbers {
 
   @@unique([company_id, id])
   @@unique([company_id, phone], map: "whatsapp_numbers_phone", where: raw("(deleted_at IS NULL)"))
+  @@unique([company_id, user_id], map: "whatsapp_numbers_user", where: raw("((deleted_at IS NULL) AND (user_id IS NOT NULL))"))
   @@index([company_id, backup_number_id])
   @@index([company_id, channel_id])
 }

@@ -11,10 +11,11 @@ import { contains, visible, visibleCustomers } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { Inbound, visibleChats } from './inbound.js';
 import { conversation, customerParty, enqueue, PAGE_OF, type SendDoc } from './messages.js';
+import { inUse } from './numbers.js';
 import { PURPOSES, type Purpose } from './text.js';
 import { settings } from '../common/links.js';
 
-const chats = page.extend({ show: z.enum(['open', 'unread', 'mine', 'unassigned', 'archived']).default('open') });
+const chats = page.extend({ show: z.enum(['open', 'unread', 'mine', 'unassigned', 'company', 'people', 'archived']).default('open') });
 const change = z.strictObject({ assigned_to: z.uuid().nullable(), customer_id: z.uuid().nullable(), supplier_id: z.uuid().nullable(), is_archived: z.boolean(), read: z.boolean() }).partial();
 const reply = z.strictObject({ body: text(4000), client_ref: z.string().regex(/^[\w-]{8,60}$/) });
 const history = z.strictObject({ before: z.iso.datetime().optional() });
@@ -29,25 +30,25 @@ export class InboxController {
     return this.db.tenant(me.companyId, async (tx) => {
       const digits = q.q?.replace(/\D/g, '');
       const where: Prisma.conversationsWhereInput = { AND: [visibleChats(me), q.q ? { OR: [{ contact_name: contains(q.q) }, { customers: { name: contains(q.q) } }, { suppliers: { name: contains(q.q) } }, ...(digits && digits.length > 2 ? [{ contact_address: { contains: digits } }] : []), ...(q.q.includes('@') ? [{ contact_address: contains(q.q) }] : [])] } : {}],
-        is_archived: q.show === 'archived', last_message_at: { not: null }, ...(q.show === 'unread' && { unread_count: { gt: 0 } }), ...(q.show === 'mine' && { assigned_to: me.userId }), ...(q.show === 'unassigned' && { assigned_to: null }) };
-      const rows = await tx.conversations.findMany({ where, orderBy: q.sort === 'last_message_at' ? [{ last_message_at: 'asc' }] : [{ last_message_at: 'desc' }, { id: 'asc' }], skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } }, suppliers: { select: { name: true } }, users: { select: { name: true } }, channels: { select: { kind: true } } } });
-      return { total: await tx.conversations.count({ where }), unread: await tx.conversations.count({ where: { AND: [visibleChats(me)], is_archived: false, unread_count: { gt: 0 } } }), rows: rows.map(({ customers, suppliers, users, channels, ...c }) => ({ ...c, name: customers?.name ?? suppliers?.name ?? c.contact_name, assignee: users?.name ?? null, via: channels.kind })) };
+        is_archived: q.show === 'archived', last_message_at: { not: null }, ...(q.show === 'unread' && { unread_count: { gt: 0 } }), ...(q.show === 'mine' && { assigned_to: me.userId }), ...(q.show === 'unassigned' && { assigned_to: null }), ...(q.show === 'company' && { owner_id: null }), ...(q.show === 'people' && { owner_id: { not: null } }) };
+      const rows = await tx.conversations.findMany({ where, orderBy: q.sort === 'last_message_at' ? [{ last_message_at: 'asc' }] : [{ last_message_at: 'desc' }, { id: 'asc' }], skip: (q.page - 1) * q.size, take: q.size, include: { customers: { select: { name: true } }, suppliers: { select: { name: true } }, users: { select: { name: true } }, owner: { select: { name: true } }, channels: { select: { kind: true } } } });
+      return { total: await tx.conversations.count({ where }), unread: await tx.conversations.count({ where: { AND: [visibleChats(me)], is_archived: false, unread_count: { gt: 0 } } }), rows: rows.map(({ customers, suppliers, users, owner, channels, ...c }) => ({ ...c, number_of: owner?.name ?? null, name: customers?.name ?? suppliers?.name ?? c.contact_name, assignee: users?.name ?? null, via: channels.kind })) };
     });
   }
   @Allow('inbox', 'view') @Get('people')
   people(@Me() me: Ctx) { return this.db.tenant(me.companyId, (tx) => tx.users.findMany({ where: { deleted_at: null, status: 'active', ...(me.ownRecordsOnly && { id: me.userId }) }, orderBy: { name: 'asc' }, select: { id: true, name: true } })); }
 
   private async load(tx: Tx, me: Ctx, id: string) {
-    const c = await tx.conversations.findFirst({ where: { AND: [{ id }, visibleChats(me)] }, include: { channels: { select: { kind: true } } } });
+    const c = await tx.conversations.findFirst({ where: { AND: [{ id }, visibleChats(me)] }, include: { channels: { select: { kind: true } }, owner: { select: { name: true } }, enquiries: { select: { id: true, number: true, status: true, deleted_at: true } } } });
     if (!c) throw new NotFoundException('Chat not found');
     return c;
   }
   @Allow('inbox', 'view') @Get(':id')
   one(@Me() me: Ctx, @Param('id', Id) id: string, @Query(new Zod(history)) q: { before?: string }) {
     return this.db.tenant(me.companyId, async (tx) => {
-      const { channels, ...c } = await this.load(tx, me, id);
+      const { channels, owner, enquiries: e, ...c } = await this.load(tx, me, id);
       const messages = await tx.messages.findMany({ where: { conversation_id: id, deleted_at: null, ...(q.before && { sent_at: { lte: new Date(q.before) } }) }, orderBy: [{ sent_at: 'desc' }, { id: 'asc' }], take: 50, include: { message_queue: { select: { document_type: true, document_id: true, document_number: true, purpose: true } }, payment_claims: { select: { id: true, status: true } } } });
-      const waiting = q.before ? [] : await tx.message_queue.findMany({ where: { recipient: c.contact_address, status: { in: ['draft', 'queued', 'sending', 'failed', 'blocked'] }, purpose: { not: 'owner_report' }, deleted_at: null, created_at: { gt: new Date(Date.now() - 7 * 86_400_000) } }, orderBy: { created_at: 'asc' }, take: 50 });
+      const waiting = q.before ? [] : await tx.message_queue.findMany({ where: { recipient: c.contact_address, OR: [{ conversation_id: id }, { conversation_id: null, ...(c.owner_id && { created_by: c.owner_id }) }], status: { in: ['draft', 'queued', 'sending', 'failed', 'blocked'] }, purpose: { not: 'owner_report' }, deleted_at: null, created_at: { gt: new Date(Date.now() - 7 * 86_400_000) } }, orderBy: { created_at: 'asc' }, take: 50 });
       const can = (m: string) => me.permissions.has(`${m}:view`);
       const party = c.customer_id ? await tx.customers.findFirst({ where: { id: c.customer_id, AND: visibleCustomers(me) as Prisma.customersWhereInput[] }, select: { id: true, name: true, phone: true } }) : null;
       const supplier = c.supplier_id && can('suppliers') ? await tx.suppliers.findUnique({ where: { id: c.supplier_id }, select: { id: true, name: true, phone: true } }) : null;
@@ -55,7 +56,7 @@ export class InboxController {
       const owes = party && can('invoices') ? await tx.invoices.aggregate({ where: { customer_id: party.id, status: 'posted', deleted_at: null }, _sum: { total: true, amount_paid: true } }) : null;
       const offers = q.before || !me.permissions.has('inbox:send') ? [] : await tx.agent_actions.findMany({ where: { status: 'proposed', agent_runs: { trigger_type: 'chat', trigger_id: id } }, orderBy: { created_at: 'desc' }, take: 10 });
       return {
-        ...c, via: channels.kind, name: party?.name ?? supplier?.name ?? c.contact_name, customer: party, supplier, assignee: c.assigned_to ? ((await tx.users.findUnique({ where: { id: c.assigned_to }, select: { name: true } }))?.name ?? null) : null,
+        ...c, via: channels.kind, number_of: owner?.name ?? null, is_mine: c.owner_id === me.userId, enquiry: e && !e.deleted_at && can('enquiries') ? { id: e.id, number: e.number, status: e.status } : null, name: party?.name ?? supplier?.name ?? c.contact_name, customer: party, supplier, assignee: c.assigned_to ? ((await tx.users.findUnique({ where: { id: c.assigned_to }, select: { name: true } }))?.name ?? null) : null,
         stopped: !!(await tx.opt_outs.count({ where: { address: c.contact_address, deleted_at: null } })), agreed: !!(await tx.contact_consents.count({ where: { address: c.contact_address, withdrawn_at: null, deleted_at: null } })),
         balance: owes ? (owes._sum.total ?? new Prisma.Decimal(0)).minus(owes._sum.amount_paid ?? 0) : null, currency: (await settings(tx)).currency,
         documents: party ? { quotations: await docs('quotations'), sales_orders: await docs('sales_orders'), invoices: await docs('invoices') } : null,
@@ -74,7 +75,9 @@ export class InboxController {
       if (!(await tx.customers.count({ where: { id: b.customer_id, AND: visibleCustomers(me) as Prisma.customersWhereInput[] } }))) throw new BadRequestException('Unknown customer');
       const p = await customerParty(tx, b.customer_id);
       if (!p.phone) throw new ConflictException(`${p.name} has no WhatsApp number`);
-      const c = await conversation(tx, me.companyId, 'whatsapp', p.phone, { customer_id: p.id, contact_name: p.name });
+      // Whoever connected their own number writes from it.
+      const own = await tx.whatsapp_numbers.findFirst({ where: { user_id: me.userId, status: 'connected', deleted_at: null } });
+      const c = await conversation(tx, me.companyId, 'whatsapp', p.phone, own && (await inUse(tx, own)) ? me.userId : null, { customer_id: p.id, contact_name: p.name });
       if (!(await tx.conversations.count({ where: { AND: [{ id: c.id }, visibleChats(me)] } }))) throw new ForbiddenException('This chat belongs to someone else');
       if (!c.last_message_at) await tx.conversations.update({ where: { id: c.id }, data: { last_message_at: new Date() } });
       return { id: c.id };
@@ -129,6 +132,7 @@ export class InboxController {
       if (!me.permissions.has('inbox:view')) throw new ForbiddenException('You do not have permission to do this');
       const c = await this.load(tx, me, id);
       const e = await tx.enquiries.create({ data: { company_id: me.companyId, created_by: me.userId, number: await nextNumber(tx, 'enquiry'), customer_id: c.customer_id, contact_name: c.contact_name ?? (c.channels.kind === 'email' ? c.contact_address : `+${c.contact_address}`), ...(c.channels.kind === 'email' ? { contact_email: c.contact_address } : { contact_phone: `+${c.contact_address}` }), source: c.channels.kind === 'email' ? 'email' : 'whatsapp', subject: b.subject, notes: b.notes, assigned_to: c.assigned_to ?? me.userId } });
+      await tx.conversations.update({ where: { id }, data: { enquiry_id: e.id } });
       await audit(tx, me, 'create', 'enquiry', e.id, `Added enquiry ${e.number} from a chat`);
       return { id: e.id, number: e.number };
     });

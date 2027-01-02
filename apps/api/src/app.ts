@@ -48,6 +48,8 @@ import { HookController, hookKey } from './messaging/hook.controller.js';
 import { Inbound } from './messaging/inbound.js';
 import { InboxController } from './messaging/inbox.controller.js';
 import { Messages } from './messaging/messages.js';
+import { MyWhatsAppController } from './messaging/my-whatsapp.controller.js';
+import { Numbers } from './messaging/numbers.js';
 import { RecurringControllers } from './messaging/recurring.controller.js';
 import { AutomationRulesController, DailyReportController, NotificationsController } from './messaging/rules.controller.js';
 import { MessageLogController, SendController } from './messaging/send.controller.js';
@@ -95,9 +97,9 @@ class HealthController {
     ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
-    ViewsController, WaysInController, PortalController, PortalLinksController, WebFormController, WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
+    ViewsController, WaysInController, PortalController, PortalLinksController, WebFormController, WhatsAppController, MyWhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, TakeOrdersController, StoreOrdersController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, KnowledgeController, AgentsController, AgentActivityController],
-  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, TakeOrders, StoreOrders, VanSales, Gateway, Messages, Inbound, Inside, AiSettings, Guard, Engine, Knowledge, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, TakeOrders, StoreOrders, VanSales, Gateway, Numbers, Messages, Inbound, Inside, AiSettings, Guard, Engine, Knowledge, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 
