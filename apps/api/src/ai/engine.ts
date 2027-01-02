@@ -5,11 +5,17 @@ import { settings } from '../common/links.js';
 import { today } from '../common/scope.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { Inside } from './inside.js';
+import { agentCalls, Guard } from './guard.js';
 import { AiError, aiReady, think, type Block, type Message } from './provider.js';
+import { aiHeld, aiSetup } from './setup.js';
 import { compact, Refused, type Kit, type Tool } from './tools.js';
 
 const STEPS = 16;
 const LONGEST = 150_000;
+/** US dollars. A piece of work that costs more than this has to come to an end. */
+const DEAR = 2;
+/** The AI sometimes asks for the very same thing again and again. */
+const SAME = 2;
 /** Something that happens while the AI works, for the person who watches. */
 export type Step = { type: 'text'; text: string } | { type: 'step'; tool: string } | { type: 'made'; id: string; title: string; link: string } | { type: 'confirm'; id: string; title: string; why: string | null };
 export interface Job {
@@ -30,52 +36,68 @@ export async function budget(tx: Tx) {
   const limit = (await tx.subscriptions.findFirst({ select: { plans: { select: { monthly_ai_budget: true } } } }))?.plans.monthly_ai_budget ?? new Prisma.Decimal(0);
   return { now, used, limit, left: Prisma.Decimal.max(0, limit.minus(used)) };
 }
-export async function aiState(tx: Tx): Promise<{ ready: boolean; reason: string | null }> {
+export async function aiState(tx: Tx, work: 'ask' | 'agent' = 'ask'): Promise<{ ready: boolean; reason: string | null }> {
   if (!aiReady()) return { ready: false, reason: 'The AI is not set up yet' };
+  const held = aiHeld();
+  if (held) return { ready: false, reason: held };
   const b = await budget(tx);
   if (b.limit.lte(0)) return { ready: false, reason: 'The plan of this company does not include the AI' };
   if (b.left.lte(0)) return { ready: false, reason: 'The AI budget of this month is used up' };
+  const [day] = await tx.$queryRaw<{ calls: number }[]>`SELECT calls FROM ai_use WHERE day = (now() AT TIME ZONE 'UTC')::date AND company_id = app_company_id()`;
+  if (day && day.calls >= (work === 'agent' ? agentCalls() : aiSetup().limits.company)) return { ready: false, reason: 'Your company reached its AI limit for today' };
   return { ready: true, reason: null };
 }
 
 @Injectable()
 export class Engine {
   private readonly log = new Logger('Ai');
-  constructor(private readonly db: Db, private readonly inside: Inside) {}
+  constructor(private readonly db: Db, private readonly inside: Inside, private readonly guard: Guard) {}
 
   async run(job: Job): Promise<Outcome> {
     const { me } = job;
+    const work = job.trigger.type === 'question' ? 'ask' as const : 'agent' as const;
+    const setup = aiSetup();
     const own = { company_id: me.companyId, created_by: job.trigger.type === 'question' ? me.userId : null };
     const { id: run } = await this.db.tenant(me.companyId, async (tx) => {
-      const s = await aiState(tx);
+      const s = await aiState(tx, work);
       if (!s.ready) throw new ConflictException({ message: s.reason, code: 'AI_OFF' });
       return tx.agent_runs.create({ data: { ...own, agent_key: job.agent, trigger_type: job.trigger.type, trigger_id: job.trigger.id } });
     });
     const out: Outcome = { run, text: '', made: [], proposed: [] };
     const stop = AbortSignal.timeout(LONGEST);
     try {
-      await this.inside.visit(me, async (call) => {
+      await this.guard.room(me.companyId, () => this.inside.visit(me, async (call) => {
         const kit: Kit = { me, call, scope: job.scope ?? {} };
         const messages = [...job.messages];
         const specs = job.tools.map((t) => ({ name: t.name, description: t.description, input_schema: z.toJSONSchema(t.input, { io: 'input' }) }));
+        const before = new Map<string, number>();
+        let [cost, useless, again] = [0, 0, 0];
         for (let i = 0; ; i++) {
+          const last = i >= STEPS || cost >= DEAR || again >= 3;
+          // The budget of the company is looked at before every call, because several people may be using it up together.
+          if (i) { const s = await this.db.tenant(me.companyId, (tx) => aiState(tx, work)); if (!s.ready) throw new AiError(s.reason!); }
           // On the last step it may not use tools, so it has to answer with what it knows.
-          const r = await think({ system: job.system, messages: i === STEPS ? [...messages, { role: 'user', content: 'No more steps are possible. Answer now with what you have, and say what is missing.' }] : messages, tools: specs, last: i === STEPS, effort: job.effort ?? 'medium', work: job.trigger.type === 'question' ? 'ask' : 'agent', signal: stop, onText: (text) => job.watch?.({ type: 'text', text }) });
+          const r = await this.guard.call(me.companyId, work, setup, () => think({ setup, system: job.system, messages: last ? [...messages, { role: 'user', content: 'No more steps are possible. Answer now with what you have, and say what is missing.' }] : messages, tools: specs, last, effort: job.effort ?? 'medium', work, signal: stop, onText: (text) => job.watch?.({ type: 'text', text }) }));
+          cost += r.cost;
           await this.count(me.companyId, run, r);
           if (r.stop === 'refusal') throw new AiError('The AI did not want to answer this');
-          if (r.stop === 'schema_enforcement_failed') { if (i < STEPS) continue; throw new AiError('The AI gave no usable answer. Ask again.'); }
-          if (r.stop !== 'tool_use' || !r.calls.length || i === STEPS) {
+          if (r.stop === 'schema_enforcement_failed') { if (!last && ++useless < 3) continue; throw new AiError('The AI gave no usable answer. Ask again.'); }
+          if (r.stop !== 'tool_use' || !r.calls.length || last) {
             out.text = r.text;
             if (r.stop === 'max_tokens') out.text = `${out.text}…`.trim();
             return;
           }
           messages.push({ role: 'assistant', content: r.content });
           const results: Block[] = [];
-          for (const c of r.calls) results.push(await this.use(job, kit, run, out, c));
+          for (const c of r.calls) {
+            const what = `${c.name} ${JSON.stringify(c.input)}`; const n = (before.get(what) ?? 0) + 1;
+            before.set(what, n);
+            if (n > SAME) { again++; results.push({ type: 'tool_result', tool_use_id: c.id, is_error: true, content: 'You did exactly this before and have the answer. Go on without it.' }); } else results.push(await this.use(job, kit, run, out, c));
+          }
           messages.push({ role: 'user', content: results });
           if (r.text) job.watch?.({ type: 'text', text: '\n\n' });
         }
-      });
+      }));
       await this.db.tenant(me.companyId, (tx) => tx.agent_runs.update({ where: { id: run }, data: { status: 'succeeded', finished_at: new Date(), /* What a person asked stays between them and the assistant. */ summary: job.trigger.type === 'question' ? null : out.text.slice(0, 2000) || null } }));
       return out;
     } catch (e) {

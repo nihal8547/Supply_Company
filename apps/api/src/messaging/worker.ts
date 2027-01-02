@@ -2,6 +2,7 @@ import { Injectable, Logger, type OnApplicationBootstrap, type OnModuleDestroy }
 import { ChatAgent } from '../ai/chats.js';
 import { DailyAgents } from '../ai/daily.js';
 import { aiReady } from '../ai/provider.js';
+import { aiHeld } from '../ai/setup.js';
 import { settings } from '../common/links.js';
 import { addDays, today } from '../common/scope.js';
 import { systemCtx } from '../common/system.js';
@@ -41,7 +42,7 @@ export class Worker implements OnApplicationBootstrap, OnModuleDestroy {
     }, ms).unref());
     every('messages', 3_000, () => this.tick());
     // Apart from the messages, because reading a chat takes a while and nothing else should wait for it.
-    if (aiReady()) every('agents', 5_000, async () => this.each(await this.db.withWork(), (id) => this.chats.tick(id)));
+    every('agents', 5_000, async () => aiReady() && !aiHeld() ? this.each(await this.db.withWork(), (id) => this.chats.tick(id)) : undefined);
     every('daily work', 5 * 60_000, () => this.daily());
   }
   async onModuleDestroy() {

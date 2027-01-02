@@ -22,6 +22,7 @@ export const config = {
   aiKey: process.env.ANTHROPIC_API_KEY ?? '',
   aiModel: process.env.AI_MODEL ?? '',
   aiUrl: process.env.ANTHROPIC_BASE_URL ?? '',
+  geminiUrl: process.env.GEMINI_BASE_URL ?? '',
   /** A speech-to-text server with the /v1/audio/transcriptions route, such as a Whisper container of your own. Empty: voice messages are left to people. */
   speechUrl: process.env.SPEECH_URL ?? '',
   speechKey: process.env.SPEECH_KEY ?? '',

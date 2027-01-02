@@ -22,9 +22,9 @@ export class RateLimiter implements OnModuleDestroy {
     this.redis?.on('error', (e) => this.log.warn(`Redis unavailable, counting in memory: ${e.message}`));
   }
 
-  async hit(key: string, limit: number, seconds: number) {
+  async hit(key: string, limit: number, seconds: number, /** In place of the seconds, when they would be many. */ say?: string) {
     const { n, wait } = await this.count(`rl:${key}`, seconds);
-    if (n > limit) throw new HttpException({ message: `Too many requests. Try again in ${wait} seconds.`, retryAfter: wait }, 429);
+    if (n > limit) throw new HttpException({ message: say ?? `Too many requests. Try again in ${wait} seconds.`, retryAfter: wait }, 429);
     return { remaining: limit - n, reset: wait };
   }
 

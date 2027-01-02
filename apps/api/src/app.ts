@@ -21,6 +21,7 @@ import { AskController, signedIn } from './ai/ask.controller.js';
 import { ChatAgent } from './ai/chats.js';
 import { DailyAgents } from './ai/daily.js';
 import { Engine } from './ai/engine.js';
+import { Guard } from './ai/guard.js';
 import { Inside } from './ai/inside.js';
 import { ApprovalsController } from './approvals/approvals.controller.js';
 import { ResetController } from './auth/reset.js';
@@ -96,7 +97,7 @@ class HealthController {
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
     ViewsController, WaysInController, PortalController, PortalLinksController, WebFormController, WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
     CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, TakeOrdersController, StoreOrdersController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, KnowledgeController, AgentsController, AgentActivityController],
-  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, TakeOrders, StoreOrders, VanSales, Gateway, Messages, Inbound, Inside, AiSettings, Engine, Knowledge, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, TakeOrders, StoreOrders, VanSales, Gateway, Messages, Inbound, Inside, AiSettings, Guard, Engine, Knowledge, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 

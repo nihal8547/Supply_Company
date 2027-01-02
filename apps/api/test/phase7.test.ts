@@ -216,7 +216,7 @@ describe('asking', () => {
     expect((await ask(a.owner, 'x', { chat_id: r.chat })).last.answer).toBe('fine');
   });
   it('stops after a number of steps', async () => {
-    ai.on((body) => (body.tool_choice?.type === 'none' ? say('This is all I found') : use('find_items', { searches: ['cup'] })));
+    ai.on((body) => (body.tool_choice?.type === 'none' ? say('This is all I found') : use('find_items', { searches: [`cup ${ai.seen.length}`] })));
     expect((await ask(a.owner, 'loop')).last.answer).toBe('This is all I found');
     expect(ai.seen.length).toBe(17);
   });

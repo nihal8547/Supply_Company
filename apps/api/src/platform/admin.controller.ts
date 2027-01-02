@@ -4,6 +4,7 @@ import { PlatformAdmin, Who, type Identity } from '../auth/context.js';
 import { hashPassword, temporaryPassword } from '../auth/passwords.js';
 import { columns, Id, page, sorted, text, Zod } from '../common/http.js';
 import { aiReady } from '../ai/provider.js';
+import { aiHeld, aiSetup, spent as spentOnAi } from '../ai/setup.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { Gateway } from '../messaging/gateway.js';
 import { noted } from './log.js';
@@ -38,6 +39,7 @@ export class PlatformAdminController {
       const added = await tx.$queryRaw<{ month: string; n: number }[]>`SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month, count(*)::int AS n FROM companies WHERE created_at >= ${monthStart(5)} GROUP BY 1`;
       const plans = await tx.plans.findMany({ orderBy: { created_at: 'asc' }, select: { id: true, name: true, _count: { select: { subscriptions: { where: { companies: live } } } } } });
       const [spent, before] = [await cost(start), await cost(monthStart(1), start)];
+      const near = await spentOnAi(tx);
       const top = await tx.usage_records.groupBy({ by: ['company_id'], where: { usage_date: { gte: start } }, _sum: { cost: true }, orderBy: { _sum: { cost: 'desc' } }, take: 5 });
       const names = new Map((await tx.companies.findMany({ where: { id: { in: top.map((t) => t.company_id) } }, select: { id: true, name: true } })).map((c) => [c.id, c.name]));
       return {
@@ -48,7 +50,7 @@ export class PlatformAdminController {
         ai: { month: spent, last_month: before, top: top.filter((t) => t._sum.cost?.gt(0)).map((t) => ({ id: t.company_id, name: names.get(t.company_id), cost: t._sum.cost })) },
         paid: paid.map(({ subscriptions: s, ...c }) => ({ ...c, plan: s?.plans.name, ends_on: s?.ends_on })), quiet: quiet.map(({ sessions, ...c }) => ({ ...c, last_seen_at: sessions[0]?.last_seen_at ?? null })), full,
         // What is not connected yet, so that nobody finds out from a customer.
-        services: { messages: this.gateway.ready, ai: aiReady() }, recent: await tx.platform_logs.findMany({ orderBy: { created_at: 'desc' }, take: 6, select: { id: true, summary: true, user_name: true, created_at: true } }),
+        services: { messages: this.gateway.ready, ai: aiReady(), /** Held for now, with the reason. */ ai_held: aiHeld() ? (aiSetup().over ? 'limit' : 'problem') : null, ai_near: !aiHeld() && (near.day >= 0.8 * aiSetup().limits.day || near.month >= 0.8 * aiSetup().limits.month) }, recent: await tx.platform_logs.findMany({ orderBy: { created_at: 'desc' }, take: 6, select: { id: true, summary: true, user_name: true, created_at: true } }),
       };
     });
   }

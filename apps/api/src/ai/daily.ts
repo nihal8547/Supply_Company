@@ -70,7 +70,7 @@ export class DailyAgents {
     const { me, mode } = await this.start(companyId);
     if (mode('accounts', 'check') === 'off') return;
     const before = addDays(day, -1);
-    const n = await this.db.tenant(companyId, async (tx) => (await aiState(tx)).ready ? tx.journals.count({ where: { journal_date: before, status: 'posted' } }) : 0);
+    const n = await this.db.tenant(companyId, async (tx) => (await aiState(tx, 'agent')).ready ? tx.journals.count({ where: { journal_date: before, status: 'posted' } }) : 0);
     if (!n) return;
     const rights = ['expenses', 'journals', 'payments_received', 'payments_made', 'bills', 'invoices', 'banking', 'financial_reports', 'customers', 'suppliers', 'daily_collections'].map((m) => `${m}:view`);
     const ctx: Ctx = agentCtx(me, rights);

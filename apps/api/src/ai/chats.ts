@@ -11,6 +11,7 @@ import { notify } from '../messaging/notify.js';
 import { ACTION, modes, type Modes } from './agents.js';
 import { aiState, Engine } from './engine.js';
 import type { Block } from './provider.js';
+import { aiSetup } from './setup.js';
 import { hear } from './speech.js';
 import { finder, handIn, lookUp, money, ok, Refused, rewrite, saleLine, told, why, type Kit, type Tool } from './tools.js';
 
@@ -168,9 +169,16 @@ export class ChatAgent {
     const start = await this.db.tenant(companyId, async (tx) => {
       const owner = await systemCtx(tx, companyId);
       const m = await modes(tx, owner);
-      if (!m.on || !(await aiState(tx)).ready) return null;
+      if (!m.on || !(await aiState(tx, 'agent')).ready) return null;
       const c = await tx.conversations.findUniqueOrThrow({ where: { id: chat.id }, include: { customers: true } });
       if (await tx.opt_outs.count({ where: { address: c.contact_address, deleted_at: null } })) return null;
+      // Someone who keeps writing, by hand or with a program, does not get to spend the AI of the company.
+      const reads = await tx.agent_runs.count({ where: { trigger_id: c.id, created_at: { gt: addDays(new Date(), -1) } } });
+      if (reads >= aiSetup().limits.chat) {
+        const title = `${c.customers?.name ?? c.contact_name ?? c.contact_address}: the AI stopped reading this chat for today`.slice(0, 200);
+        if (!(await tx.notifications.count({ where: { link: `/inbox/${c.id}`, title, created_at: { gt: addDays(new Date(), -1) } } }))) await notify(tx, companyId, { kind: 'agent', title, body: 'Very many messages came in. Please answer them yourself.', link: `/inbox/${c.id}`, needs: 'inbox:send', users: [c.assigned_to, c.customers?.salesman_id] });
+        return null;
+      }
       const last = (await tx.messages.findMany({ where: { conversation_id: c.id, deleted_at: null }, orderBy: [{ sent_at: 'desc' }, { id: 'asc' }], take: 30 })).reverse();
       const since = c.agent_read_at ?? addDays(new Date(), -1);
       const fresh = last.filter((x) => x.direction === 'in' && x.created_at > since);

@@ -733,6 +733,7 @@ model companies {
   knowledge                knowledge[]
   knowledge_parts          knowledge_parts[]
   ai_turns                 ai_turns[]
+  ai_use                   ai_use[]
   approval_rule_conditions approval_rule_conditions[]
   approval_rules           approval_rules[]
   approvals                approvals[]
@@ -4306,19 +4307,40 @@ model order_pick_items {
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
 model platform_ai {
-  id             Int       @id @default(1) @db.SmallInt
-  is_on          Boolean   @default(true)
-  api_key        String?
-  api_key_end    String?
-  ask_model      String?
-  agent_model    String?
-  speech_url     String?
-  speech_key     String?
-  speech_key_end String?
-  speech_model   String?
-  checked_at     DateTime? @db.Timestamptz(6)
-  problem        String?
-  updated_at     DateTime  @default(now()) @db.Timestamptz(6)
+  id               Int       @id @default(1) @db.SmallInt
+  is_on            Boolean   @default(true)
+  api_key          String?
+  api_key_end      String?
+  ask_model        String?
+  agent_model      String?
+  speech_url       String?
+  speech_key       String?
+  speech_key_end   String?
+  speech_model     String?
+  checked_at       DateTime? @db.Timestamptz(6)
+  problem          String?
+  updated_at       DateTime  @default(now()) @db.Timestamptz(6)
+  provider         String    @default("anthropic")
+  gemini_key       String?
+  gemini_key_end   String?
+  day_limit        Decimal   @default(20) @db.Decimal(12, 2)
+  month_limit      Decimal   @default(300) @db.Decimal(12, 2)
+  company_calls    Int       @default(600)
+  person_questions Int       @default(100)
+  chat_reads       Int       @default(20)
+  paused_until     DateTime? @db.Timestamptz(6)
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model ai_use {
+  day        DateTime  @db.Date
+  company_id String    @db.Uuid
+  calls      Int       @default(0)
+  stopped    Int       @default(0)
+  cost       Decimal   @default(0) @db.Decimal(18, 6)
+  companies  companies @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+
+  @@id([day, company_id])
 }
 
 /// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.

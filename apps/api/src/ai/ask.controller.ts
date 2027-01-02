@@ -12,6 +12,7 @@ import { ChatAgent } from './chats.js';
 import { DAILY_TOOLS } from './daily.js';
 import { aiState, Engine, type Step } from './engine.js';
 import type { Block, Message } from './provider.js';
+import { aiSetup } from './setup.js';
 import { canHear, hear } from './speech.js';
 import { readers, writers } from './tools.js';
 
@@ -95,7 +96,7 @@ export class AskController {
   async ask(@Me() me: Ctx, @Body(new Zod(question)) q: z.infer<typeof question>, @Res() res: Response) {
     if (this.busy.has(me.userId)) throw new ConflictException('Your last question is still being answered');
     await this.limiter.hit(`ask:${me.userId}`, 12, 60);
-    await this.limiter.hit(`ask-day:${me.userId}`, 250, 86_400);
+    await this.limiter.hit(`ask-day:${me.userId}`, aiSetup().limits.person, 86_400, 'You asked as much as one person can in a day. Try again tomorrow.');
     if (this.busy.has(me.userId)) throw new ConflictException('Your last question is still being answered');
     this.busy.add(me.userId);
     try {
@@ -168,6 +169,7 @@ export class AskController {
   async hear(@Me() me: Ctx, @Body(new Zod(voice)) b: z.infer<typeof voice>) {
     if (!canHear()) throw new ConflictException('Voice is not set up on this server');
     await this.limiter.hit(`hear:${me.userId}`, 20, 60);
+    await this.limiter.hit(`hear-day:${me.userId}`, 2 * aiSetup().limits.person, 86_400, 'You asked as much as one person can in a day. Try again tomorrow.');
     const said = await hear(Buffer.from(b.data, 'base64'), b.mime);
     if (!said) throw new BadRequestException('Nothing could be understood. Try again closer to the microphone.');
     return { text: said };

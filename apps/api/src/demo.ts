@@ -148,6 +148,8 @@ async function superadmin(root: Api) {
       await tx.companies.update({ where: { id: c.id }, data: { created_at: new Date(Date.now() - ageDays * 86_400_000) } });
     });
     if (cost) await db.tenant(c.id, async (tx) => { for (let d = 0; d < Math.min(ageDays, 80); d += 2) { const v = (cost * (60 + rnd(80))) / 100; await tx.usage_records.create({ data: { company_id: c.id, usage_date: new Date(day(-d)), metric: 'ai', quantity: Math.round(v * 90_000), cost: v.toFixed(6) } }); } });
+    // What the AI page of the platform counts for this month.
+    if (cost) await db.platform((tx) => tx.$executeRaw`INSERT INTO ai_use (day, company_id, calls, cost) SELECT day, company_id, ceil(cost * 30)::int, cost FROM (SELECT usage_date AS day, company_id, sum(cost) AS cost FROM usage_records WHERE company_id = ${c.id}::uuid AND metric = 'ai' GROUP BY 1, 2) u ON CONFLICT (day, company_id) DO UPDATE SET calls = excluded.calls, cost = excluded.cost`);
     return c.id as string;
   };
   company = await add(COMPANY, 'general', 'Khalid Rahman', OWNER, large, 'QAR', 240, 175, 0.62);
