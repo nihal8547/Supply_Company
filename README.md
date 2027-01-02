@@ -116,9 +116,13 @@ It writes `infra/n8n/out` (never committed): import `credentials.json` and the t
 
 ### AI
 
-Set `ANTHROPIC_API_KEY` in `.env` (from https://platform.claude.com). The default model is `claude-opus-5-6`, which keeps requests for 30 days at Anthropic. The AI works through the same API as people do, with the rights of the person who asks, and it cannot approve, send, delete, void or record payments. The agents start switched off: each company turns them on under AI > Agents. A plan's `monthly_ai_budget` limits the cost of a company in US dollars.
+Sign in as platform admin and open **AI**: enter one key (from https://platform.claude.com), and Ask, the agents and the documents of every company work with it. Companies have no key of their own and never see this one. A new key is tested before it is saved, stored encrypted (`SETTINGS_KEY`), and only its last four characters are ever shown again. The page also has the models, a test button, a switch for the whole platform and an optional speech server. `ANTHROPIC_API_KEY` in `.env` still works while no key is entered there. The default model is `claude-opus-5-6`, which keeps requests for 30 days at Anthropic. The AI works through the same API as people do, with the rights of the person who asks, and it cannot approve, send, delete, void or record payments. The agents start switched off: each company turns them on under AI > Agents. A plan's `monthly_ai_budget` limits the cost of a company in US dollars.
 
-Voice in the Ask button uses the speech recognition of the browser (Chrome, Edge and Safari send the sound to their maker for that). With `SPEECH_URL`, a Whisper-compatible server does it instead, and voice messages from WhatsApp are written down too.
+Voice in the Ask button uses the speech recognition of the browser (Chrome, Edge and Safari send the sound to their maker for that). With a speech server on the AI page (or `SPEECH_URL`), a Whisper-compatible server does it instead, and voice messages from WhatsApp are written down too.
+
+**Documents (RAG).** Under AI > Knowledge each company adds its own PDF, Word, text and CSV files, photos and notes, each for all staff, chosen roles, or staff and customers. Files are opened in a separate thread with limits on time and memory; the AI writes down scans and photos. The text is cut into pieces and searched with PostgreSQL full-text search, with likely misspellings for words that are nowhere. There is no second AI service for it: the model asks in several wordings and languages, and answers from the pieces it gets back, with the name of the document.
+
+**Companies stay apart.** The AI has no access of its own to the database. Every tool call goes through the same API with the rights of one person in one company, and row-level security refuses rows of any other company, whatever the model or the person asks for. In a customer's chat the tools are fixed to that customer and to documents marked for customers. `phase15.test.ts` lets the AI try to read and change another company's and another customer's data.
 
 ### Arabic
 

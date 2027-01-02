@@ -27,7 +27,7 @@ export default function PlatformDashboard() {
     ['Suspended', c.suspended, t('cannot sign in'), '/platform/companies?status=suspended'],
   ];
   const list = <T extends Brief>(title: string, rows: T[], side: (r: T) => [string, string?], more?: string) => !!rows.length && <section className={card}><h2 className={cx(head, 'flex')}>{t(title)}{more && <Link href={more} className="ms-auto text-[13px] font-normal text-brand">{t('See all')}</Link>}</h2><ul className="divide-y divide-line px-5">{rows.map((r) => { const [text, tone] = side(r); return <li key={r.id}><Link href={`/platform/companies/${r.id}`} className="flex justify-between gap-4 py-3 hover:text-brand"><span className="truncate">{r.name}</span><span className={cx('shrink-0 tabular-nums', tone ?? 'text-muted')}>{text}</span></Link></li>; })}</ul></section>;
-  const missing = [!data.services.messages && 'WhatsApp and email are not connected yet, so nothing can be sent. The README says how to connect them.', !data.services.ai && 'The AI key is not set yet, so the AI agents do not answer.'].filter((x) => x !== false);
+  const missing = [!data.services.messages && 'WhatsApp and email are not connected yet, so nothing can be sent. The README says how to connect them.', !data.services.ai && 'The AI key is not set yet, so Ask and the agents do not work. Set it under AI.'].filter((x) => x !== false);
   return (
     <>
       <PageHeader title={`${t('Hello')}, ${user.name}`}><Link href="/platform/companies?new=1" className="inline-flex h-8.5 shrink-0 items-center rounded-md bg-brand px-3 font-medium text-white hover:bg-brand-dark">{t('New company')}</Link></PageHeader>

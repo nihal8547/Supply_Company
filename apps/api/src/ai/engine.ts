@@ -31,7 +31,7 @@ export async function budget(tx: Tx) {
   return { now, used, limit, left: Prisma.Decimal.max(0, limit.minus(used)) };
 }
 export async function aiState(tx: Tx): Promise<{ ready: boolean; reason: string | null }> {
-  if (!aiReady()) return { ready: false, reason: 'The AI is not set up on this server yet' };
+  if (!aiReady()) return { ready: false, reason: 'The AI is not set up yet' };
   const b = await budget(tx);
   if (b.limit.lte(0)) return { ready: false, reason: 'The plan of this company does not include the AI' };
   if (b.left.lte(0)) return { ready: false, reason: 'The AI budget of this month is used up' };
@@ -60,7 +60,7 @@ export class Engine {
         const specs = job.tools.map((t) => ({ name: t.name, description: t.description, input_schema: z.toJSONSchema(t.input, { io: 'input' }) }));
         for (let i = 0; ; i++) {
           // On the last step it may not use tools, so it has to answer with what it knows.
-          const r = await think({ system: job.system, messages: i === STEPS ? [...messages, { role: 'user', content: 'No more steps are possible. Answer now with what you have, and say what is missing.' }] : messages, tools: specs, last: i === STEPS, effort: job.effort ?? 'medium', signal: stop, onText: (text) => job.watch?.({ type: 'text', text }) });
+          const r = await think({ system: job.system, messages: i === STEPS ? [...messages, { role: 'user', content: 'No more steps are possible. Answer now with what you have, and say what is missing.' }] : messages, tools: specs, last: i === STEPS, effort: job.effort ?? 'medium', work: job.trigger.type === 'question' ? 'ask' : 'agent', signal: stop, onText: (text) => job.watch?.({ type: 'text', text }) });
           await this.count(me.companyId, run, r);
           if (r.stop === 'refusal') throw new AiError('The AI did not want to answer this');
           if (r.stop === 'schema_enforcement_failed') { if (i < STEPS) continue; throw new AiError('The AI gave no usable answer. Ask again.'); }

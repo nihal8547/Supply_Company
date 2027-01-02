@@ -9,7 +9,7 @@ const ALL = ACTIONS;
 const WORK: Action[] = ['view', 'create', 'edit'];
 const HOME = ['dashboard', 'tasks'];
 
-/** Everyone may ask the assistant. It only knows and does what the role allows. */
+/** Everyone may ask the assistant, and read the company's documents that are meant for them. It only knows and does what the role allows. */
 export const ROLE_SEEDS: RoleSeed[] = [
   { key: 'admin', name: 'Admin', description: 'Everything except changing the owner', cost: true, grants: [[MODULES.map((m) => m.key), ALL]] },
   { key: 'sales_manager', name: 'Sales Manager', description: 'CRM, sales, price lists and team approvals', cost: true,
@@ -29,7 +29,7 @@ export const ROLE_SEEDS: RoleSeed[] = [
 ];
 
 /** The rights a role starts with, as "module:action". */
-export const seedKeys = (r: RoleSeed) => [...new Set(['ask:view', ...r.grants.flatMap(([mods, actions]) => mods.flatMap((k) => (MODULE_BY_KEY.get(k)?.actions ?? []).filter((a) => actions.includes(a)).map((a) => `${k}:${a}`)))])];
+export const seedKeys = (r: RoleSeed) => [...new Set(['ask:view', 'knowledge:view', ...r.grants.flatMap(([mods, actions]) => mods.flatMap((k) => (MODULE_BY_KEY.get(k)?.actions ?? []).filter((a) => actions.includes(a)).map((a) => `${k}:${a}`)))])];
 
 /** code, English name, Arabic name, type, system key */
 const ACCOUNTS: [string, string, string, string, string][] = [

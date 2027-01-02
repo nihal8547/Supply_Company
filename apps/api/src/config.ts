@@ -16,14 +16,16 @@ export const config = {
   hookKey: process.env.MESSAGE_HOOK_KEY ?? '',
   /** The mailbox that n8n reads, such as inbox@example.com. Its mail server must accept inbox+anything@example.com. Empty: answers go to the company's own address. */
   mailInbox: process.env.MESSAGE_MAIL_INBOX ?? '',
-  /** The AI. Empty key: everything else works, and the AI pages say that it is not set up. */
+  /** Locks the keys that are stored in the database. Without one, the password of the database does it. */
+  settingsKey: process.env.SETTINGS_KEY ?? '',
+  /** The AI, when nothing is set on the AI page of the platform (see ai/setup.ts). Empty key: everything else works, and the AI pages say that it is not set up. */
   aiKey: process.env.ANTHROPIC_API_KEY ?? '',
-  aiModel: process.env.AI_MODEL || 'claude-opus-5-6',
+  aiModel: process.env.AI_MODEL ?? '',
   aiUrl: process.env.ANTHROPIC_BASE_URL ?? '',
   /** A speech-to-text server with the /v1/audio/transcriptions route, such as a Whisper container of your own. Empty: voice messages are left to people. */
   speechUrl: process.env.SPEECH_URL ?? '',
   speechKey: process.env.SPEECH_KEY ?? '',
-  speechModel: process.env.SPEECH_MODEL || 'whisper-1',
+  speechModel: process.env.SPEECH_MODEL ?? '',
   /** Set to "off" on servers that should only answer requests. */
   worker: process.env.WORKER !== 'off',
   production: process.env.NODE_ENV === 'production',

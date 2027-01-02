@@ -15,6 +15,8 @@ DOMAIN=$domain
 OWNER_DB_PASSWORD=$(secret)
 APP_DB_PASSWORD=$(secret)
 REDIS_PASSWORD=$(secret)
+# Locks the keys that are entered in the app, such as the AI key. A backup of the database is of no use for them without it.
+SETTINGS_KEY=$(secret)
 
 # The first sign-in. Change the password in the app afterwards; this one is only used while there is no admin.
 PLATFORM_ADMIN_EMAIL=$email
@@ -27,7 +29,7 @@ BACKUP_KEEP_DAYS=30
 # Addresses of Cloudflare or a load balancer in front of this server, separated by spaces. Leave out when there is none.
 #TRUSTED_PROXIES=
 
-# From https://platform.claude.com. Empty: everything works except the AI.
+# The AI key is entered in the app: sign in as the platform admin and open AI. A key here is only used while none is entered there.
 ANTHROPIC_API_KEY=
 AI_MODEL=
 # From infra/n8n/out/app.env. Empty: messages wait and nothing is sent.

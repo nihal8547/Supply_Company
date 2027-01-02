@@ -43,6 +43,7 @@ services:
       WEB_ORIGIN: 'https://${DOMAIN}'
       # The proxy above replaces X-Forwarded-For with the one address it saw.
       TRUST_PROXY: '1'
+      SETTINGS_KEY: '${SETTINGS_KEY:-}'
       MESSAGE_GATEWAY_URL: '${MESSAGE_GATEWAY_URL:-}'
       MESSAGE_GATEWAY_KEY: '${MESSAGE_GATEWAY_KEY:-}'
       MESSAGE_HOOK_KEY: '${MESSAGE_HOOK_KEY:-}'

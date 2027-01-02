@@ -6,13 +6,15 @@ export interface Turn { say: Said[]; stop?: string; status?: number }
 /** Speaks like the AI service, with answers written by the test. It shows what our side sent, and how it handles each kind of answer. */
 export async function fakeAi() {
   const seen: any[] = [];
+  /** The key each request came with. */
+  const keys: string[] = [];
   let play: (body: any, results: any[]) => Turn | Promise<Turn> = () => ({ say: [{ text: 'Hello' }] });
   let n = 0;
   const server = createServer((req, res) => {
     let raw = '';
     req.on('data', (d) => (raw += d)).on('end', async () => {
       const body = JSON.parse(raw);
-      seen.push(body);
+      seen.push(body); keys.push(String(req.headers['x-api-key'] ?? req.headers.authorization).replace('Bearer ', ''));
       const last = body.messages.at(-1).content;
       const t = await play(body, Array.isArray(last) ? last.filter((x: any) => x.type === 'tool_result') : []);
       if (t.status) return void res.writeHead(t.status, { 'content-type': 'application/json' }).end(JSON.stringify({ type: 'error', error: { type: 'x', message: 'secret detail' } }));
@@ -32,7 +34,7 @@ export async function fakeAi() {
     });
   });
   await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen, on: (f: typeof play) => { play = f; seen.length = 0; }, close: () => server.close() };
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen, keys, on: (f: typeof play) => { play = f; seen.length = 0; keys.length = 0; }, close: () => server.close() };
 }
 /** Plays the steps one after the other. A step can look at what the tools answered. */
 export const steps = (...list: (Turn | ((results: any[], body: any) => Turn))[]) => { let i = 0; return (body: any, results: any[]): Turn => { const s = list[Math.min(i++, list.length - 1)]!; return typeof s === 'function' ? s(results, body) : s; }; };

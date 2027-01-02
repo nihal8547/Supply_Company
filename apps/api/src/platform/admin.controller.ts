@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { PlatformAdmin, Who, type Identity } from '../auth/context.js';
 import { hashPassword, temporaryPassword } from '../auth/passwords.js';
 import { columns, Id, page, sorted, text, Zod } from '../common/http.js';
-import { config } from '../config.js';
+import { aiReady } from '../ai/provider.js';
 import { Db, Prisma, type Tx } from '../db.js';
 import { Gateway } from '../messaging/gateway.js';
 import { noted } from './log.js';
@@ -48,7 +48,7 @@ export class PlatformAdminController {
         ai: { month: spent, last_month: before, top: top.filter((t) => t._sum.cost?.gt(0)).map((t) => ({ id: t.company_id, name: names.get(t.company_id), cost: t._sum.cost })) },
         paid: paid.map(({ subscriptions: s, ...c }) => ({ ...c, plan: s?.plans.name, ends_on: s?.ends_on })), quiet: quiet.map(({ sessions, ...c }) => ({ ...c, last_seen_at: sessions[0]?.last_seen_at ?? null })), full,
         // What is not connected yet, so that nobody finds out from a customer.
-        services: { messages: this.gateway.ready, ai: !!config.aiKey }, recent: await tx.platform_logs.findMany({ orderBy: { created_at: 'desc' }, take: 6, select: { id: true, summary: true, user_name: true, created_at: true } }),
+        services: { messages: this.gateway.ready, ai: aiReady() }, recent: await tx.platform_logs.findMany({ orderBy: { created_at: 'desc' }, take: 6, select: { id: true, summary: true, user_name: true, created_at: true } }),
       };
     });
   }

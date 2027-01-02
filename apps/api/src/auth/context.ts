@@ -32,6 +32,8 @@ export interface Ctx extends Identity {
   support: boolean;
   /** Set while the AI does something with these rights. `review`: why a person must look at what it makes, whatever the approval rules say. */
   ai?: { review: string | null };
+  /** The AI works on a customer's chat: of the company's documents it may read only those meant for customers. */
+  forCustomer?: boolean;
 }
 export type AuthedRequest = Request & { identity?: Identity; ctx?: Ctx };
 

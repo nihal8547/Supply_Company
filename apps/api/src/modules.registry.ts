@@ -105,6 +105,7 @@ export const MODULES: ModuleDef[] = [
   m('reports', 5, 'van_reports', 'Van & Fleet Reports', PAGE, { dependsOn: ['vehicles'] }),
 
   m('ai', 7, 'ask', 'Ask', ['view']),
+  m('ai', 11, 'knowledge', 'Knowledge', ['view', 'create', 'edit', 'delete']),
   m('ai', 7, 'agents', 'Agents', CONFIG),
   m('ai', 7, 'agent_activity', 'Agent Activity', PAGE, { dependsOn: ['agents'] }),
 

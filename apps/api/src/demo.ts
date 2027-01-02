@@ -494,6 +494,17 @@ async function fill() {
   const asks = await quote(customers[0], 0, { lines: [lineOf(items[0], 1000)] }); await submit('quotations', asks.id); await app.get(Worker).events(company);
   say('Inbox, message log, tasks, targets and customer portal');
 
+  // ---- What the AI of this company knows
+  for (const [title, text, audience] of [
+    ['Delivery rules', 'We deliver from Saturday to Thursday, 7 AM to 5 PM. Nothing is delivered on Friday.\n\nOrders above QAR 500 are delivered free of charge inside Doha. Smaller orders cost QAR 25.\n\nAl Khor and Al Wakrah are served on Monday and Wednesday. Orders for them have to reach us before 2 PM of the day before.', 'customers'],
+    ['Returns and exchange', 'Goods can come back within 7 days, in the closed carton and with the invoice. Food contact items such as cups and boxes cannot come back once the carton is open.\n\nDamage has to be reported on the day of delivery, with a photo. We then replace the goods or write a credit note.', 'customers'],
+    ['How we give credit', 'A new customer pays cash for the first three orders. After that the sales manager can open credit of up to QAR 5,000 for 30 days. We need the CR copy, the ID of the signatory and a signed credit form.\n\nA customer who is more than 15 days late gets no new goods until the old invoice is paid.', 'staff'],
+    ['റിട്ടേൺ വന്നാൽ സ്റ്റോറിൽ ചെയ്യേണ്ടത്', 'തിരിച്ചു വന്ന സാധനം ആദ്യം എണ്ണി നോക്കുക. കാർട്ടൺ പൊട്ടിയിട്ടുണ്ടെങ്കിൽ ഫോട്ടോ എടുക്കുക.\n\nനല്ല സാധനം സ്റ്റോക്കിലേക്ക് മാറ്റുക. കേടായത് വേറെ ഷെൽഫിൽ വെച്ച് അക്കൗണ്ടന്റിനെ അറിയിക്കുക.', 'staff'],
+  ] as const) await owner('POST', '/knowledge', { title, text, audience });
+  await owner('POST', '/knowledge', { title: 'Carton sizes of cups and boxes', audience: 'staff', file: { name: 'carton-sizes.csv', mime: 'text/csv', data: Buffer.from('Goods,Pieces in a carton,Carton size (cm),Weight (kg)\nPaper cup 8 oz,1000,42 x 34 x 46,7.5\nPaper cup 12 oz,1000,46 x 37 x 52,10.2\nFoam box 9 inch,200,48 x 24 x 50,3.1\nAluminium container 1 L,500,45 x 36 x 30,6.8\n').toString('base64') } });
+  const managers = (await owner('GET', '/roles')).roles.find((r: any) => r.name === 'Sales Manager').id;
+  await owner('POST', '/knowledge', { title: 'Discounts that sales may offer', text: 'Up to 5 percent on orders above QAR 2,000. Up to 8 percent for hotels with a yearly agreement. Anything above goes to the owner.', audience: 'roles', role_ids: [managers] });
+
   // ---- AI: agents that suggest, and what they did
   await owner('PUT', '/agents/switch', { on: true });
   await owner('PUT', '/agents/purchase/reorder', { mode: 'suggest' }); await owner('PUT', '/agents/quotation/create', { mode: 'suggest' });

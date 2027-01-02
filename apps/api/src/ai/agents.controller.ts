@@ -11,7 +11,7 @@ import { describe } from './describe.js';
 import { aiState, budget } from './engine.js';
 
 const activity = page.extend({ agent: z.string().max(30).optional(), status: z.enum(['running', 'succeeded', 'failed', 'proposed']).optional(), from: z.iso.date().optional(), to: z.iso.date().optional() });
-const NAMES: Record<string, string> = { ask: 'Ask', chat: 'Customer chats', ...Object.fromEntries(AGENTS.map((g) => [g.key, g.name])) };
+const NAMES: Record<string, string> = { ask: 'Ask', knowledge: 'Knowledge', chat: 'Customer chats', ...Object.fromEntries(AGENTS.map((g) => [g.key, g.name])) };
 
 @Controller('agents')
 export class AgentsController {

@@ -2,7 +2,7 @@ import { Controller, Get, Module } from '@nestjs/common';
 import { APP_FILTER, APP_GUARD, APP_INTERCEPTOR, NestFactory } from '@nestjs/core';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import cookieParser from 'cookie-parser';
-import { json } from 'express';
+import { json, type NextFunction, type Request, type Response } from 'express';
 import helmet from 'helmet';
 import { BankingController, Cheques, ChequesController } from './accounts/banking.js';
 import { AccountsController, CollectionsController, ExpensesController, JournalsController } from './accounts/books.controller.js';
@@ -13,6 +13,10 @@ import { Payments } from './accounts/payments.js';
 import { SalesPerformanceController } from './accounts/performance.controller.js';
 import { AgeingReportsController, FinancialReportsController, InventoryReportsController, SalesReportsController } from './accounts/reports.controller.js';
 import { AgentActivityController, AgentsController } from './ai/agents.controller.js';
+import { AiSettings } from './ai/setup.js';
+import { KnowledgeController } from './knowledge/knowledge.controller.js';
+import { Knowledge } from './knowledge/knowledge.js';
+import { PlatformAiController } from './platform/ai.controller.js';
 import { AskController, signedIn } from './ai/ask.controller.js';
 import { ChatAgent } from './ai/chats.js';
 import { DailyAgents } from './ai/daily.js';
@@ -86,13 +90,13 @@ class HealthController {
 }
 
 @Module({
-  controllers: [HealthController, AuthController, ResetController, PlatformController, PlatformAdminController, CompanyController, ModulesController, UsersController, ApprovalsController,
+  controllers: [HealthController, AuthController, ResetController, PlatformController, PlatformAdminController, PlatformAiController, CompanyController, ModulesController, UsersController, ApprovalsController,
     ...MoneyControllers, BankingController, ChequesController, ExpensesController, JournalsController, AccountsController, CollectionsController, PeriodsController, DayClosingController,
     FinancialReportsController, AgeingReportsController, SalesReportsController, SalesPerformanceController, InventoryReportsController,
     VehiclesController, DriversController, VehicleExpensesController, RoutesController, TripsController, LiveTrackingController, VanLoadsController, VanSalesController, VanSettlementsController, VanReportsController,
     ViewsController, WaysInController, PortalController, PortalLinksController, WebFormController, WhatsAppController, SendController, MessageLogController, InboxController, AutomationRulesController, DailyReportController, NotificationsController, PaymentClaimsController, HookController, ...RecurringControllers,
-    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, TakeOrdersController, StoreOrdersController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, AgentsController, AgentActivityController],
-  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, TakeOrders, StoreOrders, VanSales, Gateway, Messages, Inbound, Inside, Engine, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
+    CustomersController, EnquiriesController, FollowUpsController, TasksController, DashboardController, ItemsController, PriceListsController, ImportsController, ...SalesControllers, DeliveryNotesController, TakeOrdersController, StoreOrdersController, SuppliersController, ...PurchaseControllers, ...StockControllers, TrashController, ExportsController, AskController, KnowledgeController, AgentsController, AgentActivityController],
+  providers: [Db, Payments, Credits, Cheques, PurchaseOrders, GoodsReceipts, Bills, SalesDocuments, DeliveryNotes, TakeOrders, StoreOrders, VanSales, Gateway, Messages, Inbound, Inside, AiSettings, Engine, Knowledge, ChatAgent, DailyAgents, Worker, SessionService, RateLimiter, { provide: APP_GUARD, useClass: AccessGuard }, { provide: APP_INTERCEPTOR, useClass: SafeSaves }, { provide: APP_FILTER, useClass: ErrorFilter }],
 })
 export class AppModule {}
 
@@ -109,6 +113,9 @@ export async function createApp(options: { quiet?: boolean } = {}) {
   app.use('/api/v1/expenses', json({ limit: '1mb' }));
   app.use('/api/v1/banking', json({ limit: '1mb' }));
   app.use('/api/v1/sales-orders/:id/files', signedIn, json({ limit: '7mb' })); // the customer's own order as a PDF
+  // Documents for the AI. Reading needs no large body, and the AI itself reads without a sign-in of its own (see ai/inside.ts).
+  const document = json({ limit: '7mb' });
+  app.use('/api/v1/knowledge', (req: Request, res: Response, next: NextFunction) => (req.method === 'GET' ? next() : signedIn(req, res, (e?: unknown) => (e ? next(e) : document(req, res, next)))));
   app.use('/api/v1/ai', signedIn, json({ limit: '7mb' }));
   app.use('/api/v1/hooks/email', hookKey, json({ limit: '30mb' })); // with the files of the email
   app.use('/api/v1/hooks', hookKey, json({ limit: '2mb' }));

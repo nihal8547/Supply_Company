@@ -84,9 +84,14 @@ export function readers(me: Ctx): Tool[] {
       return { data: ok(await call('GET', at.replace(':id', one ?? ''), { query: rest })) };
     } });
   if (can('items')) tools.push(finder);
+  if (can('knowledge')) tools.push(lookUp);
   return tools;
 }
 const words = z.string().trim().min(1).max(100);
+/** Looks things up in the company's own documents. Which of them count is decided by the API, from who asks. */
+export const lookUp: Tool = { name: 'search_documents', needs: [['knowledge', 'view']], description: 'Search the documents and notes this company gave you: policies, product sheets, warranty and delivery terms, procedures, opening hours and the like. Use it for every question that records and reports do not answer, before you say that you do not know. Give the question in two or three wordings, with other words for the same thing, and both in English and in the language of the question, because the documents can be in either. Answer only from what comes back, and name the document (and page).',
+  input: z.strictObject({ searches: z.array(words).min(1).max(5) }),
+  run: async ({ call }, b) => { const { rows } = ok(await call('GET', '/knowledge/search', { query: { q: b.searches.join(' ') } })); return { data: rows.length ? rows : 'Nothing in the documents fits. Try other words once, or say that the documents do not answer it.' }; } };
 interface Pack { unit_id: string; name: string; symbol: string; factor: string; price: string }
 export const finder: Tool = { name: 'find_items', needs: [['items', 'view']], description: 'Find items to put on a document, with the units they are sold in. Search by name, SKU or barcode, a few words at a time, in English. If nothing fits, try a shorter word before you give up. Prices here are the normal ones; the document uses the price of the customer.',
   input: z.strictObject({ searches: z.array(words).min(1).max(20) }),

@@ -730,6 +730,8 @@ model companies {
   agent_runs               agent_runs[]
   agent_settings           agent_settings[]
   ai_chats                 ai_chats[]
+  knowledge                knowledge[]
+  knowledge_parts          knowledge_parts[]
   ai_turns                 ai_turns[]
   approval_rule_conditions approval_rule_conditions[]
   approval_rules           approval_rules[]
@@ -3684,6 +3686,7 @@ model users {
   updated_at                                                        DateTime            @default(now()) @db.Timestamptz(6)
   deleted_at                                                        DateTime?           @db.Timestamptz(6)
   agent_actions                                                     agent_actions[]
+  knowledge                                                         knowledge[]
   ai_chats                                                          ai_chats[]
   approval_rules                                                    approval_rules[]
   approvals_approvals_company_id_approver_idTousers                 approvals[]         @relation("approvals_company_id_approver_idTousers")
@@ -4299,4 +4302,64 @@ model order_pick_items {
   sales_order_items   sales_order_items @relation(fields: [company_id, sales_order_item_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
 
   @@unique([company_id, pick_id, sales_order_item_id])
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model platform_ai {
+  id             Int       @id @default(1) @db.SmallInt
+  is_on          Boolean   @default(true)
+  api_key        String?
+  api_key_end    String?
+  ask_model      String?
+  agent_model    String?
+  speech_url     String?
+  speech_key     String?
+  speech_key_end String?
+  speech_model   String?
+  checked_at     DateTime? @db.Timestamptz(6)
+  problem        String?
+  updated_at     DateTime  @default(now()) @db.Timestamptz(6)
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model knowledge {
+  id              String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id      String            @db.Uuid
+  title           String
+  kind            String
+  audience        String            @default("staff")
+  role_ids        String[]          @default([]) @db.Uuid
+  is_active       Boolean           @default(true)
+  status          String            @default("ready")
+  problem         String?
+  file_name       String?
+  mime_type       String?
+  size_bytes      Int               @default(0)
+  content         Bytes?
+  characters      Int               @default(0)
+  created_by      String            @db.Uuid
+  created_at      DateTime          @default(now()) @db.Timestamptz(6)
+  updated_at      DateTime          @default(now()) @db.Timestamptz(6)
+  companies       companies         @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  users           users             @relation(fields: [company_id, created_by], references: [company_id, id], onDelete: NoAction, onUpdate: NoAction)
+  knowledge_parts knowledge_parts[]
+
+  @@unique([company_id, id])
+  @@index([company_id, updated_at(sort: Desc)], map: "knowledge_list")
+}
+
+/// This model contains row level security and requires additional setup for migrations. Visit https://pris.ly/d/row-level-security for more info.
+model knowledge_parts {
+  id           String                   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  company_id   String                   @db.Uuid
+  knowledge_id String                   @db.Uuid
+  position     Int
+  page         Int?
+  title        String
+  body         String
+  words        Unsupported("tsvector")? @default(dbgenerated())
+  companies    companies                @relation(fields: [company_id], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  knowledge    knowledge                @relation(fields: [company_id, knowledge_id], references: [company_id, id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([company_id, knowledge_id, position])
 }
